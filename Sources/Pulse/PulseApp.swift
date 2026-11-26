@@ -80,6 +80,16 @@ struct PulseApp: App {
 /// Borderless panels refuse key status by default; the pet's composer needs it (without activating Pulse).
 private final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    /// Whether a click may make the panel key: not one on the agents pop-up, which leaves the keyboard with the app
+    /// you're typing in. AppKit makes a nonactivating panel key on the mouse-down before it asks `canBecomeKey` (seen in
+    /// a real-window test), so for such a click the panel becomes key only for a view that needs it, which none there does.
+    var clickTakesKey: ((NSEvent) -> Bool)?
+    override func sendEvent(_ event: NSEvent) {
+        let keep = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) && !isKeyWindow && clickTakesKey?(event) == false
+        if keep { becomesKeyOnlyIfNeeded = true }
+        super.sendEvent(event)
+        if keep { becomesKeyOnlyIfNeeded = false }
+    }
     /// AppKit keeps a window's top below the menu bar. A glide's box and a rail tucked into the top must pass it: what
     /// lies past the usable screen is masked instead (the panel was held 274 pt short mid-glide before).
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -611,6 +621,11 @@ final class OverlayController {
             pointerInside: { [weak self] in self.map { $0.peekArea.contains(NSEvent.mouseLocation) } ?? false },
             morph: morph))
         panel.contentView = hosting
+        // the agents pop-up never takes the keyboard, not even for a click on its rows or its ×
+        (panel as? OverlayPanel)?.clickTakesKey = { [weak self] event in
+            guard let self, !self.state.cardVisible, !self.state.petVisible, !AgentsMonitor.shared.popup.isEmpty else { return true }
+            return !self.cardFrame.contains(CGPoint(x: event.locationInWindow.x, y: self.panel.frame.height - event.locationInWindow.y))
+        }
         hosting.wantsLayer = true   // the mask that hides what lies past the screen edge
         ticker.onFrame = { [weak self] link in MainActor.assumeIsolated { self?.glide(link) } }
         // The saved frame itself: the panel takes only its origin now, keeping its 68×148 placeholder size until its content
