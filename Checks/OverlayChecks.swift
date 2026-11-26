@@ -382,6 +382,24 @@ enum OverlayChecks {
         assert(hoverAfterLanding(pointerInside: true, tuckedAway: false, keyboardCard: false) == .hover)
         assert(hoverAfterLanding(pointerInside: true, tuckedAway: true, keyboardCard: false) == .leave)
         assert(hoverAfterLanding(pointerInside: false, tuckedAway: false, keyboardCard: true) == .leave)
+        // A rest on a tucked rail's sliver slides it out only if the pointer stays on the sliver. Passing over it to the
+        // agents pop-up beside it, which is still inside the panel when the rest is over, isn't a rest: before, the end
+        // of the rest asked only whether the pointer was in the panel, and the rail came out under the pop-up.
+        var rest = SliverRest()
+        let t = Date()
+        assert(rest.pointer(onSliver: true, at: t), "on the sliver: a rest begins")
+        let began = rest.began!
+        assert(!rest.pointer(onSliver: true, at: t + 0.1), "moving on the sliver: the same rest")
+        assert(!rest.pointer(onSliver: false, at: t + 0.2), "on to the pop-up")
+        assert(!rest.lasted(since: began), "a quick pass over the sliver doesn't slide the rail out")
+        assert(rest.pointer(onSliver: true, at: t + 0.3), "back on the sliver: a new rest, timed from now")
+        assert(!rest.lasted(since: began) && rest.lasted(since: rest.began!))
+        var dwell = SliverRest()
+        _ = dwell.pointer(onSliver: true, at: t)
+        _ = dwell.pointer(onSliver: true, at: t + 0.2)
+        assert(dwell.lasted(since: t), "a full rest on the sliver does")
+        _ = dwell.pointer(onSliver: false, at: t + 0.5)
+        assert(dwell.began == nil, "out of the panel: no rest under way")
         // A card that held the keyboard closes (the pet's, or the agents card its shortcut opened): the keyboard goes
         // back to the app that lent it, by name. Deactivating Pulse alone left Pulse in front, for both cards.
         assert(keyboardAfterCard(pulseActive: true, otherCardHolds: false, ownWindowIsKey: false, lenderRunning: true) == .lender)

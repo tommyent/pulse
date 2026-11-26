@@ -911,7 +911,8 @@ struct OverlayView: View {
     @Environment(\.colorSchemeContrast) private var contrast   // for the tuck ticks' colours, read here above the presentation
     @Environment(\.openSettings) private var openSettings
     @State private var exitWatch: Task<Void, Never>?
-    @State private var awaitingRail = false   // came in beside the agents pop-up: the rail grows, or peeks, once reached
+    @State private var awaitingRail = false   // came in beside the agents pop-up: the rail grows once reached
+    @State private var sliverRest = SliverRest()   // tucked: a rest on the sliver under way
     @State private var cupFrame = CGRect.zero
 
     private var expanded: Bool { !state.tuckedAway && (state.hoveringOverlay || state.cardVisible || state.petVisible) }
@@ -979,16 +980,10 @@ struct OverlayView: View {
         // A drop animates layout inside its glide's box, a hover inside its morph's box (see body).
         .padding(12)
         .onHover { over in
-            guard !state.dragging, !state.gliding else { return }
+            // the sliver never expands; with peeking on, a rest on it slides the rail out: the pointer's moves decide (below)
+            guard !state.dragging, !state.gliding, !state.tuckedAway else { return }
             exitWatch?.cancel(); exitWatch = nil
             awaitingRail = false
-            if state.tuckedAway {   // the sliver never expands; with peeking on, a rest on it slides the rail out
-                guard over, state.persisted.tuckPeek == true else { return }
-                // beside the agents pop-up only a rest on the sliver counts: the pointer's moves decide (below)
-                if popupShown { awaitingRail = true; return }
-                exitWatch = restToPeek()
-                return
-            }
             if over {
                 // beside the agents pop-up the rail grows only once the pointer is on it (below): on the way to the
                 // pop-up the pointer crosses the panel's margin first, and a rail growing then would move its rows
@@ -1010,28 +1005,36 @@ struct OverlayView: View {
                 if !Task.isCancelled, !state.petVisible, !state.agentsByKeyboard { state.collapseOverlay() }
             }
         }
-        // the pointer reached the rail, or the margin around it, after coming in beside the agents pop-up
+        // where the pointer is decides: on a tucked rail whether it rests on the sliver (`SliverRest`), and beside the
+        // agents pop-up when it has reached the rail, or the margin around it, for the rail to grow
         .onContinuousHover(coordinateSpace: .global) { phase in
-            guard awaitingRail, !state.dragging, !state.gliding, case let .active(point) = phase,
-                  railFrame.insetBy(dx: -12, dy: -12).contains(point) else { return }
-            awaitingRail = false
+            guard !state.dragging, !state.gliding else { return }
+            var onRail = false
+            if case let .active(point) = phase { onRail = railFrame.insetBy(dx: -12, dy: -12).contains(point) }
             if state.tuckedAway {
-                if state.persisted.tuckPeek == true { exitWatch?.cancel(); exitWatch = restToPeek() }
-            } else if !expanded {
-                state.hoveringOverlay = true
+                guard state.persisted.tuckPeek == true else { return }
+                var rest = sliverRest
+                let begins = rest.pointer(onSliver: onRail, at: .now)
+                if rest != sliverRest { sliverRest = rest }
+                if begins, let began = rest.began { exitWatch?.cancel(); exitWatch = restToPeek(since: began) }
+                return
             }
+            guard awaitingRail, onRail else { return }
+            awaitingRail = false
+            if !expanded { state.hoveringOverlay = true }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize?($0) }
         .pulsePresentation(state)
         .environment(\.showsRemaining, state.showsRemaining)
     }
 
-    /// A rest on the sliver of a tucked rail slides it out, with peeking on.
-    private func restToPeek() -> Task<Void, Never> {
+    /// A rest on the sliver of a tucked rail slides it out, with peeking on: the rest timed from `began`, if the pointer
+    /// stayed on the sliver throughout.
+    private func restToPeek(since began: Date) -> Task<Void, Never> {
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .seconds(SliverRest.seconds))
             // a click restore in the meantime leaves nothing to peek
-            if !Task.isCancelled, pointerInside?() == true, state.tuckedAway { state.peeking = true }
+            if !Task.isCancelled, sliverRest.lasted(since: began), pointerInside?() == true, state.tuckedAway { state.peeking = true }
         }
     }
 
@@ -1117,7 +1120,7 @@ struct OverlayView: View {
                         .accessibilityHidden(true)
                 }
                 .accessibilityLabel("Agents")
-                .accessibilityValue(board.spoken + (agents.hold != nil ? "; sounds and alerts are waiting" : ""))
+                .accessibilityValue(board.spoken + (agents.hold != nil ? "; the pop-up, sounds and alerts are waiting" : ""))
                 .accessibilityHint("Shows the agents open in Rex")
             }
             ForEach(state.enabledAccounts) { id in

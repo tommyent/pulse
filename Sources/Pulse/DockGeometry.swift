@@ -322,3 +322,23 @@ func hoverAfterLanding(pointerInside: Bool, tuckedAway: Bool, keyboardCard: Bool
     if pointerInside { return .hover }
     return keyboardCard ? .leave : .collapse
 }
+
+/// A rest on a tucked rail's sliver slides the rail out, with peeking on: the pointer stays on the sliver (the rail and
+/// the 12 pt around it) for `seconds`. The panel reaches past the sliver when the agents pop-up is open beside it, so
+/// a pointer moving on to the pop-up ends the rest there: the rail doesn't come out and move the pop-up under it.
+struct SliverRest: Equatable {
+    static let seconds = 0.4
+    private(set) var began: Date?   // the rest under way
+
+    /// The pointer moved (`onSliver` false: off the sliver, or out of the panel). On the sliver a rest begins unless one
+    /// is under way: true, time it from `began`. Off it, a rest ends.
+    mutating func pointer(onSliver: Bool, at now: Date) -> Bool {
+        guard onSliver else { began = nil; return false }
+        guard began == nil else { return false }
+        began = now
+        return true
+    }
+
+    /// At the end of the rest timed from `start`: whether the pointer has stayed on the sliver since.
+    func lasted(since start: Date) -> Bool { began == start }
+}
