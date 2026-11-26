@@ -903,7 +903,6 @@ struct OverlayView: View {
     var onPillFrame: ((CGRect) -> Void)? = nil
     var onBreakMenu: ((CGRect, @escaping () -> Void) -> Void)? = nil   // the cup's frame, and how to open Break settings
     var pointerInside: (() -> Bool)? = nil   // whether the pointer is really over the panel
-    var pointerOnCard: (() -> Bool)? = nil   // whether it is over the card or the agents pop-up, as last laid out
     var morph = MorphPlacement()   // the controller's: set while a hover grows or shrinks the rail
     @ObservedObject private var battery = BatteryMonitor.shared
     @ObservedObject private var breaks = BreakController.shared
@@ -912,6 +911,7 @@ struct OverlayView: View {
     @Environment(\.colorSchemeContrast) private var contrast   // for the tuck ticks' colours, read here above the presentation
     @Environment(\.openSettings) private var openSettings
     @State private var exitWatch: Task<Void, Never>?
+    @State private var awaitingRail = false   // came in beside the agents pop-up: the rail grows, or peeks, once reached
     @State private var cupFrame = CGRect.zero
 
     private var expanded: Bool { !state.tuckedAway && (state.hoveringOverlay || state.cardVisible || state.petVisible) }
@@ -981,27 +981,18 @@ struct OverlayView: View {
         .onHover { over in
             guard !state.dragging, !state.gliding else { return }
             exitWatch?.cancel(); exitWatch = nil
+            awaitingRail = false
             if state.tuckedAway {   // the sliver never expands; with peeking on, a rest on it slides the rail out
                 guard over, state.persisted.tuckPeek == true else { return }
-                exitWatch = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(400))
-                    // a rest on the agents pop-up beside the sliver isn't a rest on the sliver
-                    while !Task.isCancelled, popupShown, pointerOnCard?() == true { try? await Task.sleep(for: .milliseconds(100)) }
-                    // a click restore in the meantime leaves nothing to peek
-                    if !Task.isCancelled, pointerInside?() == true, state.tuckedAway { state.peeking = true }
-                }
+                // beside the agents pop-up only a rest on the sliver counts: the pointer's moves decide (below)
+                if popupShown { awaitingRail = true; return }
+                exitWatch = restToPeek()
                 return
             }
             if over {
-                // on the agents pop-up the rail stays as it is, so the rows don't move from under the pointer; it grows
-                // once the pointer goes on to the rail
-                if popupShown, !expanded, pointerOnCard?() == true {
-                    exitWatch = Task { @MainActor in
-                        while !Task.isCancelled, popupShown, pointerOnCard?() == true { try? await Task.sleep(for: .milliseconds(100)) }
-                        if !Task.isCancelled, pointerInside?() == true { state.hoveringOverlay = true }
-                    }
-                    return
-                }
+                // beside the agents pop-up the rail grows only once the pointer is on it (below): on the way to the
+                // pop-up the pointer crosses the panel's margin first, and a rail growing then would move its rows
+                if popupShown, !expanded { awaitingRail = true; return }
                 state.hoveringOverlay = true
                 return
             }
@@ -1011,15 +1002,37 @@ struct OverlayView: View {
             // shorter card shifts the rail inside the not yet resized panel. Then no later exit may come, so the
             // pointer is watched until it really leaves.
             guard pointerInside?() == true else { return state.collapseOverlay() }
+            // the agents pop-up shrinking under the pointer is such an exit: the rail still grows once it's reached
+            if popupShown, !expanded { awaitingRail = true }
             // shortcut: a 250 ms check, only after an exit the pointer didn't make
             exitWatch = Task { @MainActor in
                 while !Task.isCancelled, pointerInside?() == true { try? await Task.sleep(for: .milliseconds(250)) }
                 if !Task.isCancelled, !state.petVisible, !state.agentsByKeyboard { state.collapseOverlay() }
             }
         }
+        // the pointer reached the rail, or the margin around it, after coming in beside the agents pop-up
+        .onContinuousHover(coordinateSpace: .global) { phase in
+            guard awaitingRail, !state.dragging, !state.gliding, case let .active(point) = phase,
+                  railFrame.insetBy(dx: -12, dy: -12).contains(point) else { return }
+            awaitingRail = false
+            if state.tuckedAway {
+                if state.persisted.tuckPeek == true { exitWatch?.cancel(); exitWatch = restToPeek() }
+            } else if !expanded {
+                state.hoveringOverlay = true
+            }
+        }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize?($0) }
         .pulsePresentation(state)
         .environment(\.showsRemaining, state.showsRemaining)
+    }
+
+    /// A rest on the sliver of a tucked rail slides it out, with peeking on.
+    private func restToPeek() -> Task<Void, Never> {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            // a click restore in the meantime leaves nothing to peek
+            if !Task.isCancelled, pointerInside?() == true, state.tuckedAway { state.peeking = true }
+        }
     }
 
     /// A break's countdown grows out of the rail's middle; an open card moves along beside it.

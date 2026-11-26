@@ -232,7 +232,7 @@ struct AgentsPopup: View {
                 }
                 if rows.count > AgentPopup.most {
                     Button(action: more) {
-                        Text("\(rows.count - AgentPopup.most) more need you")
+                        Text(AgentPopup.more(rows.count - AgentPopup.most))
                             .font(.caption).foregroundStyle(.pulseSecondary)
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .contentShape(Rectangle())
@@ -472,7 +472,7 @@ struct AgentsAlertView: View {
                 AgentRows(rows: Array(rows.prefix(Self.most)), now: context.date, show: show)
             }
             .padding(.horizontal, -8)
-            let more = [rows.count > Self.most ? "\(rows.count - Self.most) more need you" : "",
+            let more = [rows.count > Self.most ? AgentPopup.more(rows.count - Self.most) : "",
                         finished.isEmpty ? "" : "\(finished.count) more finished: \(finished.map(\.place).joined(separator: ", "))"]
                 .filter { !$0.isEmpty }.joined(separator: ". ")
             if !more.isEmpty {

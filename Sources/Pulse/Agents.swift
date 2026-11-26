@@ -193,6 +193,9 @@ extension AgentBoard.Row {
 /// also hides it while a card is open, which lists the same agents.
 struct AgentPopup: Equatable {
     static let most = 3          // rows; past them, "N more need you"
+
+    /// The line for those past the rows shown: "1 more needs you", "2 more need you". The centre alert's too.
+    static func more(_ count: Int) -> String { count == 1 ? "1 more needs you" : "\(count) more need you" }
     static let longest = 200     // characters in a row's second line
 
     private var closed: [String: Date] = [:]      // block → when the wait or failure it was closed for began

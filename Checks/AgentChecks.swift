@@ -78,6 +78,7 @@ enum AgentChecks {
         _ = fresh.rows(AgentBoard(agents.filter { $0.id != "q" && $0.id != "a" }, now: now), held: false)
         assert(fresh.unannounced(fresh.rows(board, held: false)).map(\.id) == ["a", "q"], "both waits ended: read out again")
 
+        assert(AgentPopup.more(1) == "1 more needs you" && AgentPopup.more(3) == "3 more need you")
         // the state in short words
         func row(_ agent: BreakAgent) -> AgentBoard.Row { AgentBoard([agent], now: now).rows[0] }
         assert(row(waiting("a", since: 17, kind: .permission)).shortState(now) == "Approval · 3 min")
