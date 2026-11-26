@@ -33,9 +33,167 @@ enum AgentChecks {
         coalescedPlaceRefresh()
         context()
         notifier()
+        popup()
+        popupLine()
+        codexAsks()
         settingsAndRex()
         print("Agent checks passed: Rex's error state and kind, closed panes, waits kept across reports, the card's order and counts, "
-              + "the card by Mac, the bubbles, idle agents and their context, the quiet rules and a break on screen, one alert for each wait, which Rex app is asked and what a row click sends, the card's keys, off by default, and the ring only with Rex")
+              + "the card by Mac, the bubbles, idle agents and their context, the quiet rules and a break on screen, one alert for each wait, which Rex app is asked and what a row click sends, the card's keys, "
+            + "the pop-up's rows, closes and lines, what a waiting Codex agent asks, off by default, and the ring only with Rex")
+    }
+
+    static func popup() {
+        var p = AgentPopup()
+        let now = at(20)
+        // who needs you, in the card's order: the longest wait first, then the failures; nobody else
+        let agents = [working("w"), waiting("q", .codex, since: 19, kind: .question), finished("f", since: 18),
+                      waiting("a", since: 12, kind: .permission), failed("x", since: 15),
+                      BreakAgent(id: "i", app: .grok, blocked: false, idle: true, since: at(1))]
+        let board = AgentBoard(agents, now: now)
+        assert(p.rows(board, held: false).map(\.id) == ["a", "q", "x"])
+        // a quiet rule holds it: nobody listed, and afterwards they all are again
+        assert(p.rows(board, held: true).isEmpty && p.rows(board, held: false).map(\.id) == ["a", "q", "x"])
+        // a click on a row closes it for that wait; the × for everyone it lists
+        p.close([board.rows.first { $0.id == "a" }!.agent])
+        assert(p.rows(board, held: false).map(\.id) == ["q", "x"])
+        p.close(p.rows(board, held: false).map(\.agent))
+        assert(p.rows(board, held: false).isEmpty, "closed for everyone it listed")
+        // a new wait opens it again: a new agent, or the same one waiting anew (a new time)
+        let again = AgentBoard(agents.map { $0.id == "a" ? waiting("a", since: 19.5, kind: .permission) : $0 } + [waiting("n", .grok, since: 19.8, kind: .auth)], now: now)
+        assert(p.rows(again, held: false).map(\.id) == ["a", "n"])
+        // a closed wait is forgotten once it ends
+        var c = AgentPopup()
+        c.close([board.rows.first { $0.id == "q" }!.agent])
+        assert(c.rows(board, held: false).map(\.id) == ["a", "x"])
+        let ended = AgentBoard(agents.filter { $0.id != "q" }, now: now)
+        _ = c.rows(ended, held: false)
+        assert(c.rows(board, held: false).map(\.id) == ["a", "q", "x"], "q's wait ended while closed: it was forgotten")
+        // a failure whose × in the card was clicked isn't in the board, so not in the pop-up either
+        var fresh = AgentPopup()
+        assert(fresh.rows(AgentBoard(agents, dismissed: ["x": at(15)], now: now), held: false).map(\.id) == ["a", "q"])
+        // VoiceOver reads each wait once, a new wait of the same agent again, and one that ended and came back again
+        let rows = fresh.rows(board, held: false)
+        assert(fresh.unannounced(rows).map(\.id) == ["a", "q", "x"] && fresh.unannounced(rows).isEmpty)
+        assert(fresh.unannounced(fresh.rows(again, held: false)).map(\.id) == ["a", "n"])
+        _ = fresh.rows(AgentBoard(agents.filter { $0.id != "q" && $0.id != "a" }, now: now), held: false)
+        assert(fresh.unannounced(fresh.rows(board, held: false)).map(\.id) == ["a", "q"], "both waits ended: read out again")
+
+        // the state in short words
+        func row(_ agent: BreakAgent) -> AgentBoard.Row { AgentBoard([agent], now: now).rows[0] }
+        assert(row(waiting("a", since: 17, kind: .permission)).shortState(now) == "Approval · 3 min")
+        assert(row(waiting("a", since: 19.5, kind: .question)).shortState(now) == "Question")
+        assert(row(waiting("a", since: 14, kind: .auth)).shortState(now) == "Sign-in · 6 min")
+        assert(row(waiting("a", since: 0)).shortState(now) == "Waiting · 20 min")
+        assert(row(waiting("a", since: -100, kind: .permission)).shortState(now) == "Approval · 2 hr")
+        assert(row(failed("x", since: 11)).shortState(now) == "Failed · 9 min ago")
+    }
+
+    static func popupLine() {
+        let line = AgentPopup.line
+        // Claude Code's lead-ins go: the state already says "Approval" or "Question"
+        assert(line("approve Bash: npm test -- --watch=false") == "Bash: npm test -- --watch=false")
+        assert(line("answer: Which colour should the new button be? (Teal · Amber · Plum)") == "Which colour should the new button be? (Teal · Amber · Plum)")
+        assert(line("Approve the plan") == "Approve the plan", "only Claude's own lead-in, as it writes it")
+        // one line: the first, runs of space folded, invisible formatting gone
+        assert(line("  first   line \t here\nsecond line") == "first line here")
+        assert(line("a\u{202E}b\u{200B}c") == "abc" && line("") == "" && line("\n\n") == "")
+        // at most 200 characters
+        let long = line(String(repeating: "x", count: 500))
+        assert(long.count == 200 && long.hasSuffix("…"))
+        assert(line(String(repeating: "y", count: 200)) == String(repeating: "y", count: 200))
+        // secrets: Claude's own redaction stays as it is
+        assert(line("approve Bash: curl -s -H 'Authorization: [REDACTED]' https://example.invalid/ping")
+            == "Bash: curl -s -H 'Authorization: [REDACTED]' https://example.invalid/ping")
+        // other apps' lines and Codex's own words are redacted here
+        for (raw, cut) in [
+            ("curl -H 'Authorization: Bearer abcdef0123456789xyz' https://api.example.com", "curl -H 'Authorization: Bearer [REDACTED]' https://api.example.com"),   // gitleaks:allow (a fake token)
+            ("export API_TOKEN=sk-fake-0000TESTONLY && run", "export API_TOKEN=[REDACTED] && run"),
+            ("printf 'API_KEY=abc123' > .env", "printf 'API_KEY=[REDACTED]' > .env"),
+            ("curl 'https://example.invalid/hook?token=ghp_fake0000TESTONLY&x=1'", "curl 'https://example.invalid/hook?token=[REDACTED]&x=1'"),
+            ("mysql --password=hunter2 db", "mysql --password=[REDACTED] db"),
+            (#"{"client_secret": "s3cr3t-value"}"#, #"{"client_secret": "[REDACTED]"}"#),
+            ("git clone https://user:" + "pa55word@example.com/repo.git", "git clone https://[REDACTED]@example.com/repo.git"),   // split: a fake password scanners would flag
+            ("use sk-fake-0000TESTONLY for it", "use [REDACTED] for it"),
+            ("token ghp_abcdefghijklmnopqrstuvwxyz0123", "token [REDACTED]"),
+            ("key AKIAIOSFODNN7EXAMPLE here", "key [REDACTED] here"),   // AWS's documented example key
+        ] {
+            assert(line(raw) == cut, "\(raw) → \(line(raw))")
+        }
+        // plain words stay as they are
+        for plain in ["Sign in to Grok to continue", "Trust this folder?", "Write fake token to parent probe.env",
+                      "Which password manager should we support?", "Bash: npm run build -- --clean"] {
+            assert(line(plain) == plain, plain)
+        }
+    }
+
+    static func codexAsks() {
+        let fm = FileManager.default, home = fm.temporaryDirectory.appending(path: "pulse-asks-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: home) }
+        let secret = "sk-fake-0000TESTONLY"
+        let meta = #"{"type":"session_meta","payload":{"id":"t1","source":"cli"}}"#
+        let reason = "Do you approve running the command outside the read-only sandbox to write probe.env?"
+        // code mode: the call is a script; the reason is a string in it, the command beside it holds the secret
+        let exec = #"{"type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"c1","name":"exec","input":"text(await tools.exec_command({cmd:\"printf 'API_TOKEN=\#(secret)' > probe.env\",sandbox_permissions:\"require_escalated\",justification:\"\#(reason)\"}))\n"}}"#
+        let output = #"{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":"Exit code 0"}}"#
+        let question = #"{"type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"c2","arguments":"{\"questions\":[{\"header\":\"Database\",\"id\":\"db\",\"question\":\"Which database should the new table go in?\",\"options\":[{\"label\":\"Main\",\"description\":\"The main one.\"}]}]}"}}"#
+        let plainCall = #"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c3","arguments":"{\"cmd\":\"curl -H 'Authorization: Bearer \#(secret)' https://example.invalid\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"Needs the network to reach the API\"}"}}"#
+        let bare = #"{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"c4","name":"exec","input":"text(await tools.exec_command({cmd:\"echo \#(secret)\"}))"}}"#
+        let noise = [#"{"type":"event_msg","payload":{"type":"item_completed"}}"#, #"{"type":"response_item","payload":{"type":"message","status":"completed"}}"#,
+                     #"{"type":"token_usage_record","payload":{}}"#]
+        func file(_ lines: [String]) -> String {
+            let url = home.appending(path: ".codex/sessions/2026/11/25/rollout-\(UUID().uuidString).jsonl")
+            try! fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
+            return url.path
+        }
+        var open: [String] = []
+        let running = AgentContext.Processes(started: { _ in at(0) }, openFiles: { _ in open })
+        func asks(_ agent: BreakAgent = BreakAgent(id: "b", app: .codex, blocked: true, kind: .permission, since: at(10), pid: 4242),
+                  _ processes: AgentContext.Processes? = nil) -> String? {
+            AgentContext.codexAsks(agent, processes: processes ?? running)
+        }
+
+        // the reason of the call waiting for approval, never its command
+        open = [file([meta] + noise + [exec] + noise)]
+        assert(asks() == reason)
+        // a question's first question
+        open = [file([meta, exec, output, question] + noise)]
+        assert(asks() == "Which database should the new table go in?")
+        // a plain call's JSON arguments
+        open = [file([meta, plainCall])]
+        assert(asks() == "Needs the network to reach the API")
+        // nothing once the latest call has its output, and an older call left without one is never taken for it
+        open = [file([meta, exec, output])]
+        assert(asks() == nil)
+        open = [file([meta, plainCall, exec, output])]
+        assert(asks() == nil, "an older call without output isn't the one waiting")
+        // a call with no reason: nothing, never its command instead
+        open = [file([meta, bare])]
+        assert(asks() == nil)
+        // the secret in a command never comes out, whichever call is pending
+        for lines in [[meta, exec], [meta, plainCall], [meta, bare], [meta, question], [meta, exec, output]] {
+            open = [file(lines)]
+            let said = asks() ?? ""
+            assert(!said.contains(secret) && !said.contains("printf") && !said.contains("curl") && !said.contains("echo"), "\(lines)")
+        }
+        // tied to the pane as the context is, or nothing: another Mac, a process started after the wait, none at all,
+        // two conversations open, a helper's thread only; and only for a waiting Codex agent
+        open = [file([meta, exec])]
+        assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, host: "studio", since: at(10), pid: 4242)) == nil)
+        assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, since: at(10), pid: 4242), .init(started: { _ in at(10.5) }, openFiles: { _ in open })) == nil)
+        assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, since: at(10))) == nil, "no process")
+        assert(asks(BreakAgent(id: "b", app: .codex, blocked: false, since: at(10), pid: 4242)) == nil, "not waiting")
+        assert(asks(BreakAgent(id: "b", app: .claude, blocked: true, since: at(10), pid: 4242)) == nil)
+        open = [file([meta, exec]), file([meta, question])]
+        assert(asks() == nil, "two conversations open")
+        open = [file([#"{"type":"session_meta","payload":{"id":"t2","parent_thread_id":"t1","source":{"subagent":{}}}}"#, exec])]
+        assert(asks() == nil, "a helper's thread only")
+        // the string in a script, as JSON reads it: escapes decoded, a broken one or a single-quoted one nothing
+        assert(AgentContext.codeString("justification", in: #"f({cmd:"x",justification:"Say \"hi\"\nnow"})"#) == "Say \"hi\"\nnow")
+        assert(AgentContext.codeString("justification", in: #"f({justification:'single'})"#) == nil)
+        assert(AgentContext.codeString("justification", in: #"f({justification:"bad \q escape"})"#) == nil)
+        assert(AgentContext.codeString("justification", in: #"f({my_justification:"x"})"#) == nil, "the whole name")
+        assert(AgentContext.codexPending(Data()) == nil && AgentContext.codexPending(Data("not json\n".utf8)) == nil)
     }
 
     static func parsing() {

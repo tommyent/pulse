@@ -28,6 +28,16 @@ final class AgentsMonitor: ObservableObject {
     @Published private(set) var selection = AgentCardSelection()
     /// Why the card's shortcut isn't working, for Settings: it's the voice shortcut's, or it couldn't be registered.
     @Published var shortcutNote: String?
+    /// Who the pop-up beside the ring lists (`AgentPopup.rows`): empty while nobody needs you, while a quiet rule
+    /// holds, or once it was closed for everyone. The overlay hides it while a card is open.
+    @Published private(set) var popup: [AgentBoard.Row] = []
+    /// What each of them waits on, by block, as one line (`AgentPopup.line`).
+    @Published private(set) var popupLines: [String: String] = [:]
+
+    private var popupState = AgentPopup()
+    private var codexAsks: [String: (since: Date, text: String)] = [:]   // what a waiting Codex agent asks, by block
+    private var codexTries: [String: (since: Date, count: Int)] = [:]    // its session file read, for this wait
+    private var readingAsks = false
 
     private var contextReads = AgentContext.Reads()   // which idle agents have been looked up for their idle spell
     private var readingContexts = false
@@ -63,6 +73,11 @@ final class AgentsMonitor: ObservableObject {
                 self?.update()
             }
             .store(in: &cancellables)
+        // Rex in front is a quiet rule: the pop-up goes as Rex comes forward, not at the next tick
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in if self?.board.needsYou ?? 0 > 0 { self?.update() } }
+            .store(in: &cancellables)
     }
 
     /// Looks for Rex again: at launch, and when Settings opens, where a Rex installed since should show.
@@ -95,6 +110,7 @@ final class AgentsMonitor: ObservableObject {
         let result = notifier.step(needing, now: now, settings: settings, hold: rule)
         if result.sound { play(settings.sound) }
         if result.alert { showAlert(after: result.after) } else if panel != nil { showAlert(after: alertAfter, again: true) }
+        updatePopup(fresh, held: rule != nil, now: now)
 
         let every: TimeInterval? = needing.isEmpty ? (fresh.justFinished ? 30 : nil) : 5
         guard every != timer?.timeInterval else { return }
@@ -154,6 +170,64 @@ final class AgentsMonitor: ObservableObject {
         alertAfter = nil
     }
 
+    // MARK: the pop-up
+
+    private func updatePopup(_ board: AgentBoard, held: Bool, now: Date) {
+        let rows = popupState.rows(board, held: held)
+        if rows != popup { popup = rows }
+        readCodexAsks(board.rows.filter { $0.state == .waiting })
+        refreshPopupLines()
+        // it appears unasked, so VoiceOver says who is new; not while a card that lists them is open instead
+        guard let state, !state.cardVisible, !state.petVisible else { return }
+        let new = popupState.unannounced(rows)
+        if !new.isEmpty {
+            AccessibilityNotification.Announcement(new.map { "\($0.place), \($0.stateText(now))" }.joined(separator: ". ")).post()
+        }
+    }
+
+    /// The pop-up's ×: closed for the waits and failures it lists now; a new one opens it again.
+    func closePopup() {
+        popupState.close(popup.map(\.agent))
+        update()
+    }
+
+    /// Each row's second line: the agent's own line through Rex, or for a Codex agent, which sends none, what its
+    /// session file says it asks.
+    private func refreshPopupLines() {
+        var lines: [String: String] = [:]
+        for row in popup where lines[row.id] == nil {
+            var text = AgentPopup.line(row.agent.msg)
+            if text.isEmpty, let asks = codexAsks[row.id], asks.since == row.agent.since { text = AgentPopup.line(asks.text) }
+            if !text.isEmpty { lines[row.id] = text }
+        }
+        if lines != popupLines { popupLines = lines }
+    }
+
+    /// Reads what waiting Codex agents on this Mac ask from their session files, off the main thread. Codex may write
+    /// the request a moment after Rex hears of the wait, so each wait gets up to three reads, one per update.
+    private func readCodexAsks(_ waiting: [AgentBoard.Row]) {
+        let codex: [BreakAgent] = waiting.map(\.agent).filter { agent in
+            agent.app == .codex && agent.msg.isEmpty && agent.host.isEmpty && agent.pid != nil && agent.since != nil
+        }
+        var began: [String: Date] = [:]
+        for agent in codex where began[agent.id] == nil { began[agent.id] = agent.since }
+        codexAsks = codexAsks.filter { began[$0.key] == $0.value.since }
+        codexTries = codexTries.filter { began[$0.key] == $0.value.since }
+        guard !readingAsks else { return }
+        let wanted = codex.filter { codexAsks[$0.id] == nil && (codexTries[$0.id]?.count ?? 0) < 3 }
+        guard !wanted.isEmpty else { return }
+        for agent in wanted { codexTries[agent.id] = (agent.since!, (codexTries[agent.id]?.count ?? 0) + 1) }
+        readingAsks = true
+        Task.detached(priority: .utility) {
+            let found = wanted.compactMap { agent in AgentContext.codexAsks(agent).map { (agent, $0) } }
+            await MainActor.run {
+                for (agent, text) in found { self.codexAsks[agent.id] = (agent.since!, text) }
+                self.readingAsks = false
+                self.refreshPopupLines()
+            }
+        }
+    }
+
     // MARK: idle agents' context
 
     /// The open card asks for this every half minute. Each idle agent on this Mac is looked up once for its idle
@@ -211,6 +285,8 @@ final class AgentsMonitor: ObservableObject {
     func show(_ agent: BreakAgent) {
         state?.collapseOverlay()
         closeAlert()
+        popupState.close([agent])   // seen: the pop-up doesn't list this wait again
+        update()
         let rex = RexAgents.executable(), click = clicks.next(), earlier = showing
         // Only the latest click counts. An earlier one sends nothing more, and this one waits for whatever request
         // that one had under way, so the pane Rex ends on is the one clicked last.

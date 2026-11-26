@@ -903,6 +903,7 @@ struct OverlayView: View {
     var onPillFrame: ((CGRect) -> Void)? = nil
     var onBreakMenu: ((CGRect, @escaping () -> Void) -> Void)? = nil   // the cup's frame, and how to open Break settings
     var pointerInside: (() -> Bool)? = nil   // whether the pointer is really over the panel
+    var pointerOnCard: (() -> Bool)? = nil   // whether it is over the card or the agents pop-up, as last laid out
     var morph = MorphPlacement()   // the controller's: set while a hover grows or shrinks the rail
     @ObservedObject private var battery = BatteryMonitor.shared
     @ObservedObject private var breaks = BreakController.shared
@@ -916,6 +917,8 @@ struct OverlayView: View {
     private var expanded: Bool { !state.tuckedAway && (state.hoveringOverlay || state.cardVisible || state.petVisible) }
     /// The agents ring is on the rail: switched on, and Rex is on this Mac.
     private var showsAgents: Bool { state.persisted.agents.onRail(rexFound: agents.rexFound) }
+    /// The agents pop-up beside the ring: someone needs you, and no card is open (one would list the same agents).
+    private var popupShown: Bool { showsAgents && !agents.popup.isEmpty && !state.cardVisible && !state.petVisible }
     @State private var itemFrames: [String: CGRect] = [:]   // the pet and each ring, so a card's tail points at its own
     /// "battery" or "agents": the open card is that ring's. In AppState, where the agents shortcut can open it too.
     private var sideCard: String? {
@@ -982,12 +985,26 @@ struct OverlayView: View {
                 guard over, state.persisted.tuckPeek == true else { return }
                 exitWatch = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(400))
+                    // a rest on the agents pop-up beside the sliver isn't a rest on the sliver
+                    while !Task.isCancelled, popupShown, pointerOnCard?() == true { try? await Task.sleep(for: .milliseconds(100)) }
                     // a click restore in the meantime leaves nothing to peek
                     if !Task.isCancelled, pointerInside?() == true, state.tuckedAway { state.peeking = true }
                 }
                 return
             }
-            if over { state.hoveringOverlay = true; return }
+            if over {
+                // on the agents pop-up the rail stays as it is, so the rows don't move from under the pointer; it grows
+                // once the pointer goes on to the rail
+                if popupShown, !expanded, pointerOnCard?() == true {
+                    exitWatch = Task { @MainActor in
+                        while !Task.isCancelled, popupShown, pointerOnCard?() == true { try? await Task.sleep(for: .milliseconds(100)) }
+                        if !Task.isCancelled, pointerInside?() == true { state.hoveringOverlay = true }
+                    }
+                    return
+                }
+                state.hoveringOverlay = true
+                return
+            }
             // a chat stays open until a click outside, and so does the agents card its shortcut opened
             guard !state.petVisible, !state.agentsByKeyboard else { return }
             // Hover also ends without the pointer leaving: when Pulse hands focus back as the pet closes, and while a
@@ -1013,7 +1030,7 @@ struct OverlayView: View {
             : AnyLayout(HStackLayout(alignment: tail == .top ? .top : .bottom, spacing: 10))
         beside {
             BreakPill(controller: breaks, tail: tail, onFrame: onPillFrame)
-            let shift = cardShift(state.petVisible ? "pet" : sideCard ?? ringKey(state.selected, pool: state.selectedPool))
+            let shift = cardShift(state.petVisible ? "pet" : popupShown ? "agents" : sideCard ?? ringKey(state.selected, pool: state.selectedPool))
             usageOrPetCard(tail: tail)
                 .offset(x: state.dock.isVertical ? 0 : shift, y: state.dock.isVertical ? shift : 0)
         }
@@ -1046,6 +1063,11 @@ struct OverlayView: View {
             let pool = pools.indices.contains(state.selectedPool) ? state.selectedPool : 0
             UsageCard(snapshot: snapshot, windows: pools[pool], pool: pool,
                       tailEdge: tail, tailAt: tailAt(ringKey(state.selected, pool: state.selectedPool)))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0; onCardFrame?($0) }
+        } else if popupShown {
+            // beside the resting rail, and beside the sliver of a tucked one: it sits on the rail's inner side
+            AgentsPopup(rows: agents.popup, lines: agents.popupLines, show: agents.show, close: agents.closePopup,
+                        more: { state.toggleSide("agents") }, tailEdge: tail, tailAt: tailAt("agents"))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0; onCardFrame?($0) }
         }
     }

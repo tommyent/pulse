@@ -176,6 +176,81 @@ struct AgentBoard: Equatable {
     }
 }
 
+extension AgentBoard.Row {
+    /// The pop-up's state, in short words so a pane on another Mac keeps its name: "Approval · 3 min", "Question",
+    /// "Sign-in · 6 min"; a failure as the card says it, "Failed · 9 min ago".
+    func shortState(_ now: Date) -> String {
+        let full = stateText(now)
+        guard state == .waiting else { return full }
+        let what = switch agent.kind { case .permission: "Approval"; case .question: "Question"; case .auth: "Sign-in"; case nil: "Waiting" }
+        return full.range(of: " · ").map { "\(what) · \(full[$0.upperBound...])" } ?? what
+    }
+}
+
+/// The pop-up beside the agents ring: whoever needs you (waiting or failed), from the moment they do until they no
+/// longer do or the pop-up is closed for them. A wait or failure closed with the × or a click on its row stays closed;
+/// a new one opens it again. While a quiet rule holds it lists nobody, as the sound and the alert wait; the overlay
+/// also hides it while a card is open, which lists the same agents.
+struct AgentPopup: Equatable {
+    static let most = 3          // rows; past them, "N more need you"
+    static let longest = 200     // characters in a row's second line
+
+    private var closed: [String: Date] = [:]      // block → when the wait or failure it was closed for began
+    private var announced: [String: Date] = [:]   // the same, for the ones VoiceOver has read out
+
+    /// The rows to list, in the card's order: the longest wait first. Closed waits that have ended are forgotten.
+    mutating func rows(_ board: AgentBoard, held: Bool) -> [AgentBoard.Row] {
+        let needing = board.rows.filter { $0.state == .waiting || $0.state == .failed }
+        let began = Dictionary(needing.map { ($0.id, Self.began($0.agent)) }) { first, _ in first }
+        closed = closed.filter { began[$0.key] == $0.value }
+        announced = announced.filter { began[$0.key] == $0.value }
+        return held ? [] : needing.filter { closed[$0.id] != began[$0.id] }
+    }
+
+    /// The × closes it for everyone it lists; a click on a row, for that agent's wait.
+    mutating func close(_ agents: [BreakAgent]) {
+        for agent in agents { closed[agent.id] = Self.began(agent) }
+    }
+
+    /// The rows VoiceOver hasn't read out for this wait yet; from now they count as read.
+    mutating func unannounced(_ rows: [AgentBoard.Row]) -> [AgentBoard.Row] {
+        let new = rows.filter { announced[$0.id] != Self.began($0.agent) }
+        for row in new { announced[row.id] = Self.began(row.agent) }
+        return new
+    }
+
+    private static func began(_ agent: BreakAgent) -> Date { agent.since ?? .distantPast }
+
+    /// What an agent waits on, as one line of untrusted text: its first line, without invisible formatting, runs of
+    /// space, Claude Code's lead-in ("approve ", "answer: ") that the state already says, or anything shaped like a
+    /// secret; at most `longest` characters. The pop-up shows it unasked, during a screen share too.
+    static func line(_ text: String) -> String {
+        let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        var line = RexAgents.plain(first).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        for lead in ["approve ", "answer: "] where line.hasPrefix(lead) { line.removeFirst(lead.count) }
+        line = redacted(line)
+        return line.count > longest ? String(line.prefix(longest - 1)) + "…" : line
+    }
+
+    /// Hides values that look like secrets: a bearer token, a key-like name's value (`API_TOKEN=…`, `password: …`,
+    /// `?token=…`), a password in a URL, and tokens by their well-known prefixes. Claude Code redacts its own lines
+    /// already; this is for every other app's, and for what Pulse reads from Codex's session file.
+    static func redacted(_ text: String) -> String {
+        var out = text
+        for (pattern, template) in secretShapes {
+            out = pattern.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: template)
+        }
+        return out
+    }
+
+    private static let secretShapes: [(NSRegularExpression, String)] = [
+        (#"(?i)\b(bearer|basic)\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{8,}"#, "$1 [REDACTED]"),
+        (#"(?i)\b([A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|secret|token|passw(?:or)?d|pwd|auth|credentials?)[A-Za-z0-9_-]*['"]?\s*[:=]\s*)(['"]?)(?!\[REDACTED\]|bearer\b|basic\b)[^\s'"&,;]+"#, "$1$2[REDACTED]"),
+        (#"://[^/\s:@]+:[^/\s@]+@"#, "://[REDACTED]@"),
+        (#"\b(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|xai-[A-Za-z0-9]{16,})"#, "[REDACTED]"),
+    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+}
+
 /// The agents card under the keyboard, once its shortcut has opened it: which row is selected and what a key does.
 /// The selection is an agent, not a place in the list, because the rows move as the agents' states change.
 struct AgentCardSelection: Equatable {

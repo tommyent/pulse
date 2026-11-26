@@ -205,6 +205,112 @@ struct AgentsCard: View {
     }
 }
 
+/// The pop-up beside the agents ring, in the usage cards' bubble: whoever needs you, from the moment they do, one row
+/// each with what it waits on. It never takes the keyboard. A click on a row shows that pane in Rex, as the card's rows
+/// do; the × in its corner (on hover, or always with VoiceOver) closes it until someone else needs you.
+/// Plain values, not the monitor, so it can be rendered on its own.
+struct AgentsPopup: View {
+    static let width: CGFloat = 272
+    let rows: [AgentBoard.Row]          // who needs you, in the card's order (`AgentPopup.rows`)
+    var lines: [String: String] = [:]   // what each waits on, by block, as one line (`AgentPopup.line`)
+    let show: (BreakAgent) -> Void
+    let close: () -> Void
+    var more: () -> Void = {}           // opens the agents card, for those past the first rows
+    var tailEdge: Edge = .trailing
+    var tailAt: CGFloat? = nil
+    @Environment(\.pulseSkin) private var skin
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var hovering = false
+
+    var body: some View {
+        let sideways = tailEdge == .leading || tailEdge == .trailing
+        // every half minute: the waits count up
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(rows.prefix(AgentPopup.most)) { row in
+                    PopupRow(row: row, line: lines[row.id] ?? "", now: context.date, show: show)
+                }
+                if rows.count > AgentPopup.most {
+                    Button(action: more) {
+                        Text("\(rows.count - AgentPopup.most) more need you")
+                            .font(.caption).foregroundStyle(.pulseSecondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the agents card")
+                }
+            }
+        }
+        .padding(.vertical, 7).padding(.horizontal, 5)   // the rows' own padding is their highlight's
+        .padding(Edge.Set(tailEdge), BubbleShape.tailWidth)
+        .frame(width: Self.width + (sideways ? BubbleShape.tailWidth : 0))
+        .pulseSurface(in: BubbleShape(edge: tailEdge, at: tailAt))
+        // in the bubble's rounded corner, which its frame covers but the bubble doesn't: clicks there are the pop-up's
+        .overlay(alignment: .topLeading) {
+            if hovering || voiceOver {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.pulsePrimary)
+                        .frame(width: 15, height: 15)
+                        .background(Circle().fill((skin.groove?.slab ?? skin.surface).color))
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 0.6))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, tailEdge == .leading ? BubbleShape.tailWidth : 0)
+                .padding(.top, tailEdge == .top ? BubbleShape.tailWidth : 0)
+                .help("Close until another agent needs you")
+                .accessibilityLabel("Close the agents pop-up")
+            }
+        }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(AgentsAlertView.title(rows.count))
+    }
+
+    private struct PopupRow: View {
+        let row: AgentBoard.Row
+        let line: String
+        let now: Date
+        let show: (BreakAgent) -> Void
+        @State private var hovering = false
+
+        var body: some View {
+            let agent = row.agent
+            Button { show(agent) } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    BrandIcon(account: agent.app.account, size: 15).padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("\(Text(row.pane).fontWeight(.medium))\(Text(agent.host.isEmpty ? "" : " on \(agent.host)").foregroundStyle(.pulseSecondary))")
+                                .font(.system(size: 11)).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Text(row.shortState(now)).font(.caption).lineLimit(1).fixedSize()
+                                .foregroundStyle(row.state == .failed ? Color.red : Color.orange)
+                        }
+                        if !line.isEmpty {
+                            // untrusted text, cut to one line: plain, never Markdown
+                            Text(verbatim: line).font(.caption).lineLimit(1).truncationMode(.tail)
+                                .foregroundStyle(.pulseSecondary)
+                        }
+                    }
+                }
+                .foregroundStyle(.pulsePrimary)
+                .padding(.vertical, 4).padding(.horizontal, 8)
+                .background(Color.primary.opacity(hovering ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help("Show in Rex")
+            .accessibilityLabel([row.place, row.stateText(now), line].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityHint("Shows this pane in Rex")
+        }
+    }
+}
+
 /// The card's and the alert's rows: a line between those who need you and the rest, and the idle ones under their own
 /// heading. With agents on more than one Mac, each Mac's rows come under a header with its counts: "This Mac", then each
 /// other Mac by its Rex label.
@@ -427,7 +533,8 @@ struct AgentSettingsSection: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("While the ring is on, Pulse reads pane labels and status lines through Rex. It never starts a Rex server. Orange means an agent is waiting, red means it failed, and a tick marks a recent finish.")
                         Text("While the card is open, Pulse also checks context usage for idle local agents. It uses the process start time and open files to find the agent’s session, then reads its token counts. This needs no extra permission.")
-                        Text("Use ↑ and ↓ to choose an agent, Return to show its pane in Rex, or Esc to close the card. Replies happen in Rex. Pulse sends no notifications and holds its sound and alert while Rex is in front.")
+                        Text("When an agent needs you, a pop-up beside the ring lists it with what it waits on. Codex doesn’t tell Rex, so for a Codex agent on this Mac Pulse reads that from the agent’s session file the same way: the reason it gave or its question, never the command.")
+                        Text("Use ↑ and ↓ to choose an agent, Return to show its pane in Rex, or Esc to close the card. Replies happen in Rex. Pulse sends no notifications and holds its pop-up, sound and alert while Rex is in front.")
                     }
                     .font(.callout).foregroundStyle(.pulseSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -462,20 +569,20 @@ struct AgentSettingsSection: View {
                     Text("Pulse's own alert in the middle of the screen, once for each wait. It stays until you click Dismiss, or until nobody needs you any more")
                 }
             }
-            Section("Hold sounds and alerts") {
+            Section("Hold the pop-up, sounds and alerts") {
                 Toggle(isOn: $settings.holdWhilePaused) {
                     Text("While breaks are paused")
                     Text("The pause you choose from the cup on the rail")
                 }
-                .accessibilityLabel("Hold agent sounds and alerts while breaks are paused")
+                .accessibilityLabel("Hold the agents pop-up, sounds and alerts while breaks are paused")
                 Toggle(isOn: $settings.holdDuringCalls) {
                     Text("During calls")
                     Text("While an app is using the microphone, and during a Pulse voice call")
                 }
-                .accessibilityLabel("Hold agent sounds and alerts during calls")
+                .accessibilityLabel("Hold the agents pop-up, sounds and alerts during calls")
                 Toggle("While the screen is locked", isOn: $settings.holdWhileLocked)
-                    .accessibilityLabel("Hold agent sounds and alerts while the screen is locked")
-                Text("They always wait during a break on screen and while Rex is in front, too. The rail keeps counting. When the hold ends, one alert lists the agents still waiting, not one alert for each.")
+                    .accessibilityLabel("Hold the agents pop-up, sounds and alerts while the screen is locked")
+                Text("They always wait during a break on screen and while Rex is in front, too. The rail keeps counting. When the hold ends, the pop-up lists the agents still waiting, and one alert covers them, not one alert for each.")
                     .font(.caption).foregroundStyle(.pulseSecondary)
             }
         }

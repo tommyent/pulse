@@ -13,6 +13,9 @@ import Foundation
 ///
 /// Nothing is shown for an agent on another Mac, for one whose process has gone (or whose process number now belongs
 /// to something started later), or when the process leads to no session or to more than one.
+///
+/// The pop-up reads Codex's session file the same way for a waiting agent (`codexAsks`): Codex tells Rex nothing about
+/// what it waits on.
 struct AgentContext: Equatable {
     var tokens: Int
     var window: Int?   // nil when the session data doesn't say how large the model's context is
@@ -34,9 +37,7 @@ struct AgentContext: Equatable {
 
     static func read(_ agent: BreakAgent, home: URL = FileManager.default.homeDirectoryForCurrentUser,
                      processes: Processes = .live) -> AgentContext? {
-        // the process that reported the status, still running: one started after the report only shares its number
-        guard agent.host.isEmpty, let pid = agent.pid, let since = agent.since,
-              let started = processes.started(pid), started <= since else { return nil }
+        guard let pid = process(of: agent, processes) else { return nil }
         switch agent.app {
         case .claude:
             guard let record = try? Data(contentsOf: home.appending(path: ".claude/sessions/\(pid).json")),
@@ -45,13 +46,7 @@ struct AgentContext: Equatable {
             // a reply's line is usually near the end; one long tool result can push it further back
             return tail(transcript, 512 << 10).flatMap(claudeContext) ?? tail(transcript, 4 << 20).flatMap(claudeContext)
         case .codex:
-            let files = processes.openFiles(pid).filter { $0.contains("/.codex/sessions/") && $0.hasSuffix(".jsonl") }
-            let kinds = files.map { codexIsOwnThread(firstLine(URL(fileURLWithPath: $0))) }
-            // one that can't be told apart might be a second conversation: then no number at all
-            guard !kinds.contains(nil) else { return nil }
-            let own = zip(files, kinds).filter { $0.1 == true }.map { $0.0 }
-            guard own.count == 1 else { return nil }
-            return tail(URL(fileURLWithPath: own[0]), 512 << 10).flatMap(codexContext)
+            return codexSession(pid, processes).flatMap { tail($0, 512 << 10) }.flatMap(codexContext)
         case .grok:
             let logs = Set(processes.openFiles(pid).filter { $0.contains("/.grok/sessions/") && $0.hasSuffix("/events.jsonl") })
             guard logs.count == 1, let log = logs.first else { return nil }
@@ -79,6 +74,60 @@ struct AgentContext: Equatable {
         func covers(_ id: String) -> Bool { spells[id] != nil }
 
         mutating func read(_ agent: BreakAgent) { spells[agent.id] = agent.since }
+    }
+
+    /// The process that reported the agent's status, on this Mac and still running: one started after the report only
+    /// shares its number.
+    static func process(of agent: BreakAgent, _ processes: Processes) -> Int32? {
+        guard agent.host.isEmpty, let pid = agent.pid, let since = agent.since,
+              let started = processes.started(pid), started <= since else { return nil }
+        return pid
+    }
+
+    // MARK: what a waiting agent asks
+
+    /// What a waiting Codex agent on this Mac asks, which Codex doesn't tell Rex: the reason it gave for a command it
+    /// wants to run, or its question, read from its own session file and tied to the pane as its context is. Never
+    /// the command, which the file holds raw, secrets and all. nil when it can't be told with certainty.
+    static func codexAsks(_ agent: BreakAgent, processes: Processes = .live) -> String? {
+        guard agent.app == .codex, agent.blocked, let pid = process(of: agent, processes),
+              let file = codexSession(pid, processes) else { return nil }
+        return tail(file, 512 << 10).flatMap(codexPending)
+    }
+
+    /// The latest tool call in a Codex session file's tail, while it has no output yet: an approval's reason
+    /// (`justification`) or `request_user_input`'s first question. nil once it has its output, or when it asks
+    /// nothing that can be read: an older call left without output is never taken for the current one.
+    static func codexPending(_ tail: Data) -> String? {
+        var answered = Set<String>()
+        for line in tail.split(separator: 0x0A).reversed() {
+            guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  entry["type"] as? String == "response_item", let item = entry["payload"] as? [String: Any],
+                  let type = item["type"] as? String, let call = item["call_id"] as? String else { continue }
+            if type.hasSuffix("_output") { answered.insert(call); continue }
+            guard type == "function_call" || type == "custom_tool_call", !answered.contains(call) else { return nil }
+            let input = item["arguments"] as? String ?? item["input"] as? String ?? ""
+            let fields = (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: Any]
+            if item["name"] as? String == "request_user_input" {
+                let question = ((fields?["questions"] as? [[String: Any]])?.first)?["question"] as? String
+                return question.flatMap { $0.isEmpty ? nil : $0 }
+            }
+            // a plain call's arguments are JSON; in code mode they are a script: `exec_command({cmd:…, justification:"…"})`
+            if let reason = fields?["justification"] as? String { return reason.isEmpty ? nil : reason }
+            return codeString("justification", in: input)
+        }
+        return nil
+    }
+
+    /// A double-quoted string value named `key` in a code-mode script, decoded as JSON decodes one. nil when there's
+    /// none, or it is written in a way JSON can't read.
+    static func codeString(_ key: String, in script: String) -> String? {
+        guard let pattern = try? NSRegularExpression(pattern: "\\b\(key)\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""),
+              let match = pattern.firstMatch(in: script, range: NSRange(script.startIndex..., in: script)),
+              let range = Range(match.range(at: 1), in: script),
+              let value = try? JSONSerialization.jsonObject(with: Data("\"\(script[range])\"".utf8), options: .fragmentsAllowed) as? String,
+              !value.isEmpty else { return nil }
+        return value
     }
 
     // MARK: Claude Code
@@ -117,6 +166,16 @@ struct AgentContext: Equatable {
     }
 
     // MARK: Codex
+
+    /// The conversation's own session file among those the process holds open; nil with none, or more than one. A
+    /// file that can't be told apart might be a second conversation: then none either.
+    static func codexSession(_ pid: Int32, _ processes: Processes) -> URL? {
+        let files = processes.openFiles(pid).filter { $0.contains("/.codex/sessions/") && $0.hasSuffix(".jsonl") }
+        let kinds = files.map { codexIsOwnThread(firstLine(URL(fileURLWithPath: $0))) }
+        guard !kinds.contains(nil) else { return nil }
+        let own = zip(files, kinds).filter { $0.1 == true }.map { $0.0 }
+        return own.count == 1 ? URL(fileURLWithPath: own[0]) : nil
+    }
 
     /// A session file's first line: true for the conversation itself, false for a helper's thread, which the same
     /// process also keeps open, and nil when the line can't be read or isn't the session's own description.

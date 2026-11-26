@@ -292,10 +292,20 @@ final class OverlayController {
         }
         // a click on the countdown must not collapse the rail: the pill would move off the pointer before mouse-up
         if event.window !== panel || overlayClickIsOutside(point, in: CGRect(origin: .zero, size: panel.frame.size),
-                                                          rail: railFrame, card: state.cardVisible || state.petVisible ? cardFrame : nil)
+                                                          rail: railFrame, card: cardShown ? cardFrame : nil)
             && !(BreakController.shared.phase.isCountdown && pillFrame.contains(point)) {
             state.collapseOverlay()
         }
+    }
+
+    /// A card, or the agents pop-up, is beside the rail: its frame is inside for clicks and hover.
+    private var cardShown: Bool { state.cardVisible || state.petVisible || !AgentsMonitor.shared.popup.isEmpty }
+
+    /// Whether the pointer is over the card or the pop-up, by the frame SwiftUI last laid it out at.
+    private var pointerOnCard: Bool {
+        guard cardShown else { return false }
+        let mouse = NSEvent.mouseLocation, frame = panel.frame
+        return cardFrame.contains(CGPoint(x: mouse.x - frame.minX, y: frame.maxY - mouse.y))
     }
 
     /// Content grows away from the selected edge; never move it under an active drag.
@@ -606,6 +616,7 @@ final class OverlayController {
             onBreakMenu: { [weak self] cup, openSettings in self?.showBreakMenu(at: cup, openSettings: openSettings) },
             // the same area the peek watch and a landing use, so no path ends a peek the others would keep
             pointerInside: { [weak self] in self.map { $0.peekArea.contains(NSEvent.mouseLocation) } ?? false },
+            pointerOnCard: { [weak self] in self?.pointerOnCard ?? false },
             morph: morph))
         panel.contentView = hosting
         hosting.wantsLayer = true   // the mask that hides what lies past the screen edge
