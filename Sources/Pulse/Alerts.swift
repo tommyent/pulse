@@ -30,7 +30,8 @@ enum AlertPanel {
     /// An open alert's content redrawn in place: no new announcement, its Dismiss as it was, centred again only if
     /// its size changed.
     static func update<Content: View>(_ panel: NSPanel, _ content: Content, state: AppState) {
-        guard let hosting = panel.contentView as? OverlayHostingView else { return }
+        // the app's OverlayHostingView is one of these; named by its base, which the state checks' stand-in compiles with
+        guard let hosting = panel.contentView as? NSHostingView<AnyView> else { return }
         hosting.rootView = AnyView(AnyView(content.pulsePresentation(state).environment(\.showsRemaining, state.showsRemaining))
             .modifier(ThemeScheme()))   // as OverlayHostingView's init wraps it
         if hosting.fittingSize != panel.frame.size { center(panel, hosting) }
