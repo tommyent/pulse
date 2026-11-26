@@ -626,7 +626,7 @@ final class RexAgents: ObservableObject {
         }
         // the process that reported the status, which the idle rows' context is found through
         agent.pid = ((record["owner"] as? [String: Any])?["pid"] as? Int).flatMap(Int32.init(exactly:))
-        agent.sinceKnown = at != nil || live
+        agent.sinceKnown = agent.since == nil || at != nil || live   // only a time that isn't the start is unknown
         return agent
     }
 
