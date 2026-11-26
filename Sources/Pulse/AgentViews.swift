@@ -533,7 +533,7 @@ struct AgentSettingsSection: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("While the ring is on, Pulse reads pane labels and status lines through Rex. It never starts a Rex server. Orange means an agent is waiting, red means it failed, and a tick marks a recent finish.")
                         Text("While the card is open, Pulse also checks context usage for idle local agents. It uses the process start time and open files to find the agent’s session, then reads its token counts. This needs no extra permission.")
-                        Text("When an agent needs you, a pop-up beside the ring lists it with what it waits on. Codex doesn’t tell Rex, so for a Codex agent on this Mac Pulse reads that from the agent’s session file the same way: the reason it gave or its question, never the command.")
+                        Text("When an agent needs you, a pop-up beside the ring lists it with what it waits on. Codex doesn’t tell Rex, so for a Codex agent on this Mac waiting on a question, Pulse reads the question from the agent’s session file the same way, when it can tell which one. It never reads a Codex approval’s reason or command.")
                         Text("Use ↑ and ↓ to choose an agent, Return to show its pane in Rex, or Esc to close the card. Replies happen in Rex. Pulse sends no notifications and holds its pop-up, sound and alert while Rex is in front.")
                     }
                     .font(.callout).foregroundStyle(.pulseSecondary)
