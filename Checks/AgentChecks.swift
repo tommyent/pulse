@@ -42,7 +42,7 @@ enum AgentChecks {
         settingsAndRex()
         print("Agent checks passed: Rex's error state and kind, closed panes, waits kept across reports, the card's order and counts, "
               + "the card by Mac, the bubbles, idle agents and their context, the quiet rules and a break on screen, one alert for each wait, which Rex app is asked and what a row click sends, the card's keys, "
-            + "the pop-up's rows, closes and lines, from Rex's record to the pop-up, what a waiting Codex agent asks, a microphone starting or stopping, off by default, and the ring only with Rex")
+            + "the pop-up's rows, closes and lines, from Rex's record to the pop-up, a waiting Codex agent's question and never an approval's reason, a microphone starting or stopping, off by default, and the ring only with Rex")
     }
 
     static func popup() {
@@ -200,7 +200,7 @@ enum AgentChecks {
         assert(b.lines(blankRows).isEmpty, "\(b.lines(blankRows))")
         let claude = event("c", #"{"app":"claude-code","state":"blocked","kind":"permission","msg":"approve Bash: npm run build","updated_at":"2026-11-25T10:01:00Z"}"#)
         // Codex's line comes from its own session file on this Mac, never from Rex, here or on another Mac (point 9)
-        var codex = event("x", #"{"app":"codex","state":"blocked","kind":"permission","msg":"Rex's words for Codex","updated_at":"2026-11-25T10:02:00Z","owner":{"pid":41}}"#)
+        var codex = event("x", #"{"app":"codex","state":"blocked","kind":"question","msg":"Rex's words for Codex","updated_at":"2026-11-25T10:02:00Z","owner":{"pid":41}}"#)
         codex.host = ""
         var remote = event("r", #"{"app":"codex","state":"blocked","kind":"question","msg":"Rex's words on another Mac","updated_at":"2026-11-25T10:03:00Z","owner":{"pid":77}}"#)
         remote.host = "studio"
@@ -211,19 +211,35 @@ enum AgentChecks {
         assert(rows.map(\.id) == ["g", "c", "x", "r", "a"])
         assert(p.lines(rows) == ["g": "Select a colour", "c": "Bash: npm run build"], "\(p.lines(rows))")
         // only the rows shown are read and worked out: three, then "2 more need you"
-        assert(p.codexReads(rows, now: now).map(\.id) == ["x"], "the remote Codex row isn't read, nor rows past the third")
-        p.found("Do you approve the build?", for: codex, in: board)
-        assert(p.lines(rows) == ["g": "Select a colour", "c": "Bash: npm run build", "x": "Do you approve the build?"])
+        assert(p.codexReads(rows, visible: true, now: now).map(\.id) == ["x"], "the remote Codex row isn't read, nor rows past the third")
+        p.found("Which build should run?", for: codex, in: board)
+        assert(p.lines(rows) == ["g": "Select a colour", "c": "Bash: npm run build", "x": "Which build should run?"])
         var reversed = p
-        assert(reversed.lines(Array(rows.reversed())) == ["x": "Do you approve the build?"], "lines only for the three rows shown")
+        assert(reversed.lines(Array(rows.reversed())) == ["x": "Which build should run?"], "lines only for the three rows shown")
+        // a Codex approval is never read and has no line, whatever Rex carries (fix round 2, option b)
+        var approval = event("y", #"{"app":"codex","state":"blocked","kind":"permission","msg":"Rex's words for an approval","updated_at":"2026-11-25T10:05:00Z","owner":{"pid":43}}"#)
+        approval.host = ""
+        var v = AgentPopup()
+        let approving = v.rows(AgentBoard([approval], now: now), held: false)
+        assert(approving.first?.shortState(now) == "Approval" && v.codexReads(approving, visible: true, now: now).isEmpty)
+        v.found("A reason read anyway", for: approval, in: AgentBoard([approval], now: now))
+        assert(v.lines(approving).isEmpty)
 
         // reads: three for a wait, 2 s apart at least; none while one is found
         var q = AgentPopup()
         let only = q.rows(AgentBoard([codex], now: now), held: false)
-        assert(q.codexReads(only, now: now).count == 1 && q.codexReads(only, now: now + 1).isEmpty, "2 s apart")
-        assert(q.codexReads(only, now: now + 2).count == 1 && q.codexReads(only, now: now + 4).count == 1)
-        assert(q.codexReads(only, now: now + 60).isEmpty, "three for a wait")
-        assert(q.codexReads(q.rows(AgentBoard([codex], now: now), held: true), now: now + 60).isEmpty, "none while held")
+        assert(q.codexReads(only, visible: true, now: now).count == 1 && q.codexReads(only, visible: true, now: now + 1).isEmpty, "2 s apart")
+        assert(q.codexReads(only, visible: true, now: now + 2).count == 1 && q.codexReads(only, visible: true, now: now + 4).count == 1)
+        assert(q.codexReads(only, visible: true, now: now + 60).isEmpty, "three for a wait")
+        assert(q.codexReads(q.rows(AgentBoard([codex], now: now), held: true), visible: true, now: now + 60).isEmpty, "none while held")
+        // a wait that starts behind a card: not one read while the card hides the pop-up, then its three once the pop-up
+        // shows (fix round 2, item 7)
+        var hidden = AgentPopup()
+        let behind = hidden.rows(AgentBoard([codex], now: now), held: false)
+        assert(hidden.codexReads(behind, visible: false, now: now).isEmpty && hidden.codexReads(behind, visible: false, now: now + 10).isEmpty)
+        assert(hidden.codexReads(behind, visible: true, now: now + 20).count == 1, "the card closed: read now")
+        assert(hidden.codexReads(behind, visible: true, now: now + 22).count == 1 && hidden.codexReads(behind, visible: true, now: now + 24).count == 1)
+        assert(hidden.codexReads(behind, visible: true, now: now + 30).isEmpty, "three in all, none spent behind the card")
 
         // another process takes the pane with the same kind of wait (the review's point 2): a new wait, with its own
         // time, shown though the old one was closed, read out again, and nothing of the old one's kept
@@ -237,7 +253,7 @@ enum AgentChecks {
         var r = AgentPopup()
         let before = AgentBoard([first], now: now)
         _ = r.unannounced(r.rows(before, held: false))
-        assert(r.codexReads(r.rows(before, held: false), now: now).map(\.pid) == [41])
+        assert(r.codexReads(r.rows(before, held: false), visible: true, now: now).map(\.pid) == [41])
         r.found("Old owner's question?", for: first, in: before)
         r.close([first])
         let after = AgentBoard([next.keepingWait(of: first)], now: now)
@@ -245,10 +261,10 @@ enum AgentChecks {
         assert(taken.map(\.id) == ["b"], "closed for the old wait only")
         assert(r.lines(taken).isEmpty, "the old wait's question isn't the new one's")
         assert(r.unannounced(taken).map(\.id) == ["b"], "read out again")
-        assert(r.codexReads(taken, now: now).map(\.pid) == [42], "read afresh, for the new process")
+        assert(r.codexReads(taken, visible: true, now: now).map(\.pid) == [42], "read afresh, for the new process")
         // a read that finishes after the pane changed hands, or after the reading stopped, is dropped
         var s = AgentPopup()
-        let reading = s.codexReads(s.rows(before, held: false), now: now)
+        let reading = s.codexReads(s.rows(before, held: false), visible: true, now: now)
         let changed = s.rows(after, held: false)
         s.found("Old owner's question?", for: reading[0], in: after)
         assert(s.lines(changed).isEmpty, "finished after the owner changed")
@@ -318,7 +334,7 @@ enum AgentChecks {
         let secret = "sk-fake-0000TESTONLY"
         let meta = #"{"type":"session_meta","payload":{"id":"t1","source":"cli"}}"#
         let reason = "Do you approve running the command outside the read-only sandbox to write probe.env?"
-        // code mode: the call is a script; the reason is a string in it, the command beside it holds the secret
+        // approvals, which are never read: in code mode a script with its reason and a command that holds a secret
         let exec = #"{"type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"c1","name":"exec","input":"text(await tools.exec_command({cmd:\"printf 'API_TOKEN=\#(secret)' > probe.env\",sandbox_permissions:\"require_escalated\",justification:\"\#(reason)\"}))\n"}}"#
         let output = #"{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":"Exit code 0"}}"#
         let question = #"{"type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"c2","arguments":"{\"questions\":[{\"header\":\"Database\",\"id\":\"db\",\"question\":\"Which database should the new table go in?\",\"options\":[{\"label\":\"Main\",\"description\":\"The main one.\"}]}]}"}}"#
@@ -337,108 +353,91 @@ enum AgentChecks {
         var open: [String] = []
         let running = AgentContext.Processes(started: { _ in at(0) }, openFiles: { _ in open })
         func waiting(_ kind: BreakAgent.Kind?) -> BreakAgent { BreakAgent(id: "b", app: .codex, blocked: true, kind: kind, since: at(10), pid: 4242) }
-        func asks(_ agent: BreakAgent = waiting(.permission), _ processes: AgentContext.Processes? = nil) -> String? {
+        func asks(_ agent: BreakAgent = waiting(.question), _ processes: AgentContext.Processes? = nil) -> String? {
             AgentContext.codexAsks(agent, processes: processes ?? running)
         }
-        func pending(_ lines: [String], _ kind: BreakAgent.Kind?) -> String? {
-            AgentContext.codexPending(Data(lines.joined(separator: "\n").utf8), kind: kind)
+        func pending(_ lines: [String], _ kind: BreakAgent.Kind? = .question, whole: Bool = true) -> String? {
+            AgentContext.codexPending(Data(lines.joined(separator: "\n").utf8), kind: kind, whole: whole)
         }
-
-        // the reason of the call waiting for approval, never its command
-        open = [file([meta, started] + noise + [exec] + noise)]
-        assert(asks() == reason)
-        // a question's first question, for a question; not for an approval, which it isn't (the review's point 5)
-        open = [file([meta, started, exec, output, question] + noise)]
-        assert(asks(waiting(.question)) == "Which database should the new table go in?")
-        assert(asks(waiting(.permission)) == nil, "a question isn't an approval's request")
-        // nothing for a sign-in or a wait of no kind, whatever is pending
-        assert(asks(waiting(.auth)) == nil && asks(waiting(nil)) == nil)
-        // a plain call's JSON arguments
-        open = [file([meta, started, plainCall])]
-        assert(asks() == "Needs the network to reach the API")
-        // nothing once the call has its output, nor once the turn has ended or was stopped
-        assert(pending([meta, started, exec, output], .permission) == nil)
-        assert(pending([meta, started, exec, complete], .permission) == nil && pending([meta, started, exec, aborted], .permission) == nil)
-        // an older turn's call left without output is never taken for this turn's (the review's stale-call case) ...
-        assert(pending([meta, started, plainCall, aborted, started, exec, output], .permission) == nil)
-        assert(pending([meta, started, plainCall, aborted, started, exec], .permission) == reason)
-        assert(pending([meta, started, plainCall, aborted, started], .permission) == nil, "the new request not on disk yet: not the old one")
-        assert(pending([meta, started, question, aborted, started, exec, output], .question) == nil)
-        // ... while in this turn, work going on beside a question doesn't hide it (the review's parallel case)
+        let asked = "Which database should the new table go in?", schema = "Which schema should the new table go in?"
+        let question2 = question.replacingOccurrences(of: #""call_id":"c2""#, with: #""call_id":"c5""#)
+            .replacingOccurrences(of: "Which database", with: "Which schema")
+        let answer = #"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c2","output":"Main"}}"#
         let note = #"{"type":"response_item","payload":{"type":"function_call","name":"record_note","call_id":"n","arguments":"{\"justification\":\"Fixture note\"}"}}"#
         let noted = #"{"type":"response_item","payload":{"type":"function_call_output","call_id":"n","output":"OK"}}"#
-        assert(pending([meta, started, question, note, noted], .question) == "Which database should the new table go in?")
-        assert(pending([question, note, noted], .question) == "Which database should the new table go in?", "a tail with no turn's edge in it is one turn")
-        // more than one request that could be the one waiting: none
-        let question2 = question.replacingOccurrences(of: #""call_id":"c2""#, with: #""call_id":"c5""#)
-        assert(pending([meta, started, question, question2], .question) == nil, "two questions")
-        let exec2 = exec.replacingOccurrences(of: #""call_id":"c1""#, with: #""call_id":"c6""#)
-        assert(pending([meta, started, exec, exec2], .permission) == nil, "two approvals")
-        assert(pending([meta, started, exec, note], .permission) == nil, "another call under way could be the one waiting")
-        assert(pending([meta, started, exec, question], .permission) == reason, "a question isn't an approval")
-        // only a request it knows, read where that request keeps it (the review's point 1)
-        assert(pending([meta, started, note], .permission) == nil, "another tool's `justification`")
-        func script(_ code: String) -> String {
-            let input = String(decoding: try! JSONSerialization.data(withJSONObject: code, options: .fragmentsAllowed), as: UTF8.self)
-            return #"{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"s1","name":"exec","input":\#(input)}}"#
+
+        // a question wait: its first question, whatever else the turn does
+        open = [file([meta, started] + noise + [exec, output, question] + noise)]
+        assert(asks() == asked)
+        // an approval is never read, whatever is pending: its row has no line (fix round 2, option b); nor a sign-in,
+        // a wait of no kind, or a question read for a wait of another kind
+        for lines in [[meta, started, exec], [meta, started, plainCall], [meta, started, question], [meta, started, note]] {
+            open = [file(lines)]
+            assert(asks(waiting(.permission)) == nil, "\(lines)")
         }
-        for (code, said) in [
-            // the forms Codex writes
-            (#"const r=await tools.exec_command({"cmd":"make","sandbox_permissions":"require_escalated","justification":"Quoted names"});text(r)"#, "Quoted names"),
-            (#"text(await tools.exec_command({cmd:"make",sandbox_permissions:"require_escalated",justification:'Single quotes'}))"#, "Single quotes"),
-            ("const p=load(\"dir\");text(await tools.exec_command({workdir:p,cmd:`cd ${p} && make`,sandbox_permissions:\"require_escalated\",justification:\"A template beside it\",yield_time_ms:1000}))", "A template beside it"),
-            (#"const r=await tools.exec_command({cmd:"ls",sandbox_permissions:"require_escalated",justification:"With a pattern"});text(r.output.replace(/"/g,""))"#, "With a pattern"),
-            (#"text(1/2);text(await tools.exec_command({cmd:"ls",sandbox_permissions:"require_escalated",justification:"After a division",prefix_rule:["ls"]}))"#, "After a division"),
-            (#"text(await tools.exec_command({cmd:"x",sandbox_permissions:"require_escalated",justification:"Say \"hi\"\nnow"}))"#, "Say \"hi\"\nnow"),
-            // a literal in the command, a comment, a nested object: never the reason
-            ("text(await tools.exec_command({cmd:`printf 'justification:\"from the command\"'`,sandbox_permissions:\"require_escalated\"}))", nil),
-            ("// justification:\"from a comment\"\ntext(await tools.exec_command({cmd:\"ls\",sandbox_permissions:\"require_escalated\"}))", nil),
-            (#"text(await tools.exec_command({cmd:"ls",sandbox_permissions:"require_escalated",meta:{justification:"inner"}}))"#, nil),
-            (#"text(await tools.exec_command({cmd:"ls",sandbox_permissions:"require_escalated",justification:"x"+"y"}))"#, nil),
-            // more than one call, another tool, `tools` used another way, no escalation, a spread, a name twice
-            (#"await tools.exec_command({cmd:"ls"});text(await tools.exec_command({cmd:"rm x",sandbox_permissions:"require_escalated",justification:"Remove x"}))"#, nil),
-            (#"text(await tools.apply_patch({sandbox_permissions:"require_escalated",justification:"Patch"}))"#, nil),
-            (#"text(await tools["exec_command"]({cmd:"ls",sandbox_permissions:"require_escalated",justification:"Indexed"}))"#, nil),
-            (#"text(await tools.exec_command({cmd:"ls",justification:"Not escalated"}))"#, nil),
-            (#"text(await tools.exec_command({...o,sandbox_permissions:"require_escalated",justification:"Spread"}))"#, nil),
-            (#"text(await tools.exec_command({justification:"one",sandbox_permissions:"require_escalated",justification:"two"}))"#, nil),
-            (#"text(await tools.exec_command({cmd:"ls",sandbox_permissions:"require_escalated",justification:"Open"#, nil),
-        ] as [(String, String?)] {
-            assert(pending([meta, started, script(code)], .permission) == said, "\(code) → \(pending([meta, started, script(code)], .permission) ?? "nil")")
-        }
-        // nothing for a call with no reason, never its command instead
-        open = [file([meta, started, bare])]
-        assert(asks() == nil)
-        // the secret in a command never comes out, whichever call is pending
-        for lines in [[meta, exec], [meta, plainCall], [meta, bare], [meta, question], [meta, exec, output]] {
+        open = [file([meta, started, question])]
+        assert(asks(waiting(.auth)) == nil && asks(waiting(nil)) == nil)
+        assert(pending([meta, started, question], .permission) == nil && pending([meta, started, question], nil) == nil)
+        // nothing once the question has its answer, nor once the turn has ended or was stopped
+        assert(pending([meta, started, question, answer]) == nil)
+        assert(pending([meta, started, question, complete]) == nil && pending([meta, started, question, aborted]) == nil)
+        // an older turn's question left without an answer is never taken for this turn's
+        assert(pending([meta, started, question, aborted, started]) == nil, "the new question not on disk yet: not the old one")
+        assert(pending([meta, started, question, aborted, started, question2]) == schema)
+        // in this turn, other work beside a question doesn't hide it (the review's parallel case)
+        assert(pending([meta, started, question, note, noted]) == asked && pending([meta, started, question, exec]) == asked)
+        // two open questions: which one the wait is for can't be told
+        assert(pending([meta, started, question, question2]) == nil)
+        // a tail that isn't the whole file and doesn't reach the turn's start could miss an earlier question of the
+        // same turn: nothing (fix round 2, item 1); a whole file with no turn's edge in it is one turn
+        assert(pending([question, note, noted], whole: false) == nil)
+        assert(pending([started, question, note, noted], whole: false) == asked)
+        assert(pending([question, note, noted]) == asked)
+        // through the file reader itself: two questions with a long message between them, so the turn's start is past
+        // the first 512 KB; one question in a turn that began there; and a turn whose start is past even the longer read
+        let filler = #"{"type":"response_item","payload":{"type":"message","content":"\#(String(repeating: "a", count: 600_000))"}}"#
+        open = [file([meta, started, question, filler, question2])]
+        assert(asks() == nil, "two questions in the turn, the first one before the short read")
+        open = [file([meta, started, filler, question2])]
+        assert(asks() == schema, "the longer read reaches the turn's start")
+        let huge = #"{"type":"response_item","payload":{"type":"message","content":"\#(String(repeating: "b", count: 4_300_000))"}}"#
+        open = [file([meta, started, question, huge, question2])]
+        assert(asks() == nil, "the turn's start is past both reads")
+        let cut = AgentContext.tailOf(URL(fileURLWithPath: open[0]), 512 << 10)!
+        assert(!cut.whole && AgentContext.codexPending(cut.data, kind: .question, whole: cut.whole) == nil)
+        assert(AgentContext.tailOf(URL(fileURLWithPath: file([meta, started, question])), 512 << 10)!.whole)
+        // nothing from a command or an approval's reason ever comes out, whatever is pending and whatever the wait
+        for lines in [[meta, exec], [meta, plainCall], [meta, bare], [meta, exec, question], [meta, plainCall, question], [meta, exec, output]] {
             open = [file(lines)]
             for kind in [BreakAgent.Kind.permission, .question] {
                 let said = asks(waiting(kind)) ?? ""
-                assert(!said.contains(secret) && !said.contains("printf") && !said.contains("curl") && !said.contains("echo"), "\(lines)")
+                assert(!said.contains(secret) && !said.contains("printf") && !said.contains("curl") && !said.contains("echo")
+                       && !said.contains(reason) && !said.contains("Needs the network"), "\(lines)")
             }
         }
         // tied to the pane as the context is, or nothing: another Mac, a process started after the wait, none at all,
         // two conversations open, a helper's thread only; and only for a waiting Codex agent
-        open = [file([meta, exec])]
-        assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, kind: .permission, host: "studio", since: at(10), pid: 4242)) == nil)
-        assert(asks(waiting(.permission), .init(started: { _ in at(10.5) }, openFiles: { _ in open })) == nil)
-        assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, kind: .permission, since: at(10))) == nil, "no process")
+        open = [file([meta, question])]
+        assert(asks() == asked)
+        assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, kind: .question, host: "studio", since: at(10), pid: 4242)) == nil)
+        assert(asks(waiting(.question), .init(started: { _ in at(10.5) }, openFiles: { _ in open })) == nil)
+        assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, kind: .question, since: at(10))) == nil, "no process")
         assert(asks(BreakAgent(id: "b", app: .codex, blocked: false, since: at(10), pid: 4242)) == nil, "not waiting")
-        assert(asks(BreakAgent(id: "b", app: .claude, blocked: true, kind: .permission, since: at(10), pid: 4242)) == nil)
-        open = [file([meta, exec]), file([meta, question])]
+        assert(asks(BreakAgent(id: "b", app: .claude, blocked: true, kind: .question, since: at(10), pid: 4242)) == nil)
+        open = [file([meta, question]), file([meta, question2])]
         assert(asks() == nil, "two conversations open")
-        open = [file([#"{"type":"session_meta","payload":{"id":"t2","parent_thread_id":"t1","source":{"subagent":{}}}}"#, exec])]
+        open = [file([#"{"type":"session_meta","payload":{"id":"t2","parent_thread_id":"t1","source":{"subagent":{}}}}"#, question])]
         assert(asks() == nil, "a helper's thread only")
         // which file is the conversation's own (the review's point 6): a root with no parent, written out as null or
         // left out, the same; anything that doesn't say enough is unknown, and then no file is taken
         let nullParent = #"{"type":"session_meta","payload":{"id":"t3","source":"cli","parent_thread_id":null}}"#
-        open = [file([nullParent, exec])]
-        assert(asks() == reason, "a null parent is no parent")
-        open = [file([meta, exec]), file([nullParent, exec])]
+        open = [file([nullParent, question])]
+        assert(asks() == asked, "a null parent is no parent")
+        open = [file([meta, question]), file([nullParent, question])]
         assert(asks() == nil, "two roots, one written with a null parent: two conversations")
-        open = [file([#"{"type":"session_meta","payload":{}}"#, exec])]
+        open = [file([#"{"type":"session_meta","payload":{}}"#, question])]
         assert(asks() == nil, "a description that says nothing isn't the conversation's own")
-        open = [file([meta, exec]), file([#"{"type":"session_meta","payload":{"id":"t4"}}"#, exec])]
+        open = [file([meta, question]), file([#"{"type":"session_meta","payload":{"id":"t4"}}"#, question])]
         assert(asks() == nil, "an incomplete one beside a known root")
         func own(_ payload: String) -> Bool? { AgentContext.codexIsOwnThread(Data(#"{"type":"session_meta","payload":\#(payload)}"#.utf8)) }
         assert(own(#"{"id":"t","source":"cli","parent_thread_id":null}"#) == true && own(#"{"id":"t","source":"cli"}"#) == true)
@@ -448,7 +447,8 @@ enum AgentChecks {
         assert(own("{}") == nil && own(#"{"id":"t"}"#) == nil && own(#"{"source":"cli"}"#) == nil)
         assert(own(#"{"id":"t","source":"mcp"}"#) == nil && own(#"{"id":"t","source":{"other":{}}}"#) == nil)
         assert(own(#"{"id":"t","source":"cli","parent_thread_id":""}"#) == nil)
-        assert(AgentContext.codexPending(Data(), kind: .permission) == nil && AgentContext.codexPending(Data("not json\n".utf8), kind: .question) == nil)
+        assert(AgentContext.codexPending(Data(), kind: .question, whole: true) == nil
+               && AgentContext.codexPending(Data("not json\n".utf8), kind: .question, whole: true) == nil)
     }
 
     static func parsing() {

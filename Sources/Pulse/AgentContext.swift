@@ -14,8 +14,8 @@ import Foundation
 /// Nothing is shown for an agent on another Mac, for one whose process has gone (or whose process number now belongs
 /// to something started later), or when the process leads to no session or to more than one.
 ///
-/// The pop-up reads Codex's session file the same way for a waiting agent (`codexAsks`): Codex tells Rex nothing about
-/// what it waits on.
+/// The pop-up reads Codex's session file the same way for an agent waiting on a question (`codexAsks`): Codex tells Rex
+/// nothing about what it waits on. Only the question's text, never an approval's reason or command.
 struct AgentContext: Equatable {
     var tokens: Int
     var window: Int?   // nil when the session data doesn't say how large the model's context is
@@ -86,39 +86,55 @@ struct AgentContext: Equatable {
 
     // MARK: what a waiting agent asks
 
-    /// What a waiting Codex agent on this Mac asks, which Codex doesn't tell Rex: the reason it gave for a command it
-    /// wants to run, or its question, read from its own session file and tied to the pane as its context is. Never
-    /// the command, which the file holds raw, secrets and all. nil when it can't be told with certainty.
+    /// The question a Codex agent on this Mac waits on, which Codex doesn't tell Rex, read from its own session file
+    /// and tied to the pane as its context is. Only for a question: an approval's reason and its command are never
+    /// read. nil whenever it can't be told with certainty.
     static func codexAsks(_ agent: BreakAgent, processes: Processes = .live) -> String? {
-        guard agent.app == .codex, agent.blocked, agent.kind == .permission || agent.kind == .question,
+        guard agent.app == .codex, agent.blocked, agent.kind == .question,
               let pid = process(of: agent, processes), let file = codexSession(pid, processes) else { return nil }
-        return tail(file, 512 << 10).flatMap { codexPending($0, kind: agent.kind) }
+        // the end of the file, and once more a longer one when the current turn began before it
+        for bytes in [512 << 10, 4 << 20] {
+            guard let (data, whole) = tailOf(file, bytes) else { return nil }
+            if whole || codexTurnEdge(in: data) { return codexPending(data, kind: agent.kind, whole: whole) }
+        }
+        return nil
     }
 
-    /// From a Codex session file's tail, what the request a wait of `kind` is for asks: for an approval, the reason
-    /// (`justification`) of a command asked to run outside the sandbox; for a question, `request_user_input`'s first
-    /// question. Only calls of the current turn count (after its `task_started`; none once it has ended), and a call
-    /// with an output of its id is answered. It must be the only unanswered request of that kind, else which one waits
-    /// can't be told: nil, as for a sign-in, a kind Rex didn't give, or a request that asks nothing readable.
-    static func codexPending(_ tail: Data, kind: BreakAgent.Kind?) -> String? {
-        guard kind == .permission || kind == .question else { return nil }
-        var answered = Set<String>(), requests: [String?] = []
+    /// From a Codex session file's tail, the question a question wait is for: `request_user_input`'s first question.
+    /// Only calls of the current turn count (after its `task_started`; none once it has ended), and a call with an
+    /// output of its id is answered. It must be the only unanswered question, else which one waits can't be told.
+    /// `whole`: the tail is the whole file; when it isn't and the turn's start isn't in it, an earlier question of
+    /// the same turn could be outside it. nil in all those cases, and for any wait but a question.
+    static func codexPending(_ tail: Data, kind: BreakAgent.Kind?, whole: Bool) -> String? {
+        guard kind == .question else { return nil }
+        var answered = Set<String>(), requests: [String?] = [], edge = false
         for line in tail.split(separator: 0x0A).reversed() {
             guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let item = entry["payload"] as? [String: Any], let type = item["type"] as? String else { continue }
             if entry["type"] as? String == "event_msg" {
-                if ["task_started", "task_complete", "turn_aborted"].contains(type) { break }   // the turn's edge
+                if Self.turnEdges.contains(type) { edge = true; break }   // the turn's edge
                 continue
             }
             guard entry["type"] as? String == "response_item", let call = item["call_id"] as? String else { continue }
             if type.hasSuffix("_output") { answered.insert(call); continue }
-            guard type == "function_call" || type == "custom_tool_call", !answered.contains(call) else { continue }
-            let name = item["name"] as? String, asking = name == "request_user_input"
-            // an approval may be for any other tool call still under way; only a question is one of these
-            guard asking == (kind == .question) else { continue }
-            requests.append(asking ? codexQuestion(item) : codexReason(item))
+            guard type == "function_call" || type == "custom_tool_call", !answered.contains(call),
+                  item["name"] as? String == "request_user_input" else { continue }
+            requests.append(codexQuestion(item))
         }
+        guard edge || whole else { return nil }
         return requests.count == 1 ? requests[0] : nil
+    }
+
+    private static let turnEdges: Set<String> = ["task_started", "task_complete", "turn_aborted"]
+
+    /// Whether a tail holds a turn's start or end, so the current turn's calls are all in it.
+    static func codexTurnEdge(in tail: Data) -> Bool {
+        let marker = Data(#""event_msg""#.utf8)
+        return tail.split(separator: 0x0A).contains { line in
+            guard line.range(of: marker) != nil, let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any], entry["type"] as? String == "event_msg",
+                  let type = (entry["payload"] as? [String: Any])?["type"] as? String else { return false }
+            return turnEdges.contains(type)
+        }
     }
 
     /// `request_user_input`'s first question, from its JSON arguments.
@@ -128,66 +144,6 @@ struct AgentContext: Equatable {
               let question = ((fields["questions"] as? [[String: Any]])?.first)?["question"] as? String,
               !question.isEmpty else { return nil }
         return question
-    }
-
-    /// The reason for a command asked to run outside the sandbox: `exec_command`'s JSON arguments, or in code mode an
-    /// `exec` script whose one tool call is `exec_command` with its object written out (`codeCall`). Both must ask for
-    /// `require_escalated` and give the reason as a plain string; any other call asks nothing that can be read.
-    private static func codexReason(_ call: [String: Any]) -> String? {
-        var fields: [String: String?] = [:]
-        switch (call["type"] as? String, call["name"] as? String) {
-        case ("function_call", "exec_command"):
-            guard let arguments = call["arguments"] as? String,
-                  let json = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] else { return nil }
-            for key in ["sandbox_permissions", "justification"] { fields[key] = json[key] as? String }
-        case ("custom_tool_call", "exec"):
-            guard let script = call["input"] as? String, let made = codeCall(script), made.tool == "exec_command" else { return nil }
-            fields = made.fields
-        default: return nil
-        }
-        guard fields["sandbox_permissions"] == "require_escalated", let reason = fields["justification"] ?? nil,
-              !reason.isEmpty else { return nil }
-        return reason
-    }
-
-    /// The one tool call a code-mode script makes (`tools.<name>(…)`) and, when its first argument is an object
-    /// written out in place, that object's properties: a string's value, nil for any other value. The script is read
-    /// as JavaScript reads it, so text in strings, templates, comments and regular expressions never counts as code.
-    /// nil when the script makes no call or more than one, uses `tools` in any other way, spreads into the object,
-    /// names a property twice, or can't be read to its end.
-    static func codeCall(_ script: String) -> (tool: String, fields: [String: String?])? {
-        guard let tokens = JSTokens(script).all else { return nil }
-        var calls: [(tool: String, at: Int)] = []
-        for (i, token) in tokens.enumerated() where token == .word("tools") {
-            guard i + 3 < tokens.count, tokens[i + 1] == .mark("."), case let .word(tool) = tokens[i + 2],
-                  tokens[i + 3] == .mark("(") else { return nil }   // `tools[…]`, `tools?.…`, `const t = tools`
-            calls.append((tool, i + 4))
-        }
-        guard calls.count == 1, let (tool, at) = calls.first else { return nil }
-        guard at < tokens.count, tokens[at] == .mark("{") else { return (tool, [:]) }
-        var fields: [String: String?] = [:], i = at + 1
-        while i < tokens.count, tokens[i] != .mark("}") {
-            let key: String
-            switch tokens[i] {
-            case let .word(name): key = name
-            case let .string(name?): key = name
-            default: return nil   // a spread, a computed name
-            }
-            guard i + 1 < tokens.count, tokens[i + 1] == .mark(":"), fields[key] == nil else { return nil }
-            // the value: everything up to the next comma or the object's end at this depth
-            var end = i + 2, depth = 0
-            while end < tokens.count {
-                if case let .mark(m) = tokens[end] {
-                    if depth == 0, m == "," || m == "}" { break }
-                    if "([{".contains(m) { depth += 1 } else if ")]}".contains(m) { depth -= 1 }
-                }
-                end += 1
-            }
-            guard end < tokens.count else { return nil }
-            if end == i + 3, case let .string(value) = tokens[i + 2] { fields[key] = .some(value) } else { fields[key] = .some(nil) }
-            i = tokens[end] == .mark(",") ? end + 1 : end
-        }
-        return i < tokens.count ? (tool, fields) : nil
     }
 
     // MARK: Claude Code
@@ -278,14 +234,17 @@ struct AgentContext: Equatable {
     // MARK: files and processes
 
     /// The last `bytes` of a file, from the first whole line in them.
-    static func tail(_ url: URL, _ bytes: Int) -> Data? {
+    static func tail(_ url: URL, _ bytes: Int) -> Data? { tailOf(url, bytes)?.data }
+
+    /// The same, and whether it is the whole file.
+    static func tailOf(_ url: URL, _ bytes: Int) -> (data: Data, whole: Bool)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd() else { return nil }
         let from = size > UInt64(bytes) ? size - UInt64(bytes) : 0
         guard (try? handle.seek(toOffset: from)) != nil, let data = try? handle.readToEnd() else { return nil }
-        guard from > 0 else { return data }
-        return data.firstIndex(of: 0x0A).map { data[data.index(after: $0)...] }
+        guard from > 0 else { return (data, true) }
+        return data.firstIndex(of: 0x0A).map { (data[data.index(after: $0)...], false) }
     }
 
     /// A file's first line, when it ends within the first megabyte (Codex's holds its whole instructions).
@@ -321,110 +280,5 @@ struct AgentContext: Equatable {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
         }
-    }
-}
-
-/// A code-mode script as JavaScript's tokens, as far as `AgentContext.codeCall` needs them: names, strings (with their
-/// value when it can be read), and single marks; comments and whitespace go. A template's `${…}` expressions are code,
-/// read in place before the template itself, a string without a value; a regular expression is a string without a
-/// value too. `all` is nil for a script that can't be read to its end (an unclosed string, comment or template).
-private struct JSTokens {
-    enum Token: Equatable { case word(String), string(String?), mark(Character) }
-    private let s: [Character]
-    private var i = 0
-
-    init(_ script: String) { s = Array(script) }
-
-    var all: [Token]? { var reader = self; return reader.code(until: false) }
-
-    /// Tokens from here to the end, or with `brace`, to the `}` that closes a template's `${`.
-    private mutating func code(until brace: Bool) -> [Token]? {
-        var out: [Token] = [], depth = 0
-        while i < s.count {
-            let c = s[i], next = i + 1 < s.count ? s[i + 1] : nil
-            if c.isWhitespace { i += 1; continue }
-            if c == "/", next == "/" { while i < s.count, !s[i].isNewline { i += 1 }; continue }
-            if c == "/", next == "*" {
-                i += 2
-                while i + 1 < s.count, !(s[i] == "*" && s[i + 1] == "/") { i += 1 }
-                guard i + 1 < s.count else { return nil }
-                i += 2; continue
-            }
-            if c == "\"" || c == "'" { guard let t = quoted(c) else { return nil }; out.append(t); continue }
-            if c == "`" { guard let t = template(into: &out) else { return nil }; out.append(t); continue }
-            if c == "/", Self.regexMayFollow(out.last) { guard skipRegex() else { return nil }; out.append(.string(nil)); continue }
-            if c.isLetter || c.isNumber || c == "_" || c == "$" {
-                var word = ""
-                while i < s.count, s[i].isLetter || s[i].isNumber || s[i] == "_" || s[i] == "$" { word.append(s[i]); i += 1 }
-                out.append(.word(word)); continue
-            }
-            if c == "{" { depth += 1 }
-            if c == "}" {
-                if brace, depth == 0 { i += 1; return out }
-                depth -= 1
-            }
-            out.append(.mark(c)); i += 1
-        }
-        return brace ? nil : out
-    }
-
-    /// A '…' or "…" string, its value as JavaScript reads it where JSON reads it the same way.
-    private mutating func quoted(_ quote: Character) -> Token? {
-        var raw = "", j = i + 1
-        while j < s.count, s[j] != quote {
-            if s[j].isNewline { return nil }
-            if s[j] == "\\" { guard j + 1 < s.count else { return nil }; raw.append(s[j]); j += 1 }
-            raw.append(s[j]); j += 1
-        }
-        guard j < s.count else { return nil }
-        i = j + 1
-        let json = quote == "\"" ? raw : raw.replacingOccurrences(of: "\\'", with: "'").replacingOccurrences(of: "\"", with: "\\\"")
-        return .string(try? JSONSerialization.jsonObject(with: Data("\"\(json)\"".utf8), options: .fragmentsAllowed) as? String)
-    }
-
-    /// A `…` template: its value when it is plain text, its `${…}` expressions' tokens added to `out`.
-    private mutating func template(into out: inout [Token]) -> Token? {
-        var raw = "", plain = true, j = i + 1
-        while j < s.count, s[j] != "`" {
-            if s[j] == "\\" { plain = false; j += 2; continue }
-            if s[j] == "$", j + 1 < s.count, s[j + 1] == "{" {
-                plain = false
-                i = j + 2
-                guard let inner = code(until: true) else { return nil }
-                out += inner
-                j = i; continue
-            }
-            raw.append(s[j]); j += 1
-        }
-        guard j < s.count else { return nil }
-        i = j + 1
-        return .string(plain ? raw : nil)
-    }
-
-    /// A `/` starts a regular expression where a value is expected: at the start, after a mark other than a closing
-    /// one, or after a word that is a keyword. Elsewhere it divides.
-    private static func regexMayFollow(_ last: Token?) -> Bool {
-        switch last {
-        case nil: true
-        case let .mark(m): !")]}".contains(m)
-        case let .word(w): ["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "yield", "await"].contains(w)
-        case .string: false
-        }
-    }
-
-    private mutating func skipRegex() -> Bool {
-        var j = i + 1, inClass = false
-        while j < s.count {
-            let c = s[j]
-            if c.isNewline { return false }
-            if c == "\\" { j += 2; continue }
-            if c == "[" { inClass = true } else if c == "]" { inClass = false } else if c == "/", !inClass { break }
-            j += 1
-        }
-        guard j < s.count else { return false }
-        j += 1
-        while j < s.count, s[j].isLetter { j += 1 }   // its flags
-        i = j
-        return true
     }
 }

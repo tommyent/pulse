@@ -88,6 +88,11 @@ final class AgentsMonitor: ObservableObject {
             .sink { [weak self] in self?.holdMayHaveChanged() }
             .store(in: &cancellables)
         microphone = MicrophoneWatch { [weak self] in self?.holdMayHaveChanged() }   // a call starting or ending
+        // a card closing shows the pop-up again: its reads and announcements start then, not at the next tick
+        state.$cardVisible.combineLatest(state.$petVisible).dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.holdMayHaveChanged() }
+            .store(in: &cancellables)
     }
 
     private func holdMayHaveChanged() { if board.needsYou > 0 { update() } }
@@ -187,10 +192,12 @@ final class AgentsMonitor: ObservableObject {
     private func updatePopup(_ board: AgentBoard, held: Bool, now: Date) {
         let rows = popupState.rows(board, held: held)
         if rows != popup { popup = rows }
-        readCodexAsks(now)
+        // a card open instead hides the pop-up (OverlayView.popupShown): then nothing is read for it, or read out
+        let visible = state.map { !$0.cardVisible && !$0.petVisible } ?? false
+        readCodexAsks(now, visible: visible)
         refreshPopupLines()
-        // it appears unasked, so VoiceOver says who is new; not while a card that lists them is open instead
-        guard let state, !state.cardVisible, !state.petVisible else { return }
+        // it appears unasked, so VoiceOver says who is new
+        guard visible else { return }
         let new = popupState.unannounced(rows)
         if !new.isEmpty {
             AccessibilityNotification.Announcement(new.map { "\($0.place), \($0.stateText(now))" }.joined(separator: ". ")).post()
@@ -211,9 +218,9 @@ final class AgentsMonitor: ObservableObject {
 
     /// Reads what the waiting Codex agents the pop-up shows ask, from their session files, off the main thread
     /// (`AgentPopup.codexReads`). A result counts only for the wait it was read for, if that is still the agent's.
-    private func readCodexAsks(_ now: Date) {
+    private func readCodexAsks(_ now: Date, visible: Bool) {
         guard !readingAsks else { return }
-        let wanted = popupState.codexReads(popup, now: now)
+        let wanted = popupState.codexReads(popup, visible: visible, now: now)
         guard !wanted.isEmpty else { return }
         readingAsks = true
         Task.detached(priority: .utility) {

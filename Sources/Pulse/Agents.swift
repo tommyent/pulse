@@ -244,12 +244,14 @@ struct AgentPopup {
         return new
     }
 
-    /// The Codex agents whose session file to read now for what they ask (`AgentContext.codexAsks`): in the rows the
-    /// pop-up shows, on this Mac, waiting for an approval or a question, with nothing found yet for this wait. Codex
-    /// may write the request a moment after Rex hears of the wait, so a wait gets three reads, 2 s apart at least.
-    mutating func codexReads(_ shown: [AgentBoard.Row], now: Date) -> [BreakAgent] {
+    /// The Codex agents whose session file to read now for their question (`AgentContext.codexAsks`): in the rows the
+    /// pop-up shows, on this Mac, waiting on a question, with nothing found yet for this wait. An approval is never
+    /// read. Codex may write the question a moment after Rex hears of the wait, so a wait gets three reads, 2 s apart
+    /// at least. None while the pop-up isn't `visible` (a card hides it): those reads wait, uncounted, until it shows.
+    mutating func codexReads(_ shown: [AgentBoard.Row], visible: Bool, now: Date) -> [BreakAgent] {
+        guard visible else { return [] }
         let wanted = shown.prefix(Self.most).map(\.agent).filter { agent in
-            guard agent.app == .codex, agent.blocked, agent.kind == .permission || agent.kind == .question,
+            guard agent.app == .codex, agent.blocked, agent.kind == .question,
                   agent.host.isEmpty, agent.pid != nil, agent.since != nil, asks[agent.id] == nil else { return false }
             guard let tried = tries[agent.id], tried.wait == agent.wait else { return true }
             return tried.count < 3 && now.timeIntervalSince(tried.last) >= 2
@@ -270,8 +272,9 @@ struct AgentPopup {
     }
 
     /// The second line of each row shown, by block: Claude Code's and Grok's own line through Rex, and for a Codex agent
-    /// only what its session file on this Mac says it asks, whatever Rex carries; none for a Codex agent on another
-    /// Mac, nor for Antigravity, whose lines haven't been looked at. A line is worked out once for each Rex line.
+    /// only the question its session file on this Mac holds, whatever Rex carries; none for a Codex approval, a Codex
+    /// agent on another Mac, or Antigravity, whose lines haven't been looked at. A line is worked out once for each
+    /// Rex line.
     mutating func lines(_ rows: [AgentBoard.Row]) -> [String: String] {
         var out: [String: String] = [:]
         for row in rows.prefix(Self.most) where out[row.id] == nil {
@@ -284,7 +287,7 @@ struct AgentPopup {
                     worked[agent.id] = Worked(msg: agent.msg, line: line)
                 }
             case .codex:
-                if agent.host.isEmpty, let ask = asks[agent.id], ask.wait == agent.wait { line = ask.line }
+                if agent.host.isEmpty, agent.kind == .question, let ask = asks[agent.id], ask.wait == agent.wait { line = ask.line }
             case .antigravity: break
             }
             if !line.isEmpty { out[agent.id] = line }
