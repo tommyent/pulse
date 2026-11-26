@@ -213,8 +213,13 @@ struct AgentPopup {
     static let longest = 200     // characters in a row's second line
     static let readable = 2000   // characters of a first line looked at; a longer one is cut there, then shortened
 
-    private struct Ask { let wait: BreakAgent.Wait; let line: String }
-    private struct Tries { let wait: BreakAgent.Wait; let count: Int; let last: Date }
+    /// What a Codex read is for: the wait, and the start it was read against, which is what vouched for the process.
+    /// A read for another start (one learnt or corrected since) answers nothing about this one, as a cached line or a
+    /// read still under way: it's dropped, and the wait is read again.
+    private struct ReadFor: Equatable { let wait: BreakAgent.Wait; let since: Date?; let known: Bool }
+    private static func readFor(_ agent: BreakAgent) -> ReadFor { ReadFor(wait: agent.wait, since: agent.since, known: agent.sinceKnown) }
+    private struct Ask { let read: ReadFor; let line: String }
+    private struct Tries { let read: ReadFor; let count: Int; let last: Date }
     private struct Worked { let msg: String; let line: String }
 
     private var closed: [String: BreakAgent.Wait] = [:]      // block → the wait or failure it was closed for
@@ -226,12 +231,15 @@ struct AgentPopup {
     /// The rows to list, in the card's order: the longest wait first. What was kept for waits that have ended goes.
     mutating func rows(_ board: AgentBoard, held: Bool) -> [AgentBoard.Row] {
         let needing = board.rows.filter { $0.state == .waiting || $0.state == .failed }
-        var current: [String: BreakAgent.Wait] = [:]
-        for row in needing where current[row.id] == nil { current[row.id] = row.agent.wait }
+        var current: [String: BreakAgent.Wait] = [:], reads: [String: ReadFor] = [:]
+        for row in needing where current[row.id] == nil {
+            current[row.id] = row.agent.wait
+            reads[row.id] = Self.readFor(row.agent)
+        }
         closed = closed.filter { current[$0.key] == $0.value }
         announced = announced.filter { current[$0.key] == $0.value }
-        asks = asks.filter { current[$0.key] == $0.value.wait }
-        tries = tries.filter { current[$0.key] == $0.value.wait }
+        asks = asks.filter { reads[$0.key] == $0.value.read }
+        tries = tries.filter { reads[$0.key] == $0.value.read }
         worked = worked.filter { current[$0.key] != nil }
         return held ? [] : needing.filter { closed[$0.id] != $0.agent.wait }
     }
@@ -258,22 +266,24 @@ struct AgentPopup {
             // only with a start that can vouch for the process (`AgentContext.process(of:)`): none is spent before
             guard agent.app == .codex, agent.blocked, agent.kind == .question, agent.sinceKnown,
                   agent.host.isEmpty, agent.pid != nil, agent.since != nil, asks[agent.id] == nil else { return false }
-            guard let tried = tries[agent.id], tried.wait == agent.wait else { return true }
+            guard let tried = tries[agent.id], tried.read == Self.readFor(agent) else { return true }
             return tried.count < 3 && now.timeIntervalSince(tried.last) >= 2
         }
         for agent in wanted {
-            let before = tries[agent.id].flatMap { $0.wait == agent.wait ? $0.count : nil } ?? 0
-            tries[agent.id] = Tries(wait: agent.wait, count: before + 1, last: now)
+            let before = tries[agent.id].flatMap { $0.read == Self.readFor(agent) ? $0.count : nil } ?? 0
+            tries[agent.id] = Tries(read: Self.readFor(agent), count: before + 1, last: now)
         }
         return wanted
     }
 
-    /// A read's result, kept as its row's line only, and only while the agent is still in that very wait: a read that
-    /// finishes after the agent moved on, another process took the pane, or the reading stopped is dropped.
+    /// A read's result, kept as its row's line only, and only while the agent is still in that very wait with the
+    /// start it was read against: a read that finishes after the agent moved on, another process took the pane, the
+    /// start was learnt or corrected, or the reading stopped is dropped.
     mutating func found(_ text: String?, for agent: BreakAgent, in board: AgentBoard) {
-        guard let text, board.rows.contains(where: { $0.id == agent.id && $0.state == .waiting && $0.agent.wait == agent.wait }) else { return }
+        let read = Self.readFor(agent)
+        guard let text, board.rows.contains(where: { $0.id == agent.id && $0.state == .waiting && Self.readFor($0.agent) == read }) else { return }
         let line = Self.line(text)
-        if !line.isEmpty { asks[agent.id] = Ask(wait: agent.wait, line: line) }
+        if !line.isEmpty { asks[agent.id] = Ask(read: read, line: line) }
     }
 
     /// The second line of each row shown, by block: Claude Code's and Grok's own line through Rex, and for a Codex agent
@@ -292,7 +302,7 @@ struct AgentPopup {
                     worked[agent.id] = Worked(msg: agent.msg, line: line)
                 }
             case .codex:
-                if agent.host.isEmpty, agent.kind == .question, let ask = asks[agent.id], ask.wait == agent.wait { line = ask.line }
+                if agent.host.isEmpty, agent.kind == .question, let ask = asks[agent.id], ask.read == Self.readFor(agent) { line = ask.line }
             case .antigravity: break
             }
             if !line.isEmpty { out[agent.id] = line }
@@ -451,13 +461,13 @@ struct AgentNotifier {
 }
 
 /// What the open agents alert does when the rows it shows change: nothing; redraw in place when the same agents show
-/// something new (an age that became known, a new line), with no sound, no new announcement and the same Dismiss; or
-/// list anew when the agents themselves change (still no sound while it's open).
+/// something new or in another order (an age that became known, a new line), with no sound, no new announcement and
+/// the same Dismiss; or list anew when who is in it changes (still no sound while it's open).
 enum AlertRefresh: Equatable {
     case none, redraw, relist
 
     static func from(_ shown: [AgentBoard.Row], to rows: [AgentBoard.Row]) -> AlertRefresh {
         if rows == shown { return .none }
-        return rows.map(\.id) == shown.map(\.id) ? .redraw : .relist
+        return Set(rows.map(\.id)) == Set(shown.map(\.id)) ? .redraw : .relist
     }
 }

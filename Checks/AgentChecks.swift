@@ -332,7 +332,54 @@ enum AgentChecks {
         let equalDate = read(record(start: 0), at: 310).keepingWait(of: untimed)
         assert(AlertRefresh.from(unknownRows, to: unknownRows) == .none)
         assert(AlertRefresh.from(unknownRows, to: AgentBoard([equalDate], now: s(310)).rows) == .redraw, "an age learnt")
-        assert(AlertRefresh.from(unknownRows, to: AgentBoard([untimed, observed.keepingWait(of: nil)], now: s(310)).rows) == .relist)
+        let another = RexAgents.agent(fromRecord: record(), block: "c", now: s(0))!
+        assert(AlertRefresh.from(unknownRows, to: AgentBoard([untimed, another], now: s(310)).rows) == .relist, "another agent")
+
+        // fix round 6, item 1: a Codex question read against one start answers nothing once the start is learnt or
+        // corrected (the process it vouched for may not qualify): the line is dropped, a read under way is discarded,
+        // and the wait is read again, with three tries afresh. Its identity, and what was done for it, stays.
+        let seenLive = read(record(), at: 0, live: true)
+        let rexStart = read(record(start: -120), at: 10).keepingWait(of: seenLive)
+        assert(rexStart.since == s(-120) && rexStart.wait == seenLive.wait)
+        var cache = AgentPopup()
+        let liveRows = cache.rows(AgentBoard([seenLive], now: s(0)), held: false)
+        assert(cache.codexReads(liveRows, visible: true, now: s(0)).count == 1)
+        cache.found("Which colour?", for: seenLive, in: AgentBoard([seenLive], now: s(0)))
+        assert(cache.lines(liveRows)["b"] == "Which colour?")
+        let rexRows = cache.rows(AgentBoard([rexStart], now: s(10)), held: false)
+        assert(cache.lines(rexRows).isEmpty, "the line read against the old start is dropped")
+        for later in [10.0, 12, 14] { assert(cache.codexReads(rexRows, visible: true, now: s(later)).count == 1, "read again, three tries") }
+        var underWay = AgentPopup()
+        _ = underWay.codexReads(underWay.rows(AgentBoard([seenLive], now: s(0)), held: false), visible: true, now: s(0))
+        let correctedRows = underWay.rows(AgentBoard([rexStart], now: s(10)), held: false)
+        underWay.found("Which colour?", for: seenLive, in: AgentBoard([rexStart], now: s(10)))
+        assert(underWay.lines(correctedRows).isEmpty, "a read finishing after the correction is discarded")
+        underWay.found("Which size?", for: rexStart, in: AgentBoard([rexStart], now: s(10)))
+        assert(underWay.lines(correctedRows)["b"] == "Which size?", "a read against the new start counts")
+
+        // item 2: a message arriving live for a wait Pulse already has, without Rex's time, is no change into the
+        // wait: the age stays unknown and the alert's five minutes count from the first sighting
+        var withMessage = record()
+        withMessage["msg"] = "Status refreshed"
+        let messageUpdate = read(withMessage, at: 290, live: true).keepingWait(of: untimed)
+        assert(!messageUpdate.sinceKnown && messageUpdate.since == s(0) && messageUpdate.wait == untimed.wait)
+        assert(text(messageUpdate, 300) == "Asks a question")
+        var firstSighting = AgentNotifier()
+        _ = firstSighting.step([untimed], now: s(0), settings: AgentSettings(), hold: nil)
+        assert(firstSighting.step([messageUpdate], now: s(300), settings: AgentSettings(), hold: nil).alert, "due 5 min after the first sighting")
+        assert(read(withMessage, at: 290, live: true).keepingWait(of: seenLive).since == s(0), "a known start stays too")
+        assert(seenLive.sinceKnown && text(seenLive, 20) == "Asks a question · just now", "a change into the wait seen live is its start")
+
+        // item 3: the same agents in another order (an age learnt moves a row up) redraw the open alert, never relist it
+        func on(_ block: String, start: Double?) -> BreakAgent {
+            var fields: [String: Any] = ["state": "blocked", "kind": "question", "app": "codex"]
+            if let start { fields["updated_at"] = ISO8601DateFormatter().string(from: s(start)) }
+            return RexAgents.agent(fromRecord: fields, block: block, now: s(0))!
+        }
+        let a = on("A", start: nil), b = on("B", start: -180), aLearnt = on("A", start: -360).keepingWait(of: a)
+        let beforeOrder = AgentBoard([a, b], now: s(0)).rows, afterOrder = AgentBoard([aLearnt, b], now: s(0)).rows
+        assert(beforeOrder.map(\.id) == ["B", "A"] && afterOrder.map(\.id) == ["A", "B"])
+        assert(AlertRefresh.from(beforeOrder, to: afterOrder) == .redraw)
     }
 
     /// The call rule's microphone, heard as it changes: each audio process's input flag (what the rule reads), with

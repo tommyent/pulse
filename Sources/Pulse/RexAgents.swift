@@ -27,6 +27,9 @@ struct BreakAgent: Equatable, Identifiable {
     /// time, so `since` is only when Pulse first saw the state (it still orders the rows and times the alert): then the
     /// state's age isn't shown, and nothing is read about the agent's process, whose number the time can't vouch for.
     var sinceKnown = true
+    /// Whether `since` is only when Pulse saw this report arrive live, without Rex's time. For a change into the state
+    /// that is when it began; for a report of a state Pulse already had (a new message) it says nothing about that.
+    var sinceSeen = false
     /// The time this state was first reported with, once a later report of the same state has moved `since`: part of
     /// what makes it this wait (`Wait`, with `since` until then), so a wait whose start becomes known is still the
     /// same wait.
@@ -43,17 +46,20 @@ struct BreakAgent: Equatable, Identifiable {
 
     /// A report that repeats a state (a wait, a failure, a finish or an idle spell: a new message, a snapshot read
     /// again) is the same state: it keeps the time it was first reported with (`opened`, so it stays the same wait),
-    /// and the best start known for it: a known time over one that isn't, and of two alike the earlier. One from
-    /// another process or app in the same pane is a new state, even of the same kind.
+    /// and the best start known for it: a known time over one that isn't, and of two alike the earlier. A report seen
+    /// arriving live without Rex's time is no change into the state, so its time vouches for nothing here: the age
+    /// stays unknown and the alert's minutes keep counting from the first sighting. One from another process or app
+    /// in the same pane is a new state, even of the same kind.
     func keepingWait(of old: BreakAgent?) -> BreakAgent {
         guard let old, let began = old.since, let now = since, old.blocked == blocked, old.failed == failed,
               old.idle == idle, old.done == done, old.kind == kind, old.app == app, old.pid == pid else { return self }
+        let reportKnown = sinceKnown && !sinceSeen
+        let keepOld = old.sinceKnown == reportKnown ? began <= now : old.sinceKnown
         var kept = self
-        if old.sinceKnown == sinceKnown {
-            kept.since = min(began, now)
-        } else if old.sinceKnown {   // a start this report can't vouch for doesn't replace one that was known
+        if keepOld {
             kept.since = began
-            kept.sinceKnown = true
+            kept.sinceKnown = old.sinceKnown
+            kept.sinceSeen = old.sinceSeen
         }
         // the first-reported time stays the wait's, once the start has moved from it
         kept.opened = old.opened ?? (kept.since == began ? nil : began)
@@ -636,6 +642,7 @@ final class RexAgents: ObservableObject {
         // the process that reported the status, which the idle rows' context is found through
         agent.pid = ((record["owner"] as? [String: Any])?["pid"] as? Int).flatMap(Int32.init(exactly:))
         agent.sinceKnown = agent.since == nil || at != nil || live   // only a time that isn't the start is unknown
+        agent.sinceSeen = agent.since != nil && at == nil && live
         return agent
     }
 
