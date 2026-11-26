@@ -1,4 +1,5 @@
-// Run from the project: swiftc Sources/Pulse/Breaks.swift Sources/Pulse/RexAgents.swift Sources/Pulse/Agents.swift Sources/Pulse/AgentContext.swift Checks/AgentChecks.swift -o /tmp/pulse-agent-check && /tmp/pulse-agent-check
+// Run from the project: swiftc Sources/Pulse/Breaks.swift Sources/Pulse/RexAgents.swift Sources/Pulse/Agents.swift Sources/Pulse/AgentContext.swift Sources/Pulse/MicrophoneWatch.swift Checks/AgentChecks.swift -o /tmp/pulse-agent-check && /tmp/pulse-agent-check
+import CoreAudio
 import Foundation
 
 @main
@@ -37,10 +38,11 @@ enum AgentChecks {
         popupLine()
         popupPath()
         codexAsks()
+        microphone()
         settingsAndRex()
         print("Agent checks passed: Rex's error state and kind, closed panes, waits kept across reports, the card's order and counts, "
               + "the card by Mac, the bubbles, idle agents and their context, the quiet rules and a break on screen, one alert for each wait, which Rex app is asked and what a row click sends, the card's keys, "
-            + "the pop-up's rows, closes and lines, from Rex's record to the pop-up, what a waiting Codex agent asks, off by default, and the ring only with Rex")
+            + "the pop-up's rows, closes and lines, from Rex's record to the pop-up, what a waiting Codex agent asks, a microphone starting or stopping, off by default, and the ring only with Rex")
     }
 
     static func popup() {
@@ -108,6 +110,9 @@ enum AgentChecks {
         // one line: the first, runs of space folded, invisible formatting gone
         assert(line("  first   line \t here\nsecond line") == "first line here")
         assert(line("a\u{202E}b\u{200B}c") == "abc" && line("") == "" && line("\n\n") == "")
+        // a blank first line stays blank: the notes under it are never promoted (fix round 2, item 4)
+        assert(line("\nFixture note") == "" && line("\r\nFixture note") == "" && line("  \nFixture note") == "")
+        assert(line("First\r\nSecond") == "First" && line("First\rSecond") == "First")
         // at most 200 characters
         let long = line(String(repeating: "x", count: 500))
         assert(long.count == 200 && long.hasSuffix("…"))
@@ -137,7 +142,6 @@ enum AgentChecks {
             (#"export PASSWORD='two words here' && run"#, #"export PASSWORD='[REDACTED]' && run"#),
             (#"{"password": "two \"quoted\" words", "user": "sam"}"#, #"{"password": "[REDACTED]", "user": "sam"}"#),
             (#"curl -d "{\"api_key\":\"two words\"}" https://example.invalid"#, #"curl -d "{\"api_key\":\"[REDACTED]\"}" https://example.invalid"#),
-            (#"secret="never closed and more"#, #"secret="[REDACTED]"#),
             ("mysql --password hunter2 db", "mysql --password [REDACTED] db"),
             (#"login --token "two words" --verbose"#, #"login --token "[REDACTED]" --verbose"#),
             ("tool --api-key abc123 --no-color", "tool --api-key [REDACTED] --no-color"),
@@ -146,6 +150,26 @@ enum AgentChecks {
             assert(line(raw) == cut, "\(raw) → \(line(raw))")
         }
         assert(!line(#"password="example phrase""#).contains("phrase"))
+        // a value is one shell word: quoted pieces side by side, an apostrophe spelled '"'"', escapes, $'…', and a quote
+        // the name sits in closing inside it (fix round 2, item 3)
+        for (raw, cut) in [
+            (#"password='Dianne'"'"'s sample'"#, #"password='[REDACTED]'"#),
+            (#"export PASSWORD='it'"'"'s two words' && run"#, #"export PASSWORD='[REDACTED]' && run"#),
+            (#"login --password 'it'"'"'s' --verbose"#, #"login --password '[REDACTED]' --verbose"#),
+            (#"password=two\ words more"#, #"password=[REDACTED] more"#),
+            (#"token=$'a\'b c' next"#, #"token=[REDACTED]' next"#),
+            (#"echo 'PASSWORD=two words' | sh"#, #"echo 'PASSWORD=[REDACTED]' | sh"#),
+            (#"echo "API_KEY=a b" ok"#, #"echo "API_KEY=[REDACTED]" ok"#),
+            (#"{"password":"example, sample"}"#, #"{"password":"[REDACTED]"}"#),
+            ("Don't log API_KEY=abc here", "Don't log API_KEY=[REDACTED] here"),
+        ] {
+            assert(line(raw) == cut, "\(raw) → \(line(raw))")
+        }
+        // where a secret ends can't be told (a quote never closes, in the value or around it): no line at all
+        for raw in [#"secret="never closed and more"#, "PASSWORD='never closed", #"curl -d "{\"token\":\"never closed"#,
+                    "echo 'API_KEY=abc and more", #"token=$'open"#] {
+            assert(line(raw).isEmpty, "\(raw) → \(line(raw))")
+        }
         // a first line too long to be worth the work gets no line at all, before any pattern runs (the review's point 10)
         assert(line(String(repeating: "x", count: AgentPopup.readable + 1)).isEmpty)
         assert(line(String(repeating: "x", count: AgentPopup.readable)).count == AgentPopup.longest)
@@ -169,6 +193,11 @@ enum AgentChecks {
         let grok = event("g", #"{"app":"grok","state":"blocked","kind":"question","msg":"Select a colour\nLocal fixture notes\tmore","updated_at":"2026-11-25T10:00:00Z"}"#)
         assert(grok.msg == "Select a colour\nLocal fixture notes more")
         assert(RexAgents.plain("a\tb\r\nc\u{2028}d") == "a b\nc\nd")
+        // a blank first line, through the same parser: no line, never the notes under it (fix round 2, item 4)
+        let blank = event("k", #"{"app":"grok","state":"blocked","kind":"question","msg":"\r\nFixture note","updated_at":"2026-11-25T10:00:30Z"}"#)
+        var b = AgentPopup()
+        let blankRows = b.rows(AgentBoard([blank], now: now), held: false)
+        assert(b.lines(blankRows).isEmpty, "\(b.lines(blankRows))")
         let claude = event("c", #"{"app":"claude-code","state":"blocked","kind":"permission","msg":"approve Bash: npm run build","updated_at":"2026-11-25T10:01:00Z"}"#)
         // Codex's line comes from its own session file on this Mac, never from Rex, here or on another Mac (point 9)
         var codex = event("x", #"{"app":"codex","state":"blocked","kind":"permission","msg":"Rex's words for Codex","updated_at":"2026-11-25T10:02:00Z","owner":{"pid":41}}"#)
@@ -231,6 +260,56 @@ enum AgentChecks {
         assert(s.lines(changed)["b"]?.count == AgentPopup.longest)
         let kept = String(reflecting: s)
         assert(!kept.contains("sk-fake-0000TESTONLY") && !kept.contains(String(repeating: "z", count: 300)), kept)
+    }
+
+    /// The call rule's microphone, heard as it changes: each audio process's input flag (what the rule reads), with
+    /// CoreAudio's notifications sent by hand.
+    static func microphone() {
+        MainActor.assumeIsolated {
+            final class Fake {
+                var processes: [AudioObjectID] = [10, 20]   // 10 plays music, 20 is a call app
+                var listeners: [AudioObjectID: [AudioObjectPropertySelector: () -> Void]] = [:]
+                var refused: Set<AudioObjectID> = []
+                var stopped: [AudioObjectID] = []
+            }
+            let fake = Fake()
+            let audio = MicrophoneWatch.Audio(
+                processes: { fake.processes },
+                listen: { object, selector, call in
+                    guard !fake.refused.contains(object) else { return nil }
+                    fake.listeners[object, default: [:]][selector] = call
+                    return { _, _ in }
+                },
+                stop: { object, selector, _ in fake.listeners[object]?[selector] = nil; fake.stopped.append(object) })
+            var heard = 0
+            let watch = MicrophoneWatch(audio) { heard += 1 }
+            func notify(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) { fake.listeners[object]?[selector]?() }
+            assert(watch.hearsList && watch.heard == [10, 20])
+            // the call app starts its microphone while the music keeps playing on the same device, and stops it: the
+            // input flag the call rule reads changes both times, and both are heard (fix round 2, item 5). Before, only
+            // whether a device ran anywhere was listened to, which output already held true: neither was heard.
+            notify(20, kAudioProcessPropertyIsRunningInput)
+            assert(heard == 1)
+            notify(20, kAudioProcessPropertyIsRunningInput)
+            assert(heard == 2)
+            assert(fake.listeners.values.allSatisfy { $0.keys.allSatisfy { [kAudioProcessPropertyIsRunningInput, kAudioHardwarePropertyProcessObjectList].contains($0) } },
+                   "nothing listens to devices running: output is never what's heard")
+            // an app opens audio and another quits: the new one is heard, the gone one let go; a listener that couldn't
+            // be added is tried again at the next change, and isn't counted as heard meanwhile
+            fake.refused = [40]
+            fake.processes = [20, 30, 40]
+            notify(MicrophoneWatch.system, kAudioHardwarePropertyProcessObjectList)
+            assert(watch.heard == [20, 30] && fake.stopped == [10] && heard == 3)
+            notify(30, kAudioProcessPropertyIsRunningInput)
+            assert(heard == 4)
+            fake.refused = []
+            notify(MicrophoneWatch.system, kAudioHardwarePropertyProcessObjectList)
+            assert(watch.heard == [20, 30, 40] && heard == 5)
+            // the process list can't be heard: the processes there are still are
+            let deaf = MicrophoneWatch(.init(processes: { [7] }, listen: { object, _, _ in object == MicrophoneWatch.system ? nil : { _, _ in } },
+                                             stop: { _, _, _ in })) {}
+            assert(!deaf.hearsList && deaf.heard == [7])
+        }
     }
 
     static func codexAsks() {

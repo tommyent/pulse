@@ -292,66 +292,126 @@ struct AgentPopup {
         return out
     }
 
-    /// What an agent waits on, as one line of untrusted text: its first line, without invisible formatting, runs of
-    /// space, Claude Code's lead-in ("approve ", "answer: ") that the state already says, or what looks like a secret
-    /// (`redacted`); at most `longest` characters, and nothing for a first line past `readable`. The pop-up shows it
-    /// unasked, during a screen share too.
+    /// What an agent waits on, as one line of untrusted text: its first line (empty when the text starts with a line
+    /// break: the rest is notes), without invisible formatting, runs of space, Claude Code's lead-in ("approve ",
+    /// "answer: ") that the state already says, or what looks like a secret (`redacted`); at most `longest` characters.
+    /// Nothing for a first line past `readable`, or one whose secret can't be told where it ends. Only the first line
+    /// is read. The pop-up shows it unasked, during a screen share too.
     static func line(_ text: String) -> String {
-        guard let first = text.split(whereSeparator: \.isNewline).first, first.count <= readable else { return "" }
+        let first = text.prefix(readable + 1).prefix { !$0.isNewline }   // "\r\n" is one Character
+        guard first.count <= readable else { return "" }
         var line = RexAgents.plain(String(first)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         for lead in ["approve ", "answer: "] where line.hasPrefix(lead) { line.removeFirst(lead.count) }
-        line = redacted(line)
-        return line.count > longest ? String(line.prefix(longest - 1)) + "…" : line
+        guard let clean = redacted(line) else { return "" }
+        return clean.count > longest ? String(clean.prefix(longest - 1)) + "…" : clean
     }
 
     /// Hides, as far as it can tell them, values that look like secrets: a bearer token, a key-like name's value
-    /// (`API_TOKEN=…`, `password: "…"`, `--token …`, `?token=…`) to the end of its quotes, a password in a URL, and
-    /// tokens by their well-known prefixes. A quote left open hides everything after it. Claude Code redacts its own
-    /// lines already; this is for every other app's, and for what Pulse reads from Codex's session file. Best effort:
-    /// a secret in no shape it knows stays as it is.
-    static func redacted(_ text: String) -> String {
-        var out = text
-        for (pattern, hide) in secretShapes {
-            let source = out as NSString
-            var kept = "", from = 0
-            for match in pattern.matches(in: out, range: NSRange(location: 0, length: source.length)) {
-                kept += source.substring(with: NSRange(location: from, length: match.range.location - from))
-                kept += hide { source.substring(with: match.range(at: $0)) }
-                from = NSMaxRange(match.range)
+    /// (`API_TOKEN=…`, `password: "…"`, `--token …`, `?token=…`), a password in a URL, and tokens by their well-known
+    /// prefixes. A key-like name's value is read as the shell reads one word (`valueEnd`): quoted pieces side by side
+    /// (`'it'"'"'s'`), escapes and all. nil when where such a value ends can't be told (a quote never closes): then
+    /// the line is left out. Claude Code redacts its own lines already; this is for every other app's, and for what
+    /// Pulse reads from Codex's session file. Best effort: a secret in no shape it knows stays as it is.
+    static func redacted(_ text: String) -> String? {
+        var out = replaced(text, bearer) { $0(1) + " [REDACTED]" }
+        for name in [named, option] {
+            guard let hidden = hidingValues(out, after: name) else { return nil }
+            out = hidden
+        }
+        out = replaced(out, inURL) { _ in "://[REDACTED]@" }
+        return replaced(out, prefixed) { _ in "[REDACTED]" }
+    }
+
+    /// `text` with each match of `pattern` replaced by what `hide` makes of its capture groups.
+    private static func replaced(_ text: String, _ pattern: NSRegularExpression, _ hide: (_ group: (Int) -> String) -> String) -> String {
+        let source = text as NSString
+        var kept = "", from = 0
+        for match in pattern.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            kept += source.substring(with: NSRange(location: from, length: match.range.location - from))
+            kept += hide { source.substring(with: match.range(at: $0)) }
+            from = NSMaxRange(match.range)
+        }
+        return kept + source.substring(from: from)
+    }
+
+    /// `text` with the value after each key-like name `name` matches hidden; nil when one's end can't be told.
+    private static func hidingValues(_ text: String, after name: NSRegularExpression) -> String? {
+        let units = Array(text.utf16), source = text as NSString
+        var kept = "", from = 0
+        for match in name.matches(in: text, range: NSRange(location: 0, length: units.count)) where match.range.location >= from {
+            let start = NSMaxRange(match.range)
+            guard let end = valueEnd(units, from: start) else { return nil }
+            guard end > start else { continue }
+            kept += source.substring(with: NSRange(location: from, length: start - from))
+            kept += masked(source.substring(with: NSRange(location: start, length: end - start)))
+            from = end
+        }
+        return kept + source.substring(from: from)
+    }
+
+    /// Where a key-like name's value that starts at `start` ends (UTF-16 offsets): one shell word. Quoted pieces side
+    /// by side belong to it, and a quote the name sits in (read from the line's start; a ' between letters is an
+    /// apostrophe) closes inside it. Outside quotes a space or a separator (`&,;` and closing brackets, for JSON and
+    /// query strings) ends it, and inside the quote the name sits in, `&` does (a query string in a quoted URL). JSON's
+    /// own `\"…\"` inside a shell string ends at its own close. nil when a quote never closes: the end can't be told.
+    static func valueEnd(_ u: [UInt16], from start: Int) -> Int? {
+        let backslash: UInt16 = 0x5C, double: UInt16 = 0x22, single: UInt16 = 0x27, dollar: UInt16 = 0x24, amp: UInt16 = 0x26
+        let ends: Set<UInt16> = [0x20, amp, 0x2C, 0x3B, 0x7D, 0x5D, 0x29]   // space & , ; } ] )
+        func letter(_ k: Int) -> Bool {
+            k >= 0 && k < u.count && (u[k] >= 0x80 || (u[k] | 0x20) >= 0x61 && (u[k] | 0x20) <= 0x7A)
+        }
+        var outer: UInt16?, i = 0
+        while i < start {
+            let c = u[i]
+            if c == backslash { i += 2; continue }
+            if let q = outer { if c == q { outer = nil } }
+            else if c == double || c == single && !(letter(i - 1) && letter(i + 1)) { outer = c }
+            i += 1
+        }
+        if start + 1 < u.count, u[start] == backslash, u[start + 1] == double {
+            var j = start + 2
+            while j + 1 < u.count {
+                if u[j] == backslash { if u[j + 1] == double { return j + 2 }; j += 2 } else { j += 1 }
             }
-            out = kept + source.substring(from: from)
+            return nil
         }
-        return out
+        var open = outer, inOuter = outer != nil
+        i = start
+        while i < u.count {
+            let c = u[i]
+            if c == backslash { i += 2; continue }
+            if let q = open {
+                if c == q { open = nil; inOuter = false } else if inOuter, c == amp { return i }
+            } else if ends.contains(c) {
+                return i
+            } else if c == double || c == single {
+                open = c
+            } else if c == dollar, i + 1 < u.count, u[i + 1] == single {
+                open = single
+                i += 1
+            }
+            i += 1
+        }
+        return open == nil ? u.count : nil
     }
 
-    /// A value hidden, with the quotes it had: `"[REDACTED]"`, `\"[REDACTED]\"`, `[REDACTED]`.
+    /// A value hidden, with the quotes it opened and closed with: `"[REDACTED]"`, `\"[REDACTED]\"`, `[REDACTED]'`.
     private static func masked(_ value: String) -> String {
-        for quote in [#"\""#, "\"", "'"] where value.hasPrefix(quote) {
-            return quote + "[REDACTED]" + (value.count > quote.count && value.hasSuffix(quote) ? quote : "")
-        }
-        return "[REDACTED]"
+        let quotes = [#"\""#, "\"", "'"]
+        let opening = quotes.first { value.hasPrefix($0) } ?? ""
+        let closing = value.count > opening.count ? quotes.first { value.hasSuffix($0) } ?? "" : ""
+        return opening + "[REDACTED]" + closing
     }
 
-    /// A value: a quoted one to its closing quote, escapes and all (an escaped one, as in JSON inside a shell string,
-    /// to its escaped close), or to the end when it's never closed; else a run up to a space or a separator.
-    private static let value = #"(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|(?!\[REDACTED\]|bearer\b|basic\b)[^\s'"&,;]+)"#
     private static let secretName = #"[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|secret|token|passw(?:or)?d|pwd|auth|credentials?)[A-Za-z0-9_-]*"#
-
-    /// A shape, and what its match becomes (`group` reads one of its capture groups).
-    private typealias Shape = (pattern: NSRegularExpression, hide: (_ group: (Int) -> String) -> String)
-    private static func shape(_ pattern: String, _ hide: @escaping (_ group: (Int) -> String) -> String) -> Shape {
-        (try! NSRegularExpression(pattern: pattern), hide)
-    }
-    private static let named: String = #"(?i)\b("# + secretName + #"(?:\\?['"])?\s*[:=]\s*)(?!\[REDACTED\])"# + value
-    private static let option: String = #"(?i)((?:^|\s)--?"# + secretName + #"\s+)(?!-)(?!\[REDACTED\])"# + value
-
-    private static let secretShapes: [Shape] = [
-        shape(#"(?i)\b(bearer|basic)\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{8,}"#) { $0(1) + " [REDACTED]" },
-        shape(named) { $0(1) + masked($0(2)) },    // `name=value`, `"name": "value"`, `\"name\":\"value\"`
-        shape(option) { $0(1) + masked($0(2)) },   // `--password value`, `--api-key "two words"`
-        shape(#"://[^/\s:@]+:[^/\s@]+@"#) { _ in "://[REDACTED]@" },
-        shape(#"\b(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|xai-[A-Za-z0-9]{16,})"#) { _ in "[REDACTED]" },
-    ]
+    private static func pattern(_ text: String) -> NSRegularExpression { try! NSRegularExpression(pattern: text) }
+    private static let bearer = pattern(#"(?i)\b(bearer|basic)\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{8,}"#)
+    /// `name=value`, `"name": "value"`, `\"name\":\"value\"`: up to where the value starts
+    private static let named = pattern(#"(?i)\b"# + secretName + #"(?:\\?['"])?\s*[:=]\s*+(?!\[REDACTED\]|bearer\b|basic\b)"#)
+    /// `--password value`, `--api-key "two words"`: up to where the value starts
+    private static let option = pattern(#"(?i)(?:^|\s)--?"# + secretName + #"\s++(?!-|\[REDACTED\]|bearer\b|basic\b)"#)
+    private static let inURL = pattern(#"://[^/\s:@]+:[^/\s@]+@"#)
+    private static let prefixed = pattern(#"\b(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|xai-[A-Za-z0-9]{16,})"#)
 }
 
 /// The agents card under the keyboard, once its shortcut has opened it: which row is selected and what a key does.

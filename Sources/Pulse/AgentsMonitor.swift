@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import CoreAudio
 import SwiftUI
 import os
 
@@ -37,8 +36,7 @@ final class AgentsMonitor: ObservableObject {
 
     private var popupState = AgentPopup()
     private var readingAsks = false
-    private var microphones: Set<AudioObjectID> = []   // the input devices watched for a call starting or ending
-    private var watchingDevices = false
+    private var microphone: MicrophoneWatch?
 
     private var contextReads = AgentContext.Reads()   // which idle agents have been looked up for their idle spell
     private var readingContexts = false
@@ -89,41 +87,10 @@ final class AgentsMonitor: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.holdMayHaveChanged() }
             .store(in: &cancellables)
-        watchMicrophones()
+        microphone = MicrophoneWatch { [weak self] in self?.holdMayHaveChanged() }   // a call starting or ending
     }
 
     private func holdMayHaveChanged() { if board.needsYou > 0 { update() } }
-
-    /// Every input device starting or stopping for any app (a call), and devices coming and going, is a quiet rule
-    /// that may have started or ended. Only whether a device runs is heard, never what it records.
-    private func watchMicrophones() {
-        var devicesAddress = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
-                                                        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        if !watchingDevices {   // the device list once; each device once
-            watchingDevices = true
-            AudioObjectAddPropertyListenerBlock(system, &devicesAddress, .main) { _, _ in
-                MainActor.assumeIsolated { AgentsMonitor.shared.watchMicrophones() }
-            }
-        }
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &devicesAddress, 0, nil, &size) == noErr else { return }
-        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &devicesAddress, 0, nil, &size, &devices) == noErr else { return }
-        for device in devices where !microphones.contains(device) {
-            var streams = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
-                                                     mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
-            var bytes: UInt32 = 0
-            guard AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &bytes) == noErr, bytes > 0 else { continue }
-            var running = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
-                                                     mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            AudioObjectAddPropertyListenerBlock(device, &running, .main) { _, _ in
-                MainActor.assumeIsolated { AgentsMonitor.shared.holdMayHaveChanged() }
-            }
-            microphones.insert(device)
-        }
-        holdMayHaveChanged()
-    }
 
     /// Looks for Rex again: at launch, and when Settings opens, where a Rex installed since should show.
     func findRex() {
