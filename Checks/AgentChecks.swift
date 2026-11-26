@@ -79,6 +79,15 @@ enum AgentChecks {
         _ = fresh.rows(AgentBoard(agents.filter { $0.id != "q" && $0.id != "a" }, now: now), held: false)
         assert(fresh.unannounced(fresh.rows(board, held: false)).map(\.id) == ["a", "q"], "both waits ended: read out again")
 
+        // a hold that starts and ends over the same waits: listed again after it, a close kept, nothing read out again
+        var h = AgentPopup()
+        let before = h.rows(board, held: false)
+        _ = h.unannounced(before)
+        h.close([before[0].agent])
+        assert(h.rows(board, held: true).isEmpty, "held: nobody listed")
+        let after = h.rows(board, held: false)
+        assert(after.map(\.id) == ["q", "x"] && h.unannounced(after).isEmpty)
+
         assert(AgentPopup.more(1) == "1 more needs you" && AgentPopup.more(3) == "3 more need you")
         // the state in short words
         func row(_ agent: BreakAgent) -> AgentBoard.Row { AgentBoard([agent], now: now).rows[0] }
@@ -1169,6 +1178,12 @@ enum AgentChecks {
         assert(!AgentHold.onBreak.shown && AgentHold.onBreak.after == "During your break")
         assert(AgentHold.paused(until: until).shown && AgentHold.call.shown && AgentHold.voiceCall.shown && !AgentHold.locked.shown && !AgentHold.rexInFront.shown)
         assert(AgentHold.locked.after == "While the screen was locked" && AgentHold.paused(until: until).after == "While breaks were paused")
+        // the ring and the card explain a call or a pause whatever the sound and alert settings (the review's point 8):
+        // the rule holds the pop-up even with no sound chosen and the alert off; before, the explanation needed one
+        assert(AgentHold.explained(.call) == .call && AgentHold.explained(.voiceCall) == .voiceCall)
+        assert(AgentHold.explained(.paused(until: until)) == .paused(until: until))
+        assert(AgentHold.explained(.rexInFront) == nil && AgentHold.explained(.locked) == nil && AgentHold.explained(.onBreak) == nil)
+        assert(AgentHold.explained(nil) == nil)
         assert(AgentHold.rexInFront.after == nil)
     }
 

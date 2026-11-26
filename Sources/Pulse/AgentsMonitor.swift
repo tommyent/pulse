@@ -150,7 +150,7 @@ final class AgentsMonitor: ObservableObject {
         if fresh != board { board = fresh }
         let needing = fresh.needing
         let rule = needing.isEmpty ? nil : currentHold(now)
-        let holding = rule?.shown == true ? rule : nil   // it always holds the pop-up, whatever the sound and alert
+        let holding = AgentHold.explained(rule)
         if holding != hold { hold = holding }
         let result = notifier.step(needing, now: now, settings: settings, hold: rule)
         if result.sound { play(settings.sound) }

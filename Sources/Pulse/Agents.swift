@@ -411,6 +411,10 @@ enum AgentHold: Equatable {
     /// the day, and not for a lock or a break, when the rail can't be seen.
     var shown: Bool { self != .rexInFront && self != .locked && self != .onBreak }
 
+    /// The rule the ring and the card explain: one that is `shown`, whatever the sound and alert settings, since every
+    /// rule holds the pop-up.
+    static func explained(_ rule: AgentHold?) -> AgentHold? { rule?.shown == true ? rule : nil }
+
     /// The card's last line while the rule holds. `time` writes the pause's end as a time of day.
     func line(_ time: (Date) -> String) -> String? {
         switch self {
