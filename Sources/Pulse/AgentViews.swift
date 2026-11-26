@@ -582,7 +582,7 @@ struct AgentSettingsSection: View {
                 .accessibilityLabel("Hold the agents pop-up, sounds and alerts during calls")
                 Toggle("While the screen is locked", isOn: $settings.holdWhileLocked)
                     .accessibilityLabel("Hold the agents pop-up, sounds and alerts while the screen is locked")
-                Text("They always wait during a break on screen and while Rex is in front, too. The rail keeps counting. When the hold ends, the pop-up lists the agents still waiting, and one alert covers them, not one alert for each.")
+                Text("They always wait during a break on screen and while Rex is in front, too. The rail keeps counting. When the hold ends, the pop-up lists the agents still waiting. If the alert is on and a wait has passed its minutes, one alert covers them all; otherwise the sound you chose plays once.")
                     .font(.caption).foregroundStyle(.pulseSecondary)
             }
         }
