@@ -339,6 +339,12 @@ struct SliverRest: Equatable {
         return true
     }
 
-    /// At the end of the rest timed from `start`: whether the pointer has stayed on the sliver since.
-    func lasted(since start: Date) -> Bool { began == start }
+    /// At the end of the rest timed from `start`: whether the pointer has stayed on the sliver since. A rest that lasted
+    /// is over, used: the next one begins with the pointer's next move on the sliver, whatever happened while the rail
+    /// was out (its moves there aren't a tucked rail's).
+    mutating func lasted(since start: Date) -> Bool {
+        guard began == start else { return false }
+        began = nil
+        return true
+    }
 }

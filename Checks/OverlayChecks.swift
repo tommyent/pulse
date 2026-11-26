@@ -400,6 +400,16 @@ enum OverlayChecks {
         assert(dwell.lasted(since: t), "a full rest on the sliver does")
         _ = dwell.pointer(onSliver: false, at: t + 0.5)
         assert(dwell.began == nil, "out of the panel: no rest under way")
+        // Two full rests in a row, the rail out and back between them. While it's out the pointer's moves aren't the
+        // sliver's, so its leaving may never reach the rest; the first rest is used up as it ends, and the second
+        // times its own. Before, the first one's start stayed, and the second rest never began.
+        var twice = SliverRest()
+        assert(twice.pointer(onSliver: true, at: t))
+        assert(twice.lasted(since: t), "the first rest slides the rail out")
+        let back = t + 3
+        assert(twice.pointer(onSliver: true, at: back), "the pointer back on the sliver after the retuck: a second rest")
+        assert(twice.lasted(since: back), "and it slides the rail out too")
+        assert(!twice.lasted(since: back), "a rest is used once")
         // A card that held the keyboard closes (the pet's, or the agents card its shortcut opened): the keyboard goes
         // back to the app that lent it, by name. Deactivating Pulse alone left Pulse in front, for both cards.
         assert(keyboardAfterCard(pulseActive: true, otherCardHolds: false, ownWindowIsKey: false, lenderRunning: true) == .lender)

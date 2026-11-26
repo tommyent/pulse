@@ -1023,6 +1023,8 @@ struct OverlayView: View {
             awaitingRail = false
             if !expanded { state.hoveringOverlay = true }
         }
+        // peeked out, tucked back, untucked: no rest is under way on the sliver now, whatever the last one left
+        .onChange(of: state.tuckedAway) { _, _ in sliverRest = SliverRest() }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize?($0) }
         .pulsePresentation(state)
         .environment(\.showsRemaining, state.showsRemaining)
