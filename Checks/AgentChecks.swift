@@ -119,38 +119,19 @@ enum AgentChecks {
         let long = line(String(repeating: "x", count: 500))
         assert(long.count == 200 && long.hasSuffix("…"))
         assert(line(String(repeating: "y", count: 200)) == String(repeating: "y", count: 200))
-        // secrets: Claude's own redaction stays as it is, the marker alone where the value was
+        // Pulse masks nothing (the owner's decision in fix round 3): Claude Code's own redaction shows as Claude wrote it,
+        // and a line an agent sent with a value in it shows as sent
         assert(line("approve Bash: curl -s -H 'Authorization: [REDACTED]' https://example.invalid/ping")
             == "Bash: curl -s -H 'Authorization: [REDACTED]' https://example.invalid/ping")
-        assert(line("curl -H 'Authorization: Bearer [REDACTED]' x") == "curl -H 'Authorization: Bearer [REDACTED]' x")
         assert(line(#"export API_TOKEN="[REDACTED]" && run"#) == #"export API_TOKEN="[REDACTED]" && run"#)
-        // anything else shaped like a secret, anywhere in the line: no line at all, never a part of it masked (fix round
-        // 3, item 1). Bearer and basic credentials, key-like names with a value in every quoting, credential options,
-        // a password in a URL, tokens by their prefixes, and the two the review found with a part still showing.
-        for raw in [
-            "curl -H 'Authorization: Bearer abcdef0123456789xyz' https://api.example.com",   // gitleaks:allow (a fake token)
-            "export API_TOKEN=sk-fake-0000TESTONLY && run", "printf 'API_KEY=abc123' > .env",
-            "curl 'https://example.invalid/hook?token=ghp_fake0000TESTONLY&x=1'", "mysql --password=hunter2 db",
-            #"{"client_secret": "s3cr3t-value"}"#, "git clone https://user:" + "pa55word@example.com/repo.git",   // split: a fake password scanners would flag
-            "use sk-fake-0000TESTONLY for it", "token ghp_abcdefghijklmnopqrstuvwxyz0123", "key AKIAIOSFODNN7EXAMPLE here",   // AWS's documented example key
-            #"password="example phrase""#, #"export PASSWORD='two words here' && run"#, #"{"password": "two \"quoted\" words", "user": "sam"}"#,
-            #"curl -d "{\"api_key\":\"two words\"}" https://example.invalid"#, "mysql --password hunter2 db",
-            #"login --token "two words" --verbose"#, "tool --api-key abc123 --no-color", #"password='Dianne'"'"'s sample'"#,
-            #"password=two\ words more"#, #"token=$'a\'b c' next"#, #"echo 'PASSWORD=two words' | sh"#, #"{"password":"example, sample"}"#,
-            "Don't log API_KEY=abc here", #"secret="never closed and more"#, "echo 'API_KEY=abc and more",
-            #"env 'API_TOKEN=fixture&canary' palette"#, "password=fixture,canary palette",   // Confirmation 2's two
-            #"{"token": null}"#, "auth: required", #"--secret "[REDACTED]x""#,
-        ] {
-            assert(line(raw).isEmpty, "\(raw) → \(line(raw))")
-        }
-        // a first line too long to be worth the work gets no line at all, before any pattern runs (the review's point 10)
+        assert(line("deploy --env staging token=fixture-value-1234 now") == "deploy --env staging token=fixture-value-1234 now")
+        // a first line too long to be worth the work gets no line at all (the review's point 10)
         assert(line(String(repeating: "x", count: AgentPopup.readable + 1)).isEmpty)
         assert(line(String(repeating: "x", count: AgentPopup.readable)).count == AgentPopup.longest)
         assert(line("Short first line\n" + String(repeating: "y", count: 50_000)) == "Short first line")
-        // plain words stay as they are, a name like "token" or "password" with no value among them
+        // plain words stay as they are
         for plain in ["Sign in to Grok to continue", "Trust this folder?", "Write fake token to parent probe.env",
-                      "Which password manager should we support?", "Bash: npm run build -- --clean",
-                      "run --no-password --verbose", "Bash: git log --oneline -5", "Rotate the API key next week?"] {
+                      "Which password manager should we support?", "Bash: npm run build -- --clean"] {
             assert(line(plain) == plain, plain)
         }
     }
@@ -244,13 +225,11 @@ enum AgentChecks {
         assert(s.lines(changed).isEmpty, "finished after the owner changed")
         s.found("Too late", for: next, in: AgentBoard())
         assert(s.lines(changed).isEmpty, "finished after the reading stopped")
-        // only the short line is kept: a question shaped like a secret not at all, a long one cut
-        s.found("Write API_TOKEN=sk-fake-0000TESTONLY to probe.env?", for: next, in: after)
-        assert(s.lines(changed).isEmpty)
+        // only the short line is kept, never the question as read: a long one is cut
         s.found("Which " + String(repeating: "z", count: 1000), for: next, in: after)
         assert(s.lines(changed)["b"]?.count == AgentPopup.longest)
         let kept = String(reflecting: s)
-        assert(!kept.contains("sk-fake-0000TESTONLY") && !kept.contains(String(repeating: "z", count: 300)), kept)
+        assert(!kept.contains(String(repeating: "z", count: 300)), kept)
     }
 
     /// The call rule's microphone, heard as it changes: each audio process's input flag (what the rule reads), with

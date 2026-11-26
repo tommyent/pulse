@@ -296,43 +296,19 @@ struct AgentPopup {
         return out
     }
 
-    /// What an agent waits on, as one line of untrusted text: its first line (empty when the text starts with a line
-    /// break: the rest is notes), without invisible formatting, runs of space, or Claude Code's lead-in ("approve ",
-    /// "answer: ") that the state already says; at most `longest` characters. Nothing at all for a line that holds
-    /// anything shaped like a secret (`secretShaped`): no part of it is masked and shown. Nothing for a first line past
-    /// `readable` either. Only the first line is read. The pop-up shows it unasked, during a screen share too.
+    /// What an agent waits on, as one line: what it sent Rex (or, for a Codex question, what its session file holds),
+    /// as it is, only formatted: its first line (empty when the text starts with a line break: the rest is notes),
+    /// without invisible formatting (`RexAgents.plain`) or runs of space, without Claude Code's lead-in ("approve ",
+    /// "answer: ") that the state already says, and at most `longest` characters. Pulse hides nothing in it: a value
+    /// Claude Code redacted shows as Claude wrote it, and anything an agent sends shows as sent. Nothing for a first
+    /// line past `readable`. Only the first line is read.
     static func line(_ text: String) -> String {
         let first = text.prefix(readable + 1).prefix { !$0.isNewline }   // "\r\n" is one Character
         guard first.count <= readable else { return "" }
         var line = RexAgents.plain(String(first)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         for lead in ["approve ", "answer: "] where line.hasPrefix(lead) { line.removeFirst(lead.count) }
-        guard !secretShaped(line) else { return "" }
         return line.count > longest ? String(line.prefix(longest - 1)) + "…" : line
     }
-
-    /// Whether a line holds anything shaped like a secret: a key-like name with a value (`API_TOKEN=…`,
-    /// `"password": …`, `--token …`, `?token=…`), a bearer or basic credential, a password in a URL, or a token by
-    /// its well-known prefix. Claude Code's own `[REDACTED]` where the value was doesn't count: that line shows as it
-    /// is. Best effort: a secret in no shape it knows isn't caught.
-    static func secretShaped(_ text: String) -> Bool {
-        let all = NSRange(location: 0, length: (text as NSString).length)
-        return secretShapes.contains { $0.firstMatch(in: text, range: all) != nil }
-    }
-
-    private static let secretName = #"[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|secret|token|passw(?:or)?d|pwd|auth|credentials?)[A-Za-z0-9_-]*"#
-    /// What may stand where a value was without counting as one: Claude Code's marker on its own (nothing of a value
-    /// after it), or a scheme name before it.
-    private static let notAValue = #"(?!['"]?\[REDACTED\](?:['"\s,;&)\]}]|$)|bearer\b|basic\b)"#
-    private static func pattern(_ text: String) -> NSRegularExpression { try! NSRegularExpression(pattern: text) }
-    private static let secretShapes = [
-        pattern(#"(?i)\b(?:bearer|basic)\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{8,}"#),
-        // `name=value`, `"name": "value"`, `\"name\":\"value\"`
-        pattern(#"(?i)\b"# + secretName + #"(?:\\?['"])?\s*[:=]\s*+"# + notAValue + #"\S"#),
-        // `--password value`, `--api-key "two words"`
-        pattern(#"(?i)(?:^|\s)--?"# + secretName + #"\s++(?!-)"# + notAValue + #"\S"#),
-        pattern(#"://[^/\s:@]+:[^/\s@]+@"#),
-        pattern(#"\b(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|xai-[A-Za-z0-9]{16,})"#),
-    ]
 }
 
 /// The agents card under the keyboard, once its shortcut has opened it: which row is selected and what a key does.
