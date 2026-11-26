@@ -33,9 +33,11 @@ struct BreakAgent: Equatable, Identifiable {
     /// Who gets a place first on the break screen: those who need you, then working, then idle.
     var rank: Int { needsYou ? 0 : idle ? 2 : 1 }
 
-    /// A report that repeats a wait or a failure (a new message, a snapshot read again) keeps the time it began.
+    /// A report that repeats a wait or a failure (a new message, a snapshot read again) keeps the time it began. One
+    /// from another process or app in the same pane is a new wait, even of the same kind.
     func keepingWait(of old: BreakAgent?) -> BreakAgent {
-        guard let old, needsYou, old.blocked == blocked, old.failed == failed, old.kind == kind, let began = old.since else { return self }
+        guard let old, needsYou, old.blocked == blocked, old.failed == failed, old.kind == kind, old.app == app, old.pid == pid,
+              let began = old.since else { return self }
         var kept = self
         kept.since = min(began, since ?? began)
         return kept
@@ -618,11 +620,18 @@ final class RexAgents: ObservableObject {
     }
 
     /// A status line is untrusted text from whatever runs in the pane. Pulse shows it as plain text, without the
-    /// invisible formatting characters (direction overrides and the like) that could reorder the words around it.
+    /// invisible formatting characters (direction overrides and the like) that could reorder the words around it. A
+    /// line break stays one ("\n"), so the first line can still be told from the rest, and a tab is a space.
     nonisolated static func plain(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.unicodeScalars.filter {
-            $0.properties.generalCategory != .format && $0.properties.generalCategory != .control
-        }))
+        var out = String.UnicodeScalarView()
+        for character in text {
+            if character.isNewline { out.append("\n"); continue }
+            if character.isWhitespace { out.append(" "); continue }
+            out.append(contentsOf: character.unicodeScalars.filter {
+                $0.properties.generalCategory != .format && $0.properties.generalCategory != .control
+            })
+        }
+        return String(out)
     }
 
     /// Rex's times, such as "2026-10-26T01:35:14.24817-04:00".

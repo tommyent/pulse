@@ -187,71 +187,171 @@ extension AgentBoard.Row {
     }
 }
 
+extension BreakAgent {
+    /// One wait or failure: when it began, the process that reported it, its app and what it waits for. Another
+    /// process in the same pane waiting for the same thing is another wait.
+    struct Wait: Equatable {
+        let since: Date?, pid: Int32?, app: App, kind: Kind?, failed: Bool
+    }
+    var wait: Wait { Wait(since: since, pid: pid, app: app, kind: kind, failed: failed) }
+}
+
 /// The pop-up beside the agents ring: whoever needs you (waiting or failed), from the moment they do until they no
 /// longer do or the pop-up is closed for them. A wait or failure closed with the × or a click on its row stays closed;
 /// a new one opens it again. While a quiet rule holds it lists nobody, as the sound and the alert wait; the overlay
-/// also hides it while a card is open, which lists the same agents.
-struct AgentPopup: Equatable {
+/// also hides it while a card is open, which lists the same agents. Everything it keeps for a wait (closed, read out,
+/// what a Codex agent asks, a line already worked out) is for that exact wait (`BreakAgent.Wait`), and goes with it.
+struct AgentPopup {
     static let most = 3          // rows; past them, "N more need you"
 
     /// The line for those past the rows shown: "1 more needs you", "2 more need you". The centre alert's too.
     static func more(_ count: Int) -> String { count == 1 ? "1 more needs you" : "\(count) more need you" }
     static let longest = 200     // characters in a row's second line
+    static let readable = 2000   // characters in a first line worth looking at; a longer one gets no line
 
-    private var closed: [String: Date] = [:]      // block → when the wait or failure it was closed for began
-    private var announced: [String: Date] = [:]   // the same, for the ones VoiceOver has read out
+    private struct Ask { let wait: BreakAgent.Wait; let line: String }
+    private struct Tries { let wait: BreakAgent.Wait; let count: Int; let last: Date }
+    private struct Worked { let msg: String; let line: String }
 
-    /// The rows to list, in the card's order: the longest wait first. Closed waits that have ended are forgotten.
+    private var closed: [String: BreakAgent.Wait] = [:]      // block → the wait or failure it was closed for
+    private var announced: [String: BreakAgent.Wait] = [:]   // the same, for the ones VoiceOver has read out
+    private var asks: [String: Ask] = [:]                    // what a waiting Codex agent asks, as its line
+    private var tries: [String: Tries] = [:]                 // its session file read for this wait
+    private var worked: [String: Worked] = [:]               // a Rex line already made into the row's line
+
+    /// The rows to list, in the card's order: the longest wait first. What was kept for waits that have ended goes.
     mutating func rows(_ board: AgentBoard, held: Bool) -> [AgentBoard.Row] {
         let needing = board.rows.filter { $0.state == .waiting || $0.state == .failed }
-        let began = Dictionary(needing.map { ($0.id, Self.began($0.agent)) }) { first, _ in first }
-        closed = closed.filter { began[$0.key] == $0.value }
-        announced = announced.filter { began[$0.key] == $0.value }
-        return held ? [] : needing.filter { closed[$0.id] != began[$0.id] }
+        var current: [String: BreakAgent.Wait] = [:]
+        for row in needing where current[row.id] == nil { current[row.id] = row.agent.wait }
+        closed = closed.filter { current[$0.key] == $0.value }
+        announced = announced.filter { current[$0.key] == $0.value }
+        asks = asks.filter { current[$0.key] == $0.value.wait }
+        tries = tries.filter { current[$0.key] == $0.value.wait }
+        worked = worked.filter { current[$0.key] != nil }
+        return held ? [] : needing.filter { closed[$0.id] != $0.agent.wait }
     }
 
     /// The × closes it for everyone it lists; a click on a row, for that agent's wait.
     mutating func close(_ agents: [BreakAgent]) {
-        for agent in agents { closed[agent.id] = Self.began(agent) }
+        for agent in agents { closed[agent.id] = agent.wait }
     }
 
     /// The rows VoiceOver hasn't read out for this wait yet; from now they count as read.
     mutating func unannounced(_ rows: [AgentBoard.Row]) -> [AgentBoard.Row] {
-        let new = rows.filter { announced[$0.id] != Self.began($0.agent) }
-        for row in new { announced[row.id] = Self.began(row.agent) }
+        let new = rows.filter { announced[$0.id] != $0.agent.wait }
+        for row in new { announced[row.id] = row.agent.wait }
         return new
     }
 
-    private static func began(_ agent: BreakAgent) -> Date { agent.since ?? .distantPast }
+    /// The Codex agents whose session file to read now for what they ask (`AgentContext.codexAsks`): in the rows the
+    /// pop-up shows, on this Mac, waiting for an approval or a question, with nothing found yet for this wait. Codex
+    /// may write the request a moment after Rex hears of the wait, so a wait gets three reads, 2 s apart at least.
+    mutating func codexReads(_ shown: [AgentBoard.Row], now: Date) -> [BreakAgent] {
+        let wanted = shown.prefix(Self.most).map(\.agent).filter { agent in
+            guard agent.app == .codex, agent.blocked, agent.kind == .permission || agent.kind == .question,
+                  agent.host.isEmpty, agent.pid != nil, agent.since != nil, asks[agent.id] == nil else { return false }
+            guard let tried = tries[agent.id], tried.wait == agent.wait else { return true }
+            return tried.count < 3 && now.timeIntervalSince(tried.last) >= 2
+        }
+        for agent in wanted {
+            let before = tries[agent.id].flatMap { $0.wait == agent.wait ? $0.count : nil } ?? 0
+            tries[agent.id] = Tries(wait: agent.wait, count: before + 1, last: now)
+        }
+        return wanted
+    }
+
+    /// A read's result, kept as its row's line only, and only while the agent is still in that very wait: a read that
+    /// finishes after the agent moved on, another process took the pane, or the reading stopped is dropped.
+    mutating func found(_ text: String?, for agent: BreakAgent, in board: AgentBoard) {
+        guard let text, board.rows.contains(where: { $0.id == agent.id && $0.state == .waiting && $0.agent.wait == agent.wait }) else { return }
+        let line = Self.line(text)
+        if !line.isEmpty { asks[agent.id] = Ask(wait: agent.wait, line: line) }
+    }
+
+    /// The second line of each row shown, by block: Claude Code's and Grok's own line through Rex, and for a Codex agent
+    /// only what its session file on this Mac says it asks, whatever Rex carries; none for a Codex agent on another
+    /// Mac, nor for Antigravity, whose lines haven't been looked at. A line is worked out once for each Rex line.
+    mutating func lines(_ rows: [AgentBoard.Row]) -> [String: String] {
+        var out: [String: String] = [:]
+        for row in rows.prefix(Self.most) where out[row.id] == nil {
+            let agent = row.agent
+            var line = ""
+            switch agent.app {
+            case .claude, .grok:
+                if let done = worked[agent.id], done.msg == agent.msg { line = done.line } else {
+                    line = Self.line(agent.msg)
+                    worked[agent.id] = Worked(msg: agent.msg, line: line)
+                }
+            case .codex:
+                if agent.host.isEmpty, let ask = asks[agent.id], ask.wait == agent.wait { line = ask.line }
+            case .antigravity: break
+            }
+            if !line.isEmpty { out[agent.id] = line }
+        }
+        return out
+    }
 
     /// What an agent waits on, as one line of untrusted text: its first line, without invisible formatting, runs of
-    /// space, Claude Code's lead-in ("approve ", "answer: ") that the state already says, or anything shaped like a
-    /// secret; at most `longest` characters. The pop-up shows it unasked, during a screen share too.
+    /// space, Claude Code's lead-in ("approve ", "answer: ") that the state already says, or what looks like a secret
+    /// (`redacted`); at most `longest` characters, and nothing for a first line past `readable`. The pop-up shows it
+    /// unasked, during a screen share too.
     static func line(_ text: String) -> String {
-        let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        var line = RexAgents.plain(first).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard let first = text.split(whereSeparator: \.isNewline).first, first.count <= readable else { return "" }
+        var line = RexAgents.plain(String(first)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         for lead in ["approve ", "answer: "] where line.hasPrefix(lead) { line.removeFirst(lead.count) }
         line = redacted(line)
         return line.count > longest ? String(line.prefix(longest - 1)) + "…" : line
     }
 
-    /// Hides values that look like secrets: a bearer token, a key-like name's value (`API_TOKEN=…`, `password: …`,
-    /// `?token=…`), a password in a URL, and tokens by their well-known prefixes. Claude Code redacts its own lines
-    /// already; this is for every other app's, and for what Pulse reads from Codex's session file.
+    /// Hides, as far as it can tell them, values that look like secrets: a bearer token, a key-like name's value
+    /// (`API_TOKEN=…`, `password: "…"`, `--token …`, `?token=…`) to the end of its quotes, a password in a URL, and
+    /// tokens by their well-known prefixes. A quote left open hides everything after it. Claude Code redacts its own
+    /// lines already; this is for every other app's, and for what Pulse reads from Codex's session file. Best effort:
+    /// a secret in no shape it knows stays as it is.
     static func redacted(_ text: String) -> String {
         var out = text
-        for (pattern, template) in secretShapes {
-            out = pattern.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: template)
+        for (pattern, hide) in secretShapes {
+            let source = out as NSString
+            var kept = "", from = 0
+            for match in pattern.matches(in: out, range: NSRange(location: 0, length: source.length)) {
+                kept += source.substring(with: NSRange(location: from, length: match.range.location - from))
+                kept += hide { source.substring(with: match.range(at: $0)) }
+                from = NSMaxRange(match.range)
+            }
+            out = kept + source.substring(from: from)
         }
         return out
     }
 
-    private static let secretShapes: [(NSRegularExpression, String)] = [
-        (#"(?i)\b(bearer|basic)\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{8,}"#, "$1 [REDACTED]"),
-        (#"(?i)\b([A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|secret|token|passw(?:or)?d|pwd|auth|credentials?)[A-Za-z0-9_-]*['"]?\s*[:=]\s*)(['"]?)(?!\[REDACTED\]|bearer\b|basic\b)[^\s'"&,;]+"#, "$1$2[REDACTED]"),
-        (#"://[^/\s:@]+:[^/\s@]+@"#, "://[REDACTED]@"),
-        (#"\b(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|xai-[A-Za-z0-9]{16,})"#, "[REDACTED]"),
-    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+    /// A value hidden, with the quotes it had: `"[REDACTED]"`, `\"[REDACTED]\"`, `[REDACTED]`.
+    private static func masked(_ value: String) -> String {
+        for quote in [#"\""#, "\"", "'"] where value.hasPrefix(quote) {
+            return quote + "[REDACTED]" + (value.count > quote.count && value.hasSuffix(quote) ? quote : "")
+        }
+        return "[REDACTED]"
+    }
+
+    /// A value: a quoted one to its closing quote, escapes and all (an escaped one, as in JSON inside a shell string,
+    /// to its escaped close), or to the end when it's never closed; else a run up to a space or a separator.
+    private static let value = #"(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|(?!\[REDACTED\]|bearer\b|basic\b)[^\s'"&,;]+)"#
+    private static let secretName = #"[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|secret|token|passw(?:or)?d|pwd|auth|credentials?)[A-Za-z0-9_-]*"#
+
+    /// A shape, and what its match becomes (`group` reads one of its capture groups).
+    private typealias Shape = (pattern: NSRegularExpression, hide: (_ group: (Int) -> String) -> String)
+    private static func shape(_ pattern: String, _ hide: @escaping (_ group: (Int) -> String) -> String) -> Shape {
+        (try! NSRegularExpression(pattern: pattern), hide)
+    }
+    private static let named: String = #"(?i)\b("# + secretName + #"(?:\\?['"])?\s*[:=]\s*)(?!\[REDACTED\])"# + value
+    private static let option: String = #"(?i)((?:^|\s)--?"# + secretName + #"\s+)(?!-)(?!\[REDACTED\])"# + value
+
+    private static let secretShapes: [Shape] = [
+        shape(#"(?i)\b(bearer|basic)\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{8,}"#) { $0(1) + " [REDACTED]" },
+        shape(named) { $0(1) + masked($0(2)) },    // `name=value`, `"name": "value"`, `\"name\":\"value\"`
+        shape(option) { $0(1) + masked($0(2)) },   // `--password value`, `--api-key "two words"`
+        shape(#"://[^/\s:@]+:[^/\s@]+@"#) { _ in "://[REDACTED]@" },
+        shape(#"\b(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abposr]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|xai-[A-Za-z0-9]{16,})"#) { _ in "[REDACTED]" },
+    ]
 }
 
 /// The agents card under the keyboard, once its shortcut has opened it: which row is selected and what a key does.
@@ -284,7 +384,7 @@ struct AgentCardSelection: Equatable {
     static func shortcutOpens(cardVisible: Bool, sideCard: String?) -> Bool { !(cardVisible && sideCard == "agents") }
 }
 
-/// A quiet rule that is holding Pulse's own sound and alert for agents right now.
+/// A quiet rule that is holding the agents pop-up, Pulse's own sound and its alert right now.
 enum AgentHold: Equatable {
     case locked, onBreak, voiceCall, paused(until: Date), call, rexInFront
 
@@ -314,9 +414,9 @@ enum AgentHold: Equatable {
     /// The card's last line while the rule holds. `time` writes the pause's end as a time of day.
     func line(_ time: (Date) -> String) -> String? {
         switch self {
-        case let .paused(until): "Sounds and alerts wait until breaks resume at \(time(until))"
-        case .call: "Sounds and alerts wait for your call to end"
-        case .voiceCall: "Sounds and alerts wait for your voice call to end"
+        case let .paused(until): "The pop-up, sounds and alerts wait until breaks resume at \(time(until))"
+        case .call: "The pop-up, sounds and alerts wait for your call to end"
+        case .voiceCall: "The pop-up, sounds and alerts wait for your voice call to end"
         case .locked, .onBreak, .rexInFront: nil
         }
     }

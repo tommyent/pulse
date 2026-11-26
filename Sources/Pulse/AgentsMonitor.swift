@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreAudio
 import SwiftUI
 import os
 
@@ -35,9 +36,9 @@ final class AgentsMonitor: ObservableObject {
     @Published private(set) var popupLines: [String: String] = [:]
 
     private var popupState = AgentPopup()
-    private var codexAsks: [String: (since: Date, text: String)] = [:]   // what a waiting Codex agent asks, by block
-    private var codexTries: [String: (since: Date, count: Int)] = [:]    // its session file read, for this wait
     private var readingAsks = false
+    private var microphones: Set<AudioObjectID> = []   // the input devices watched for a call starting or ending
+    private var watchingDevices = false
 
     private var contextReads = AgentContext.Reads()   // which idle agents have been looked up for their idle spell
     private var readingContexts = false
@@ -73,11 +74,55 @@ final class AgentsMonitor: ObservableObject {
                 self?.update()
             }
             .store(in: &cancellables)
-        // Rex in front is a quiet rule: the pop-up goes as Rex comes forward, not at the next tick
-        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+        // The quiet rules hold the pop-up: it goes as one starts, not at the next tick, and comes back as it ends. Each
+        // is read after its own change (`receive(on:)`): Rex coming forward, a voice call, a break on screen or a pause
+        // from the cup (BreakController's changes), the screen locking or the Mac sleeping, and a call's microphone.
+        let workspace = NSWorkspace.shared.notificationCenter, distributed = DistributedNotificationCenter.default()
+        Publishers.MergeMany(
+            workspace.publisher(for: NSWorkspace.didActivateApplicationNotification).map { _ in () }.eraseToAnyPublisher(),
+            workspace.publisher(for: NSWorkspace.willSleepNotification).map { _ in () }.eraseToAnyPublisher(),
+            workspace.publisher(for: NSWorkspace.didWakeNotification).map { _ in () }.eraseToAnyPublisher(),
+            distributed.publisher(for: .init("com.apple.screenIsLocked")).map { _ in () }.eraseToAnyPublisher(),
+            distributed.publisher(for: .init("com.apple.screenIsUnlocked")).map { _ in () }.eraseToAnyPublisher(),
+            CodexPetSession.shared.$voiceState.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            BreakController.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher())
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in if self?.board.needsYou ?? 0 > 0 { self?.update() } }
+            .sink { [weak self] in self?.holdMayHaveChanged() }
             .store(in: &cancellables)
+        watchMicrophones()
+    }
+
+    private func holdMayHaveChanged() { if board.needsYou > 0 { update() } }
+
+    /// Every input device starting or stopping for any app (a call), and devices coming and going, is a quiet rule
+    /// that may have started or ended. Only whether a device runs is heard, never what it records.
+    private func watchMicrophones() {
+        var devicesAddress = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
+                                                        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        if !watchingDevices {   // the device list once; each device once
+            watchingDevices = true
+            AudioObjectAddPropertyListenerBlock(system, &devicesAddress, .main) { _, _ in
+                MainActor.assumeIsolated { AgentsMonitor.shared.watchMicrophones() }
+            }
+        }
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &devicesAddress, 0, nil, &size) == noErr else { return }
+        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &devicesAddress, 0, nil, &size, &devices) == noErr else { return }
+        for device in devices where !microphones.contains(device) {
+            var streams = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
+                                                     mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+            var bytes: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &bytes) == noErr, bytes > 0 else { continue }
+            var running = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                                                     mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectAddPropertyListenerBlock(device, &running, .main) { _, _ in
+                MainActor.assumeIsolated { AgentsMonitor.shared.holdMayHaveChanged() }
+            }
+            microphones.insert(device)
+        }
+        holdMayHaveChanged()
     }
 
     /// Looks for Rex again: at launch, and when Settings opens, where a Rex installed since should show.
@@ -105,7 +150,7 @@ final class AgentsMonitor: ObservableObject {
         if fresh != board { board = fresh }
         let needing = fresh.needing
         let rule = needing.isEmpty ? nil : currentHold(now)
-        let holding = rule?.shown == true && (settings.waitAlert || !settings.sound.isEmpty) ? rule : nil
+        let holding = rule?.shown == true ? rule : nil   // it always holds the pop-up, whatever the sound and alert
         if holding != hold { hold = holding }
         let result = notifier.step(needing, now: now, settings: settings, hold: rule)
         if result.sound { play(settings.sound) }
@@ -175,7 +220,7 @@ final class AgentsMonitor: ObservableObject {
     private func updatePopup(_ board: AgentBoard, held: Bool, now: Date) {
         let rows = popupState.rows(board, held: held)
         if rows != popup { popup = rows }
-        readCodexAsks(board.rows.filter { $0.state == .waiting })
+        readCodexAsks(now)
         refreshPopupLines()
         // it appears unasked, so VoiceOver says who is new; not while a card that lists them is open instead
         guard let state, !state.cardVisible, !state.petVisible else { return }
@@ -191,37 +236,23 @@ final class AgentsMonitor: ObservableObject {
         update()
     }
 
-    /// Each row's second line: the agent's own line through Rex, or for a Codex agent, which sends none, what its
-    /// session file says it asks.
+    /// Each shown row's second line (`AgentPopup.lines`).
     private func refreshPopupLines() {
-        var lines: [String: String] = [:]
-        for row in popup where lines[row.id] == nil {
-            var text = AgentPopup.line(row.agent.msg)
-            if text.isEmpty, let asks = codexAsks[row.id], asks.since == row.agent.since { text = AgentPopup.line(asks.text) }
-            if !text.isEmpty { lines[row.id] = text }
-        }
+        let lines = popupState.lines(popup)
         if lines != popupLines { popupLines = lines }
     }
 
-    /// Reads what waiting Codex agents on this Mac ask from their session files, off the main thread. Codex may write
-    /// the request a moment after Rex hears of the wait, so each wait gets up to three reads, one per update.
-    private func readCodexAsks(_ waiting: [AgentBoard.Row]) {
-        let codex: [BreakAgent] = waiting.map(\.agent).filter { agent in
-            agent.app == .codex && agent.msg.isEmpty && agent.host.isEmpty && agent.pid != nil && agent.since != nil
-        }
-        var began: [String: Date] = [:]
-        for agent in codex where began[agent.id] == nil { began[agent.id] = agent.since }
-        codexAsks = codexAsks.filter { began[$0.key] == $0.value.since }
-        codexTries = codexTries.filter { began[$0.key] == $0.value.since }
+    /// Reads what the waiting Codex agents the pop-up shows ask, from their session files, off the main thread
+    /// (`AgentPopup.codexReads`). A result counts only for the wait it was read for, if that is still the agent's.
+    private func readCodexAsks(_ now: Date) {
         guard !readingAsks else { return }
-        let wanted = codex.filter { codexAsks[$0.id] == nil && (codexTries[$0.id]?.count ?? 0) < 3 }
+        let wanted = popupState.codexReads(popup, now: now)
         guard !wanted.isEmpty else { return }
-        for agent in wanted { codexTries[agent.id] = (agent.since!, (codexTries[agent.id]?.count ?? 0) + 1) }
         readingAsks = true
         Task.detached(priority: .utility) {
-            let found = wanted.compactMap { agent in AgentContext.codexAsks(agent).map { (agent, $0) } }
+            let read = wanted.map { ($0, AgentContext.codexAsks($0)) }
             await MainActor.run {
-                for (agent, text) in found { self.codexAsks[agent.id] = (agent.since!, text) }
+                for (agent, text) in read { self.popupState.found(text, for: agent, in: self.board) }
                 self.readingAsks = false
                 self.refreshPopupLines()
             }
