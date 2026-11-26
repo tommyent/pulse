@@ -125,9 +125,14 @@ enum AgentChecks {
             == "Bash: curl -s -H 'Authorization: [REDACTED]' https://example.invalid/ping")
         assert(line(#"export API_TOKEN="[REDACTED]" && run"#) == #"export API_TOKEN="[REDACTED]" && run"#)
         assert(line("deploy --env staging token=fixture-value-1234 now") == "deploy --env staging token=fixture-value-1234 now")
-        // a first line too long to be worth the work gets no line at all (the review's point 10)
-        assert(line(String(repeating: "x", count: AgentPopup.readable + 1)).isEmpty)
-        assert(line(String(repeating: "x", count: AgentPopup.readable)).count == AgentPopup.longest)
+        // a very long first line is read only up to `readable` characters, then shortened like any long line: never
+        // nothing (fix round 4, item 3); one that thins down to a short line after the cut still says it was cut
+        for count in [AgentPopup.readable, AgentPopup.readable + 1, 50_000] {
+            let shown = line(String(repeating: "x", count: count))
+            assert(shown.count == AgentPopup.longest && shown.hasSuffix("…"), "\(count) → \(shown.count)")
+        }
+        assert(line(String(repeating: " ", count: AgentPopup.readable - 2) + "abc") == "ab…")
+        assert(line(String(repeating: " ", count: AgentPopup.readable + 5)).isEmpty)
         assert(line("Short first line\n" + String(repeating: "y", count: 50_000)) == "Short first line")
         // plain words stay as they are
         for plain in ["Sign in to Grok to continue", "Trust this folder?", "Write fake token to parent probe.env",
@@ -153,6 +158,28 @@ enum AgentChecks {
         var b = AgentPopup()
         let blankRows = b.rows(AgentBoard([blank], now: now), held: false)
         assert(b.lines(blankRows).isEmpty, "\(b.lines(blankRows))")
+        // a wait already under way when Pulse reads Rex's snapshot, with no time from Rex: its age isn't known, so the
+        // row and VoiceOver say no age; not "just now", and not counting from when Pulse looked (fix round 4, item 2)
+        func status(_ record: String) -> BreakAgent { RexAgents.agent(fromStatus: json(#"{"records":[\#(record)]}"#), block: "s")! }
+        let untimedRecord = #"{"id":"","app":"codex","state":"blocked","kind":"question"}"#
+        let seen = Date(), firstSnapshot = status(untimedRecord)
+        let snapshotRow = AgentBoard([firstSnapshot], now: seen).rows[0]
+        for later in [20.0, 600] {
+            assert(snapshotRow.shortState(seen + later) == "Question" && snapshotRow.stateText(seen + later) == "Asks a question",
+                   "\(snapshotRow.shortState(seen + later)) / \(snapshotRow.stateText(seen + later))")
+        }
+        assert(AgentBoard([status(#"{"id":"","app":"grok","state":"error"}"#)], now: seen).rows[0].stateText(seen + 60) == "Failed")
+        // read again, still without a time: still unknown, still the first sighting's place in the order
+        let reread = status(untimedRecord).keepingWait(of: firstSnapshot)
+        assert(!reread.sinceKnown && reread.since == firstSnapshot.since)
+        // a known start is kept when a later snapshot of the same wait lacks the time
+        let timed = status(#"{"id":"","app":"codex","state":"blocked","kind":"question","updated_at":"2026-11-25T10:00:00Z"}"#)
+        let refreshed = status(untimedRecord).keepingWait(of: timed)
+        assert(refreshed.sinceKnown && refreshed.since == timed.since)
+        assert(AgentBoard([refreshed], now: timed.since!).rows[0].shortState(timed.since! + 180) == "Question · 3 min")
+        // a change seen as it happens, with no time from Rex: it began when it was seen
+        let observed = event("o", #"{"app":"codex","state":"blocked","kind":"question"}"#)
+        assert(observed.sinceKnown && AgentBoard([observed], now: Date()).rows[0].shortState(Date()) == "Question · just now")
         let claude = event("c", #"{"app":"claude-code","state":"blocked","kind":"permission","msg":"approve Bash: npm run build","updated_at":"2026-11-25T10:01:00Z"}"#)
         // Codex's line comes from its own session file on this Mac, never from Rex, here or on another Mac (point 9)
         var codex = event("x", #"{"app":"codex","state":"blocked","kind":"question","msg":"Rex's words for Codex","updated_at":"2026-11-25T10:02:00Z","owner":{"pid":41}}"#)
@@ -364,6 +391,24 @@ enum AgentChecks {
         let halfWritten = String(question2.dropLast(12))
         assert(pending([meta, started, question, halfWritten]) == nil && pending([meta, started, "not json", question]) == nil)
         assert(pending(["not json", started, question]) == asked)
+        // a question or an answer without a usable call id can't be paired: which question is open can't be told, so
+        // nothing (fix round 4, item 1); records that never carry an id (messages, reasoning) are no matter
+        let noID = question2.replacingOccurrences(of: #""call_id":"c5","#, with: "")
+        let emptyID = question2.replacingOccurrences(of: #""call_id":"c5""#, with: #""call_id":"""#)
+        let idlessAnswer = #"{"type":"response_item","payload":{"type":"function_call_output","output":"Main"}}"#
+        let reasoning = #"{"type":"response_item","payload":{"type":"reasoning","summary":[]}}"#
+        assert(noID != question2 && emptyID != question2)
+        assert(pending([meta, started, question, noID]) == nil && pending([meta, started, noID]) == nil && pending([meta, started, question, emptyID]) == nil)
+        assert(pending([meta, started, question, idlessAnswer]) == nil)
+        assert(pending([meta, started, reasoning, question, reasoning] + noise) == asked)
+        // the same through the file reader and the pop-up: nothing taken, nothing kept, and the wait reads again
+        open = [file([meta, started, question, noID])]
+        let unpaired = waiting(.question), unpairedBoard = AgentBoard([unpaired], now: at(11))
+        var unpairedPopup = AgentPopup()
+        let unpairedRows = unpairedPopup.rows(unpairedBoard, held: false)
+        _ = unpairedPopup.codexReads(unpairedRows, visible: true, now: at(11))
+        unpairedPopup.found(asks(unpaired), for: unpaired, in: unpairedBoard)
+        assert(unpairedPopup.lines(unpairedRows).isEmpty && unpairedPopup.codexReads(unpairedRows, visible: true, now: at(11) + 2).count == 1)
         // a helper's nested turn start isn't this turn's
         let nested = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"n1","root_turn_id":"r1"}}"#
         let rootStart = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"r1","root_turn_id":"r1"}}"#

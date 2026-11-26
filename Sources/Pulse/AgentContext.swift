@@ -105,7 +105,8 @@ struct AgentContext: Equatable {
     /// readable (a record still being written isn't), up to the `task_started` that opened it, with no end of a turn
     /// after that. In it, a call with an output of its id is answered, and the question must be the only unanswered
     /// one. nil in every other case: a turn that ended, a turn whose start isn't in the tail (or a file with none), a
-    /// record that can't be read, two questions, and any wait but a question. A nil is never kept: the wait reads again.
+    /// record that can't be read, a question or an output without a call id (it can't be paired, so which question is
+    /// open can't be told), two questions, and any wait but a question. A nil is never kept: the wait reads again.
     static func codexPending(_ tail: Data, kind: BreakAgent.Kind?) -> String? {
         guard kind == .question else { return nil }
         var answered = Set<String>(), requests: [String?] = []
@@ -120,11 +121,17 @@ struct AgentContext: Equatable {
                 if let root = item?["root_turn_id"] as? String, let turn = item?["turn_id"] as? String, root != turn { return nil }
                 return requests.count == 1 ? requests[0] : nil
             case "response_item":
-                guard let item, let type, let call = item["call_id"] as? String else { continue }
-                if type.hasSuffix("_output") { answered.insert(call); continue }
-                guard type == "function_call" || type == "custom_tool_call", !answered.contains(call),
-                      item["name"] as? String == "request_user_input" else { continue }
-                requests.append(codexQuestion(item))
+                guard let item, let type else { continue }
+                let call = (item["call_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                if type.hasSuffix("_output") {
+                    guard let call else { return nil }   // an answer that can't be paired
+                    answered.insert(call)
+                    continue
+                }
+                // other records (messages, reasoning, other tools' calls) don't need an id here
+                guard type == "function_call" || type == "custom_tool_call", item["name"] as? String == "request_user_input" else { continue }
+                guard let call else { return nil }   // a question that can't be paired with its answer
+                if !answered.contains(call) { requests.append(codexQuestion(item)) }
             default:
                 continue
             }

@@ -23,6 +23,10 @@ struct BreakAgent: Equatable, Identifiable {
     var window = ""
     var since: Date?     // when it began waiting, failed, finished or went idle
     var pid: Int32?      // the process that reported the status; a finished or failed one may have exited since
+    /// Whether `since` is when the state began: Rex's time, or a change Pulse saw happen. false when a snapshot gave no
+    /// time, so `since` is only when Pulse first saw the state (it still orders the rows and times the alert): then the
+    /// state's age isn't shown.
+    var sinceKnown = true
 
     /// Waiting for you, or failed: the two states that count on the rail.
     var needsYou: Bool { blocked || failed }
@@ -33,13 +37,17 @@ struct BreakAgent: Equatable, Identifiable {
     /// Who gets a place first on the break screen: those who need you, then working, then idle.
     var rank: Int { needsYou ? 0 : idle ? 2 : 1 }
 
-    /// A report that repeats a wait or a failure (a new message, a snapshot read again) keeps the time it began. One
-    /// from another process or app in the same pane is a new wait, even of the same kind.
+    /// A report that repeats a wait or a failure (a new message, a snapshot read again) keeps the time it began, and
+    /// whether that time is known: the earlier of the two times, with its own knownness. One from another process or
+    /// app in the same pane is a new wait, even of the same kind.
     func keepingWait(of old: BreakAgent?) -> BreakAgent {
         guard let old, needsYou, old.blocked == blocked, old.failed == failed, old.kind == kind, old.app == app, old.pid == pid,
               let began = old.since else { return self }
         var kept = self
-        kept.since = min(began, since ?? began)
+        let now = since ?? began
+        if now < began { return kept }   // this report's time is the earlier one
+        kept.since = began
+        kept.sinceKnown = now == began ? old.sinceKnown || sinceKnown : old.sinceKnown
         return kept
     }
 
@@ -596,11 +604,13 @@ final class RexAgents: ObservableObject {
         return agent(fromRecord: root, block: block)
     }
 
-    nonisolated static func agent(fromRecord record: [String: Any], block: String, now: Date = .now) -> BreakAgent? {
+    /// `live`: the record comes with a change Pulse saw happen (an event), so without Rex's time its state began `now`.
+    /// From a snapshot, a state without Rex's time began some time before: `since` is `now`, but not known.
+    nonisolated static func agent(fromRecord record: [String: Any], block: String, now: Date = .now, live: Bool = false) -> BreakAgent? {
         guard let name = record["app"] as? String ?? record["effective_app"] as? String,
               let app = BreakAgent.App(rex: name) else { return nil }
         let msg = plain(record["msg"] as? String ?? "")
-        let at = (record["updated_at"] as? String).flatMap(date)   // an event without one has just happened
+        let at = (record["updated_at"] as? String).flatMap(date)
         var agent: BreakAgent
         switch record["state"] as? String {
         case "working": agent = BreakAgent(id: block, app: app, blocked: false, msg: msg)
@@ -616,6 +626,7 @@ final class RexAgents: ObservableObject {
         }
         // the process that reported the status, which the idle rows' context is found through
         agent.pid = ((record["owner"] as? [String: Any])?["pid"] as? Int).flatMap(Int32.init(exactly:))
+        agent.sinceKnown = at != nil || live
         return agent
     }
 
@@ -668,7 +679,7 @@ final class RexAgents: ObservableObject {
         switch blockEvent["name"] as? String {
         case "program_status_changed":
             guard (payload["id"] as? String ?? "").isEmpty, let record = payload["record"] as? [String: Any] else { return nil }
-            var agent = agent(fromRecord: record, block: block)
+            var agent = agent(fromRecord: record, block: block, live: true)
             agent?.session = session["session_id"] as? String ?? ""
             return (block, agent)
         case "program_status_removed":
@@ -689,7 +700,7 @@ final class RexAgents: ObservableObject {
             let extras = parts.dropFirst(2)
             if let kind = extras.first(where: { BreakAgent.Kind(rawValue: $0) != nil }) { record["kind"] = kind }
             let minutesAgo = extras.compactMap { Double($0) }.first ?? 0
-            return agent(fromRecord: record, block: "simulated-\(i)", now: now.addingTimeInterval(-minutesAgo * 60))
+            return agent(fromRecord: record, block: "simulated-\(i)", now: now.addingTimeInterval(-minutesAgo * 60), live: true)
                 .map { var a = $0; a.label = "\(parts[0]) \(i + 1)"; return a }
         }
     }

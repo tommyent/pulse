@@ -55,8 +55,10 @@ struct AgentBoard: Equatable {
             let time = minutes < 60 ? "\(minutes) min"
                 : days < 1 ? (minutes % 60 == 0 ? "\(hours) hr" : "\(hours) hr \(minutes % 60) min")
                 : "\(days) day\(days == 1 ? "" : "s")" + (hours % 24 == 0 ? "" : " \(hours % 24) hr")
+            // no age when the state's start isn't known: none given, or a snapshot without Rex's time
+            let known = agent.since != nil && agent.sinceKnown
             switch state {
-            case .idle: return agent.since == nil || minutes < 1 ? "Idle" : "Idle · \(time)"
+            case .idle: return !known || minutes < 1 ? "Idle" : "Idle · \(time)"
             case .waiting:
                 let asks = switch agent.kind {
                 case .permission: "Asks permission"
@@ -64,10 +66,9 @@ struct AgentBoard: Equatable {
                 case .auth: "Asks you to sign in"
                 case nil: "Waiting for you"
                 }
-                // no age only when there's no time to tell it from
-                return agent.since == nil ? asks : minutes < 1 ? "\(asks) · just now" : "\(asks) · \(time)"
-            case .failed: return minutes < 1 ? "Failed · just now" : "Failed · \(time) ago"
-            case .finished: return minutes < 1 ? "Finished · just now" : "Finished · \(time) ago"
+                return !known ? asks : minutes < 1 ? "\(asks) · just now" : "\(asks) · \(time)"
+            case .failed: return !known ? "Failed" : minutes < 1 ? "Failed · just now" : "Failed · \(time) ago"
+            case .finished: return !known ? "Finished" : minutes < 1 ? "Finished · just now" : "Finished · \(time) ago"
             case .working: return "Working"
             }
         }
@@ -208,7 +209,7 @@ struct AgentPopup {
     /// The line for those past the rows shown: "1 more needs you", "2 more need you". The centre alert's too.
     static func more(_ count: Int) -> String { count == 1 ? "1 more needs you" : "\(count) more need you" }
     static let longest = 200     // characters in a row's second line
-    static let readable = 2000   // characters in a first line worth looking at; a longer one gets no line
+    static let readable = 2000   // characters of a first line looked at; a longer one is cut there, then shortened
 
     private struct Ask { let wait: BreakAgent.Wait; let line: String }
     private struct Tries { let wait: BreakAgent.Wait; let count: Int; let last: Date }
@@ -299,15 +300,16 @@ struct AgentPopup {
     /// What an agent waits on, as one line: what it sent Rex (or, for a Codex question, what its session file holds),
     /// as it is, only formatted: its first line (empty when the text starts with a line break: the rest is notes),
     /// without invisible formatting (`RexAgents.plain`) or runs of space, without Claude Code's lead-in ("approve ",
-    /// "answer: ") that the state already says, and at most `longest` characters. Pulse hides nothing in it: a value
-    /// Claude Code redacted shows as Claude wrote it, and anything an agent sends shows as sent. Nothing for a first
-    /// line past `readable`. Only the first line is read.
+    /// "answer: ") that the state already says, and at most `longest` characters, a longer one ending in "…". Pulse
+    /// hides nothing in it: a value Claude Code redacted shows as Claude wrote it, and anything an agent sends shows as
+    /// sent. Only the first `readable` characters of the first line are read; past them it's shortened as any long line.
     static func line(_ text: String) -> String {
         let first = text.prefix(readable + 1).prefix { !$0.isNewline }   // "\r\n" is one Character
-        guard first.count <= readable else { return "" }
-        var line = RexAgents.plain(String(first)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let cut = first.count > readable
+        var line = RexAgents.plain(String(first.prefix(readable))).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         for lead in ["approve ", "answer: "] where line.hasPrefix(lead) { line.removeFirst(lead.count) }
-        return line.count > longest ? String(line.prefix(longest - 1)) + "…" : line
+        guard !line.isEmpty, cut || line.count > longest else { return line }
+        return String(line.prefix(longest - 1)) + "…"
     }
 }
 
