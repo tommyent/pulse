@@ -8,6 +8,8 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache"   # shared across runs
 ./Checks/SDKStampChecks.sh
 swiftc Sources/Pulse/DockGeometry.swift Sources/Pulse/Models.swift Sources/Pulse/Skin.swift Checks/OverlayChecks.swift -o "$OUT/overlay"
 "$OUT/overlay"
+swiftc Sources/Pulse/OverlayPanel.swift Checks/KeyboardChecks.swift -o "$OUT/keyboard"
+"$OUT/keyboard"
 swiftc Sources/Pulse/Models.swift Sources/Pulse/Skin.swift Checks/RefreshChecks.swift -o "$OUT/refresh"
 "$OUT/refresh"
 swiftc Sources/Pulse/Models.swift Sources/Pulse/Skin.swift Checks/LimitAlertChecks.swift -o "$OUT/limit"
