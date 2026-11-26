@@ -139,7 +139,7 @@ struct AgentsCard: View {
     private static let most = 10
     private struct Spot: Equatable { let id: String?, at: Int? }   // the keyboard's row and its place in the card
     let agents: [BreakAgent]
-    var dismissed: [String: Date] = [:]
+    var dismissed: [String: BreakAgent.Wait] = [:]
     var hold: AgentHold? = nil   // the quiet rule holding the sound and the alert
     var contexts: [String: AgentContext] = [:]   // idle agents' context, by block, where it could be read
     var selection: AgentCardSelection? = nil     // the keyboard's row, while the shortcut has the card open

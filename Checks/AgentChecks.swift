@@ -39,10 +39,12 @@ enum AgentChecks {
         popupPath()
         codexAsks()
         microphone()
+        timing()
         settingsAndRex()
         print("Agent checks passed: Rex's error state and kind, closed panes, waits kept across reports, the card's order and counts, "
               + "the card by Mac, the bubbles, idle agents and their context, the quiet rules and a break on screen, one alert for each wait, which Rex app is asked and what a row click sends, the card's keys, "
-            + "the pop-up's rows, closes and lines, from Rex's record to the pop-up, a waiting Codex agent's question and never an approval's reason, a microphone starting or stopping, off by default, and the ring only with Rex")
+            + "the pop-up's rows, closes and lines, from Rex's record to the pop-up, a waiting Codex agent's question and never an approval's reason, a microphone starting or stopping, "
+            + "a wait whose start becomes known, off by default, and the ring only with Rex")
     }
 
     static func popup() {
@@ -73,7 +75,7 @@ enum AgentChecks {
         assert(c.rows(board, held: false).map(\.id) == ["a", "q", "x"], "q's wait ended while closed: it was forgotten")
         // a failure whose × in the card was clicked isn't in the board, so not in the pop-up either
         var fresh = AgentPopup()
-        assert(fresh.rows(AgentBoard(agents, dismissed: ["x": at(15)], now: now), held: false).map(\.id) == ["a", "q"])
+        assert(fresh.rows(AgentBoard(agents, dismissed: ["x": failed("x", since: 15).wait], now: now), held: false).map(\.id) == ["a", "q"])
         // VoiceOver reads each wait once, a new wait of the same agent again, and one that ended and came back again
         let rows = fresh.rows(board, held: false)
         assert(fresh.unannounced(rows).map(\.id) == ["a", "q", "x"] && fresh.unannounced(rows).isEmpty)
@@ -257,6 +259,80 @@ enum AgentChecks {
         assert(s.lines(changed)["b"]?.count == AgentPopup.longest)
         let kept = String(reflecting: s)
         assert(!kept.contains(String(repeating: "z", count: 300)), kept)
+    }
+
+    /// A wait first seen in a snapshot without Rex's time, whose start is learnt later (fix round 5): nothing is read
+    /// about its process until its time can vouch for it, and it stays the same wait, with its start corrected.
+    static func timing() {
+        let seen = t0
+        func s(_ seconds: Double) -> Date { seen.addingTimeInterval(seconds) }
+        func record(_ state: String = "blocked", pid: Int = 41, start: Double? = nil) -> [String: Any] {
+            var data: [String: Any] = ["app": "codex", "state": state, "kind": "question", "owner": ["pid": pid]]
+            if let start { data["updated_at"] = ISO8601DateFormatter().string(from: s(start)) }
+            return data
+        }
+        func read(_ data: [String: Any], at seconds: Double, live: Bool = false) -> BreakAgent {
+            RexAgents.agent(fromRecord: data, block: "b", now: s(seconds), live: live)!
+        }
+        func text(_ agent: BreakAgent, _ seconds: Double) -> String { AgentBoard([agent], now: s(seconds)).rows[0].stateText(s(seconds)) }
+        let untimed = read(record(), at: 0)
+        let corrected = read(record(start: -120), at: 310).keepingWait(of: untimed)
+        assert(!untimed.sinceKnown && corrected.sinceKnown && corrected.since == s(-120) && corrected.wait == untimed.wait)
+        assert(read(record(), at: 100).keepingWait(of: untimed) == untimed, "a plain repeat changes nothing")
+        assert(read(record(pid: 42, start: 305), at: 310).keepingWait(of: untimed).wait != untimed.wait, "another process: another wait")
+
+        // item 1: an untimed sighting can't vouch for the process: no read, no try spent, until a time can
+        let before = AgentContext.Processes(started: { _ in s(-60) }, openFiles: { _ in [] })   // began after the real start
+        assert(AgentContext.process(of: untimed, before) == nil && AgentContext.process(of: corrected, before) == nil)
+        let earlier = AgentContext.Processes(started: { _ in s(-600) }, openFiles: { _ in [] })
+        assert(AgentContext.process(of: untimed, earlier) == nil && AgentContext.process(of: corrected, earlier) == 41)
+        var reads = AgentPopup()
+        let untimedRows = reads.rows(AgentBoard([untimed], now: s(0)), held: false)
+        assert(reads.codexReads(untimedRows, visible: true, now: s(0)).isEmpty && reads.codexReads(untimedRows, visible: true, now: s(10)).isEmpty)
+        let knownRows = reads.rows(AgentBoard([corrected], now: s(310)), held: false)
+        for later in [310.0, 312, 314] { assert(reads.codexReads(knownRows, visible: true, now: s(later)).count == 1, "all three tries left") }
+        let observed = read(record(), at: 0, live: true)
+        assert(observed.sinceKnown && AgentContext.process(of: observed, earlier) == 41, "a change seen live vouches for it")
+        var idleReads = AgentContext.Reads()
+        assert(idleReads.wanted(among: [read(record("idle"), at: 0)]).isEmpty && idleReads.wanted(among: [read(record("idle"), at: 0, live: true)]).count == 1)
+
+        // item 2: the same wait after its start is learnt: closed stays closed, read out once, alerted once
+        var p = AgentPopup()
+        _ = p.unannounced(p.rows(AgentBoard([untimed], now: s(0)), held: false))
+        p.close([untimed])
+        let after = p.rows(AgentBoard([corrected], now: s(310)), held: false)
+        assert(after.isEmpty && p.unannounced(after).isEmpty)
+        assert(text(untimed, 310) == "Asks a question" && text(corrected, 310) == "Asks a question · 7 min")
+        var notifier = AgentNotifier()
+        let alerts = [(untimed, 0.0), (untimed, 299), (untimed, 300), (untimed, 301), (corrected, 310)].map { agent, at in
+            notifier.step([agent], now: s(at), settings: AgentSettings(), hold: nil).alert
+        }
+        assert(alerts == [false, false, true, false, false], "\(alerts)")
+        // an alert not yet due falls due as soon as an earlier start is learnt
+        var early = AgentNotifier()
+        assert(!early.step([untimed], now: s(100), settings: AgentSettings(), hold: nil).alert)
+        let learnt = read(record(start: -400), at: 110).keepingWait(of: untimed)
+        assert(early.step([learnt], now: s(110), settings: AgentSettings(), hold: nil).alert)
+        // a cleared failure stays cleared
+        let failure = read(record("error"), at: 0)
+        let confirmed = read(record("error", start: -120), at: 310).keepingWait(of: failure)
+        assert(AgentBoard([confirmed], dismissed: [failure.id: failure.wait], now: s(310)).rows.isEmpty)
+        // the review's notes: a known time ahead of this Mac's clock keeps its knownness and its wait through an
+        // untimed refresh; an idle spell or a finish seen live keeps its age through one
+        let ahead = read(record(start: 60), at: 0)
+        let aheadAgain = read(record(), at: 20).keepingWait(of: ahead)
+        assert(aheadAgain.sinceKnown && aheadAgain.since == s(60) && aheadAgain.wait == ahead.wait)
+        let idleSpell = read(record("idle"), at: 0, live: true)
+        assert(text(read(record("idle"), at: 600).keepingWait(of: idleSpell), 600) == "Idle · 10 min")
+        let finish = read(record("done"), at: 0, live: true)
+        assert(text(read(record("done"), at: 600).keepingWait(of: finish), 960) == "Idle · 16 min", "past its 15 minutes, as without the refresh")
+
+        // item 3: the open alert redraws when what its rows show changes, though the agents are the same
+        let unknownRows = AgentBoard([untimed], now: s(310)).rows
+        let equalDate = read(record(start: 0), at: 310).keepingWait(of: untimed)
+        assert(AlertRefresh.from(unknownRows, to: unknownRows) == .none)
+        assert(AlertRefresh.from(unknownRows, to: AgentBoard([equalDate], now: s(310)).rows) == .redraw, "an age learnt")
+        assert(AlertRefresh.from(unknownRows, to: AgentBoard([untimed, observed.keepingWait(of: nil)], now: s(310)).rows) == .relist)
     }
 
     /// The call rule's microphone, heard as it changes: each audio process's input flag (what the rule reads), with
@@ -622,9 +698,9 @@ enum AgentChecks {
         assert(AgentBoard.Row(agent: waiting("x", since: 5), state: .waiting).stateText(at(0)) == "Waiting for you · just now", "a clock ahead on another Mac")
 
         // failed stays until its × is clicked, and comes back when it fails again
-        let cleared = AgentBoard(agents, dismissed: ["f1": at(11)], now: at(20))
+        let cleared = AgentBoard(agents, dismissed: ["f1": failed("f1", since: 11).wait], now: at(20))
         assert(cleared.needsYou == 2 && cleared.tone == .waiting && !cleared.rows.contains { $0.id == "f1" })
-        assert(AgentBoard(agents, dismissed: ["f1": at(10)], now: at(20)).needsYou == 3, "a later failure isn't the one cleared")
+        assert(AgentBoard(agents, dismissed: ["f1": failed("f1", since: 10).wait], now: at(20)).needsYou == 3, "a later failure isn't the one cleared")
         // finished: a tick for 15 minutes, never counted
         let later = AgentBoard([finished("d1", since: 9)], now: at(23.9))
         assert(later.justFinished && later.needsYou == 0 && later.tone == .quiet && later.summary == "1 finished")

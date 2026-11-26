@@ -78,12 +78,12 @@ struct AgentBoard: Equatable {
 
     init() {}
 
-    /// `dismissed`: the failures whose × was clicked, by block, each with the time that failure began. One that fails
-    /// again has a new time and shows again.
-    init(_ agents: [BreakAgent], dismissed: [String: Date] = [:], now: Date) {
+    /// `dismissed`: the failures whose × was clicked, by block, each as that failure (`BreakAgent.Wait`). One that fails
+    /// again is another failure and shows again.
+    init(_ agents: [BreakAgent], dismissed: [String: BreakAgent.Wait] = [:], now: Date) {
         let listed: [Row] = agents.compactMap { a in
             if a.blocked { return Row(agent: a, state: .waiting) }
-            if a.failed { return a.since != nil && dismissed[a.id] == a.since ? nil : Row(agent: a, state: .failed) }
+            if a.failed { return dismissed[a.id] == a.wait ? nil : Row(agent: a, state: .failed) }
             if a.done, now.timeIntervalSince(a.since ?? now) < BreakAgent.celebration { return Row(agent: a, state: .finished) }
             return Row(agent: a, state: a.idle ? .idle : .working)   // a finish nobody looked at for 15 minutes is idle
         }
@@ -190,12 +190,14 @@ extension AgentBoard.Row {
 }
 
 extension BreakAgent {
-    /// One wait or failure: when it began, the process that reported it, its app and what it waits for. Another
-    /// process in the same pane waiting for the same thing is another wait.
+    /// One wait or failure: the process that reported it, its app, what it waits for, and when it was first reported
+    /// (`opened`, not its start, which a later report can correct). Another process in the same pane waiting for the
+    /// same thing is another wait; the same one whose start becomes known is still the same wait. What is done for a
+    /// wait (its sound, its alert, its pop-up closed or read out, its failure cleared) is done for it by this.
     struct Wait: Equatable {
-        let since: Date?, pid: Int32?, app: App, kind: Kind?, failed: Bool
+        let opened: Date?, pid: Int32?, app: App, kind: Kind?, failed: Bool
     }
-    var wait: Wait { Wait(since: since, pid: pid, app: app, kind: kind, failed: failed) }
+    var wait: Wait { Wait(opened: opened ?? since, pid: pid, app: app, kind: kind, failed: failed) }
 }
 
 /// The pop-up beside the agents ring: whoever needs you (waiting or failed), from the moment they do until they no
@@ -253,7 +255,8 @@ struct AgentPopup {
     mutating func codexReads(_ shown: [AgentBoard.Row], visible: Bool, now: Date) -> [BreakAgent] {
         guard visible else { return [] }
         let wanted = shown.prefix(Self.most).map(\.agent).filter { agent in
-            guard agent.app == .codex, agent.blocked, agent.kind == .question,
+            // only with a start that can vouch for the process (`AgentContext.process(of:)`): none is spent before
+            guard agent.app == .codex, agent.blocked, agent.kind == .question, agent.sinceKnown,
                   agent.host.isEmpty, agent.pid != nil, agent.since != nil, asks[agent.id] == nil else { return false }
             guard let tried = tries[agent.id], tried.wait == agent.wait else { return true }
             return tried.count < 3 && now.timeIntervalSince(tried.last) >= 2
@@ -408,15 +411,16 @@ struct AgentNotifier {
         var after: AgentHold?   // the rule that held this alert back
     }
 
-    private var sounded: [String: Date] = [:]   // block → the wait (when it began) whose sound has played or was held
-    private var alerted: [String: Date] = [:]   // block → the wait an alert has covered
-    private var heldBack: AgentHold?            // the rule that last held a sound or an alert
+    private var sounded: [String: BreakAgent.Wait] = [:]   // block → the wait whose sound has played or was held
+    private var alerted: [String: BreakAgent.Wait] = [:]   // block → the wait an alert has covered
+    private var heldBack: AgentHold?                       // the rule that last held a sound or an alert
     private var owesSound = false
 
     /// `needing`: the agents that need you now (`AgentBoard.needing`). Call it when they change and every few seconds
-    /// while there are any.
+    /// while there are any. A wait's minutes count from the best start known for it, so one whose start becomes known
+    /// may fall due sooner; one already alerted stays alerted.
     mutating func step(_ needing: [BreakAgent], now: Date, settings: AgentSettings, hold: AgentHold?) -> Result {
-        let waits = Dictionary(needing.map { ($0.id, $0.since ?? now) }) { first, _ in first }
+        let waits = Dictionary(needing.map { ($0.id, $0.wait) }) { first, _ in first }
         // an agent that was answered, or ran and waits again, starts over
         sounded = sounded.filter { waits[$0.key] == $0.value }
         alerted = alerted.filter { waits[$0.key] == $0.value }
@@ -424,7 +428,7 @@ struct AgentNotifier {
 
         let fresh = needing.filter { sounded[$0.id] == nil }
         let due = settings.waitAlert && needing.contains {
-            alerted[$0.id] == nil && now.timeIntervalSince(waits[$0.id] ?? now) >= Double(settings.waitMinutes) * 60
+            alerted[$0.id] == nil && now.timeIntervalSince($0.since ?? now) >= Double(settings.waitMinutes) * 60
         }
         let wantsSound = !settings.sound.isEmpty && !fresh.isEmpty
         for agent in fresh { sounded[agent.id] = waits[agent.id] }
@@ -443,5 +447,17 @@ struct AgentNotifier {
         heldBack = nil
         owesSound = false
         return result
+    }
+}
+
+/// What the open agents alert does when the rows it shows change: nothing; redraw in place when the same agents show
+/// something new (an age that became known, a new line), with no sound, no new announcement and the same Dismiss; or
+/// list anew when the agents themselves change (still no sound while it's open).
+enum AlertRefresh: Equatable {
+    case none, redraw, relist
+
+    static func from(_ shown: [AgentBoard.Row], to rows: [AgentBoard.Row]) -> AlertRefresh {
+        if rows == shown { return .none }
+        return rows.map(\.id) == shown.map(\.id) ? .redraw : .relist
     }
 }

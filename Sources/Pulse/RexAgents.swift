@@ -21,12 +21,16 @@ struct BreakAgent: Equatable, Identifiable {
     var host = ""        // the Rex host its pane is on, as `-S` takes it; "" is this Mac
     var session = ""     // its pane's Rex session and tab, for showing the pane
     var window = ""
-    var since: Date?     // when it began waiting, failed, finished or went idle
+    var since: Date?     // when it began waiting, failed, finished or went idle: the best time known
     var pid: Int32?      // the process that reported the status; a finished or failed one may have exited since
     /// Whether `since` is when the state began: Rex's time, or a change Pulse saw happen. false when a snapshot gave no
     /// time, so `since` is only when Pulse first saw the state (it still orders the rows and times the alert): then the
-    /// state's age isn't shown.
+    /// state's age isn't shown, and nothing is read about the agent's process, whose number the time can't vouch for.
     var sinceKnown = true
+    /// The time this state was first reported with, once a later report of the same state has moved `since`: part of
+    /// what makes it this wait (`Wait`, with `since` until then), so a wait whose start becomes known is still the
+    /// same wait.
+    var opened: Date?
 
     /// Waiting for you, or failed: the two states that count on the rail.
     var needsYou: Bool { blocked || failed }
@@ -37,17 +41,22 @@ struct BreakAgent: Equatable, Identifiable {
     /// Who gets a place first on the break screen: those who need you, then working, then idle.
     var rank: Int { needsYou ? 0 : idle ? 2 : 1 }
 
-    /// A report that repeats a wait or a failure (a new message, a snapshot read again) keeps the time it began, and
-    /// whether that time is known: the earlier of the two times, with its own knownness. One from another process or
-    /// app in the same pane is a new wait, even of the same kind.
+    /// A report that repeats a state (a wait, a failure, a finish or an idle spell: a new message, a snapshot read
+    /// again) is the same state: it keeps the time it was first reported with (`opened`, so it stays the same wait),
+    /// and the best start known for it: a known time over one that isn't, and of two alike the earlier. One from
+    /// another process or app in the same pane is a new state, even of the same kind.
     func keepingWait(of old: BreakAgent?) -> BreakAgent {
-        guard let old, needsYou, old.blocked == blocked, old.failed == failed, old.kind == kind, old.app == app, old.pid == pid,
-              let began = old.since else { return self }
+        guard let old, let began = old.since, let now = since, old.blocked == blocked, old.failed == failed,
+              old.idle == idle, old.done == done, old.kind == kind, old.app == app, old.pid == pid else { return self }
         var kept = self
-        let now = since ?? began
-        if now < began { return kept }   // this report's time is the earlier one
-        kept.since = began
-        kept.sinceKnown = now == began ? old.sinceKnown || sinceKnown : old.sinceKnown
+        if old.sinceKnown == sinceKnown {
+            kept.since = min(began, now)
+        } else if old.sinceKnown {   // a start this report can't vouch for doesn't replace one that was known
+            kept.since = began
+            kept.sinceKnown = true
+        }
+        // the first-reported time stays the wait's, once the start has moved from it
+        kept.opened = old.opened ?? (kept.since == began ? nil : began)
         return kept
     }
 

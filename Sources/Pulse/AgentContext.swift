@@ -67,7 +67,7 @@ struct AgentContext: Equatable {
         mutating func wanted(among idle: [BreakAgent]) -> [BreakAgent] {
             let now = Dictionary(idle.compactMap { agent in agent.since.map { (agent.id, $0) } }) { first, _ in first }
             spells = spells.filter { now[$0.key] == $0.value }
-            return idle.filter { $0.host.isEmpty && $0.pid != nil && $0.since != nil && spells[$0.id] == nil }
+            return idle.filter { $0.host.isEmpty && $0.pid != nil && $0.since != nil && $0.sinceKnown && spells[$0.id] == nil }
         }
 
         /// Whether a number read earlier still belongs to the agent's idle spell.
@@ -77,9 +77,10 @@ struct AgentContext: Equatable {
     }
 
     /// The process that reported the agent's status, on this Mac and still running: one started after the report only
-    /// shares its number.
+    /// shares its number. Only with a start the agent's time can vouch for (`sinceKnown`): when Pulse first saw a
+    /// state from a snapshot without Rex's time, a process started between the report and that sighting would pass.
     static func process(of agent: BreakAgent, _ processes: Processes) -> Int32? {
-        guard agent.host.isEmpty, let pid = agent.pid, let since = agent.since,
+        guard agent.host.isEmpty, agent.sinceKnown, let pid = agent.pid, let since = agent.since,
               let started = processes.started(pid), started <= since else { return nil }
         return pid
     }

@@ -15,8 +15,8 @@ final class AgentsMonitor: ObservableObject {
     /// What the ring shows. Replaced only when it changes: the rail redraws for a change, not for the clock.
     @Published private(set) var board = AgentBoard()
     @Published private(set) var agents: [BreakAgent] = []
-    /// The failures whose × was clicked, by block, each with the time that failure began.
-    @Published private(set) var dismissed: [String: Date] = [:]
+    /// The failures whose × was clicked, by block, each as that failure (`BreakAgent.Wait`).
+    @Published private(set) var dismissed: [String: BreakAgent.Wait] = [:]
     /// The quiet rule that is holding a sound or an alert back while someone needs you; nil for the rules that show
     /// nothing (Rex in front, a locked screen).
     @Published private(set) var hold: AgentHold?
@@ -45,7 +45,7 @@ final class AgentsMonitor: ObservableObject {
     private var notifier = AgentNotifier()
     private var timer: Timer?
     private var panel: NSPanel?
-    private var alertShows: [String] = []   // the agents the open alert lists
+    private var alertRows: [AgentBoard.Row] = []   // the rows the open alert shows
     private var alertAfter: AgentHold?
     private var sound: NSSound?             // kept until it has played
     private var cancellables: Set<AnyCancellable> = []
@@ -116,7 +116,7 @@ final class AgentsMonitor: ObservableObject {
     /// Runs when the agents or the settings change, and on a timer while someone needs you or has just finished.
     private func update() {
         let now = Date()
-        let kept = dismissed.filter { id, since in agents.contains { $0.id == id && $0.failed && $0.since == since } }
+        let kept = dismissed.filter { id, wait in agents.contains { $0.id == id && $0.failed && $0.wait == wait } }
         if kept != dismissed { dismissed = kept }   // an agent that ran again can fail again
         let fresh = onRail ? AgentBoard(agents, dismissed: dismissed, now: now) : AgentBoard()
         if fresh != board { board = fresh }
@@ -158,22 +158,27 @@ final class AgentsMonitor: ObservableObject {
 
     // MARK: the alert
 
-    /// One alert for everyone who needs you, with the system sound once. While it's open (`again`) it's redrawn as the
-    /// list changes, centred for its new size without another sound, and closes once nobody needs you.
+    /// One alert for everyone who needs you, with the system sound once. While it's open (`again`) it follows the rows
+    /// (`AlertRefresh`): redrawn in place when the same agents show something new, listed anew and centred for its new
+    /// size when they change, never with another sound, and closed once nobody needs you.
     private func showAlert(after: AgentHold?, again: Bool = false) {
         guard let state else { return }
         let needing = board.rows.filter { $0.state == .waiting || $0.state == .failed }
         let finished = board.rows.filter { $0.state == .finished }
         guard !needing.isEmpty else { return closeAlert() }
-        let shows = (needing + finished).map(\.id)
-        if panel != nil, shows == alertShows { return }
+        let rows = needing + finished
+        let change = panel == nil ? AlertRefresh.relist : AlertRefresh.from(alertRows, to: rows)
+        guard change != .none else { return }
+        alertRows = rows
+        func view() -> AgentsAlertView {
+            AgentsAlertView(rows: needing, finished: finished, after: alertAfter?.after,
+                            show: { [weak self] in self?.show($0) }, dismiss: { [weak self] in self?.closeAlert() })
+        }
+        if change == .redraw, let panel { return AlertPanel.update(panel, view(), state: state) }
         let open = panel != nil
         panel?.close()
-        alertShows = shows
         alertAfter = again ? alertAfter : after
-        panel = AlertPanel.show(AgentsAlertView(rows: needing, finished: finished, after: alertAfter?.after,
-                                                show: { [weak self] in self?.show($0) }, dismiss: { [weak self] in self?.closeAlert() }),
-                                announcing: AgentsAlertView.title(needing.count), state: state)
+        panel = AlertPanel.show(view(), announcing: AgentsAlertView.title(needing.count), state: state)
         if !open {
             NSSound.beep()   // the alert sound chosen in System Settings → Sound
             log.notice("agents alert: \(needing.count) need you\(after.map { ", held by \($0)" } ?? "", privacy: .public)")
@@ -183,7 +188,7 @@ final class AgentsMonitor: ObservableObject {
     private func closeAlert() {
         panel?.close()
         panel = nil
-        alertShows = []
+        alertRows = []
         alertAfter = nil
     }
 
@@ -280,8 +285,8 @@ final class AgentsMonitor: ObservableObject {
 
     /// The ×: clears Pulse's mark on a failed agent. Nothing changes in Rex.
     func clear(_ agent: BreakAgent) {
-        guard agent.failed, let since = agent.since else { return }
-        dismissed[agent.id] = since
+        guard agent.failed, agent.since != nil else { return }
+        dismissed[agent.id] = agent.wait
         update()
     }
 

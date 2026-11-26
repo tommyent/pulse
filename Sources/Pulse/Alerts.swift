@@ -20,14 +20,27 @@ enum AlertPanel {
             .pulsePresentation(state)
             .environment(\.showsRemaining, state.showsRemaining))
         panel.contentView = hosting
-        panel.setContentSize(hosting.fittingSize)
-        if let screen = NSScreen.main?.visibleFrame {
-            panel.setFrameOrigin(CGPoint(x: screen.midX - panel.frame.width / 2, y: screen.midY - panel.frame.height / 2))
-        }
+        center(panel, hosting)
         panel.orderFrontRegardless()
         NSAccessibility.post(element: panel, notification: .announcementRequested,
                              userInfo: [.announcement: title, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         return panel
+    }
+
+    /// An open alert's content redrawn in place: no new announcement, its Dismiss as it was, centred again only if
+    /// its size changed.
+    static func update<Content: View>(_ panel: NSPanel, _ content: Content, state: AppState) {
+        guard let hosting = panel.contentView as? OverlayHostingView else { return }
+        hosting.rootView = AnyView(AnyView(content.pulsePresentation(state).environment(\.showsRemaining, state.showsRemaining))
+            .modifier(ThemeScheme()))   // as OverlayHostingView's init wraps it
+        if hosting.fittingSize != panel.frame.size { center(panel, hosting) }
+    }
+
+    private static func center(_ panel: NSPanel, _ hosting: NSView) {
+        panel.setContentSize(hosting.fittingSize)
+        if let screen = NSScreen.main?.visibleFrame {
+            panel.setFrameOrigin(CGPoint(x: screen.midX - panel.frame.width / 2, y: screen.midY - panel.frame.height / 2))
+        }
     }
 }
 
