@@ -95,34 +95,41 @@ struct AgentContext: Equatable {
         // the end of the file, and once more a longer one when the current turn began before it
         for bytes in [512 << 10, 4 << 20] {
             guard let (data, whole) = tailOf(file, bytes) else { return nil }
-            if whole || codexTurnEdge(in: data) { return codexPending(data, kind: agent.kind, whole: whole) }
+            if whole || codexTurnEdge(in: data) { return codexPending(data, kind: agent.kind) }
         }
         return nil
     }
 
-    /// From a Codex session file's tail, the question a question wait is for: `request_user_input`'s first question.
-    /// Only calls of the current turn count (after its `task_started`; none once it has ended), and a call with an
-    /// output of its id is answered. It must be the only unanswered question, else which one waits can't be told.
-    /// `whole`: the tail is the whole file; when it isn't and the turn's start isn't in it, an earlier question of
-    /// the same turn could be outside it. nil in all those cases, and for any wait but a question.
-    static func codexPending(_ tail: Data, kind: BreakAgent.Kind?, whole: Bool) -> String? {
+    /// From a Codex session file's tail, the question a question wait is for: `request_user_input`'s first question,
+    /// only when that is certain. The current turn has to be verified, read back from the end: every record of it
+    /// readable (a record still being written isn't), up to the `task_started` that opened it, with no end of a turn
+    /// after that. In it, a call with an output of its id is answered, and the question must be the only unanswered
+    /// one. nil in every other case: a turn that ended, a turn whose start isn't in the tail (or a file with none), a
+    /// record that can't be read, two questions, and any wait but a question. A nil is never kept: the wait reads again.
+    static func codexPending(_ tail: Data, kind: BreakAgent.Kind?) -> String? {
         guard kind == .question else { return nil }
-        var answered = Set<String>(), requests: [String?] = [], edge = false
+        var answered = Set<String>(), requests: [String?] = []
         for line in tail.split(separator: 0x0A).reversed() {
-            guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  let item = entry["payload"] as? [String: Any], let type = item["type"] as? String else { continue }
-            if entry["type"] as? String == "event_msg" {
-                if Self.turnEdges.contains(type) { edge = true; break }   // the turn's edge
+            guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+            let item = entry["payload"] as? [String: Any], type = item?["type"] as? String
+            switch entry["type"] as? String {
+            case "event_msg":
+                if type == "task_complete" || type == "turn_aborted" { return nil }   // the turn has ended
+                guard type == "task_started" else { continue }
+                // a helper's nested turn starts only in its own file; one here wouldn't be this turn's start
+                if let root = item?["root_turn_id"] as? String, let turn = item?["turn_id"] as? String, root != turn { return nil }
+                return requests.count == 1 ? requests[0] : nil
+            case "response_item":
+                guard let item, let type, let call = item["call_id"] as? String else { continue }
+                if type.hasSuffix("_output") { answered.insert(call); continue }
+                guard type == "function_call" || type == "custom_tool_call", !answered.contains(call),
+                      item["name"] as? String == "request_user_input" else { continue }
+                requests.append(codexQuestion(item))
+            default:
                 continue
             }
-            guard entry["type"] as? String == "response_item", let call = item["call_id"] as? String else { continue }
-            if type.hasSuffix("_output") { answered.insert(call); continue }
-            guard type == "function_call" || type == "custom_tool_call", !answered.contains(call),
-                  item["name"] as? String == "request_user_input" else { continue }
-            requests.append(codexQuestion(item))
         }
-        guard edge || whole else { return nil }
-        return requests.count == 1 ? requests[0] : nil
+        return nil   // no turn start in the tail
     }
 
     private static let turnEdges: Set<String> = ["task_started", "task_complete", "turn_aborted"]

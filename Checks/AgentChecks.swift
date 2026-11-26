@@ -94,7 +94,9 @@ enum AgentChecks {
         // the state in short words
         func row(_ agent: BreakAgent) -> AgentBoard.Row { AgentBoard([agent], now: now).rows[0] }
         assert(row(waiting("a", since: 17, kind: .permission)).shortState(now) == "Approval · 3 min")
-        assert(row(waiting("a", since: 19.5, kind: .question)).shortState(now) == "Question")
+        assert(row(waiting("a", since: 19.5, kind: .question)).shortState(now) == "Question · just now", "a known age under a minute")
+        let untimed = BreakAgent(id: "a", app: .codex, blocked: true, kind: .question)
+        assert(row(untimed).shortState(now) == "Question" && row(untimed).stateText(now) == "Asks a question", "no time, no age")
         assert(row(waiting("a", since: 14, kind: .auth)).shortState(now) == "Sign-in · 6 min")
         assert(row(waiting("a", since: 0)).shortState(now) == "Waiting · 20 min")
         assert(row(waiting("a", since: -100, kind: .permission)).shortState(now) == "Approval · 2 hr")
@@ -117,66 +119,38 @@ enum AgentChecks {
         let long = line(String(repeating: "x", count: 500))
         assert(long.count == 200 && long.hasSuffix("…"))
         assert(line(String(repeating: "y", count: 200)) == String(repeating: "y", count: 200))
-        // secrets: Claude's own redaction stays as it is
+        // secrets: Claude's own redaction stays as it is, the marker alone where the value was
         assert(line("approve Bash: curl -s -H 'Authorization: [REDACTED]' https://example.invalid/ping")
             == "Bash: curl -s -H 'Authorization: [REDACTED]' https://example.invalid/ping")
-        // other apps' lines and Codex's own words are redacted here
-        for (raw, cut) in [
-            ("curl -H 'Authorization: Bearer abcdef0123456789xyz' https://api.example.com", "curl -H 'Authorization: Bearer [REDACTED]' https://api.example.com"),   // gitleaks:allow (a fake token)
-            ("export API_TOKEN=sk-fake-0000TESTONLY && run", "export API_TOKEN=[REDACTED] && run"),
-            ("printf 'API_KEY=abc123' > .env", "printf 'API_KEY=[REDACTED]' > .env"),
-            ("curl 'https://example.invalid/hook?token=ghp_fake0000TESTONLY&x=1'", "curl 'https://example.invalid/hook?token=[REDACTED]&x=1'"),
-            ("mysql --password=hunter2 db", "mysql --password=[REDACTED] db"),
-            (#"{"client_secret": "s3cr3t-value"}"#, #"{"client_secret": "[REDACTED]"}"#),
-            ("git clone https://user:" + "pa55word@example.com/repo.git", "git clone https://[REDACTED]@example.com/repo.git"),   // split: a fake password scanners would flag
-            ("use sk-fake-0000TESTONLY for it", "use [REDACTED] for it"),
-            ("token ghp_abcdefghijklmnopqrstuvwxyz0123", "token [REDACTED]"),
-            ("key AKIAIOSFODNN7EXAMPLE here", "key [REDACTED] here"),   // AWS's documented example key
+        assert(line("curl -H 'Authorization: Bearer [REDACTED]' x") == "curl -H 'Authorization: Bearer [REDACTED]' x")
+        assert(line(#"export API_TOKEN="[REDACTED]" && run"#) == #"export API_TOKEN="[REDACTED]" && run"#)
+        // anything else shaped like a secret, anywhere in the line: no line at all, never a part of it masked (fix round
+        // 3, item 1). Bearer and basic credentials, key-like names with a value in every quoting, credential options,
+        // a password in a URL, tokens by their prefixes, and the two the review found with a part still showing.
+        for raw in [
+            "curl -H 'Authorization: Bearer abcdef0123456789xyz' https://api.example.com",   // gitleaks:allow (a fake token)
+            "export API_TOKEN=sk-fake-0000TESTONLY && run", "printf 'API_KEY=abc123' > .env",
+            "curl 'https://example.invalid/hook?token=ghp_fake0000TESTONLY&x=1'", "mysql --password=hunter2 db",
+            #"{"client_secret": "s3cr3t-value"}"#, "git clone https://user:" + "pa55word@example.com/repo.git",   // split: a fake password scanners would flag
+            "use sk-fake-0000TESTONLY for it", "token ghp_abcdefghijklmnopqrstuvwxyz0123", "key AKIAIOSFODNN7EXAMPLE here",   // AWS's documented example key
+            #"password="example phrase""#, #"export PASSWORD='two words here' && run"#, #"{"password": "two \"quoted\" words", "user": "sam"}"#,
+            #"curl -d "{\"api_key\":\"two words\"}" https://example.invalid"#, "mysql --password hunter2 db",
+            #"login --token "two words" --verbose"#, "tool --api-key abc123 --no-color", #"password='Dianne'"'"'s sample'"#,
+            #"password=two\ words more"#, #"token=$'a\'b c' next"#, #"echo 'PASSWORD=two words' | sh"#, #"{"password":"example, sample"}"#,
+            "Don't log API_KEY=abc here", #"secret="never closed and more"#, "echo 'API_KEY=abc and more",
+            #"env 'API_TOKEN=fixture&canary' palette"#, "password=fixture,canary palette",   // Confirmation 2's two
+            #"{"token": null}"#, "auth: required", #"--secret "[REDACTED]x""#,
         ] {
-            assert(line(raw) == cut, "\(raw) → \(line(raw))")
-        }
-        // a quoted value is hidden to its closing quote, escapes and all; one never closed, to the end (the review's
-        // point 3); and a credential option's value, as the next word or in quotes
-        for (raw, cut) in [
-            (#"password="example phrase""#, #"password="[REDACTED]""#),
-            (#"export PASSWORD='two words here' && run"#, #"export PASSWORD='[REDACTED]' && run"#),
-            (#"{"password": "two \"quoted\" words", "user": "sam"}"#, #"{"password": "[REDACTED]", "user": "sam"}"#),
-            (#"curl -d "{\"api_key\":\"two words\"}" https://example.invalid"#, #"curl -d "{\"api_key\":\"[REDACTED]\"}" https://example.invalid"#),
-            ("mysql --password hunter2 db", "mysql --password [REDACTED] db"),
-            (#"login --token "two words" --verbose"#, #"login --token "[REDACTED]" --verbose"#),
-            ("tool --api-key abc123 --no-color", "tool --api-key [REDACTED] --no-color"),
-            ("run --no-password --verbose", "run --no-password --verbose"),
-        ] {
-            assert(line(raw) == cut, "\(raw) → \(line(raw))")
-        }
-        assert(!line(#"password="example phrase""#).contains("phrase"))
-        // a value is one shell word: quoted pieces side by side, an apostrophe spelled '"'"', escapes, $'…', and a quote
-        // the name sits in closing inside it (fix round 2, item 3)
-        for (raw, cut) in [
-            (#"password='Dianne'"'"'s sample'"#, #"password='[REDACTED]'"#),
-            (#"export PASSWORD='it'"'"'s two words' && run"#, #"export PASSWORD='[REDACTED]' && run"#),
-            (#"login --password 'it'"'"'s' --verbose"#, #"login --password '[REDACTED]' --verbose"#),
-            (#"password=two\ words more"#, #"password=[REDACTED] more"#),
-            (#"token=$'a\'b c' next"#, #"token=[REDACTED]' next"#),
-            (#"echo 'PASSWORD=two words' | sh"#, #"echo 'PASSWORD=[REDACTED]' | sh"#),
-            (#"echo "API_KEY=a b" ok"#, #"echo "API_KEY=[REDACTED]" ok"#),
-            (#"{"password":"example, sample"}"#, #"{"password":"[REDACTED]"}"#),
-            ("Don't log API_KEY=abc here", "Don't log API_KEY=[REDACTED] here"),
-        ] {
-            assert(line(raw) == cut, "\(raw) → \(line(raw))")
-        }
-        // where a secret ends can't be told (a quote never closes, in the value or around it): no line at all
-        for raw in [#"secret="never closed and more"#, "PASSWORD='never closed", #"curl -d "{\"token\":\"never closed"#,
-                    "echo 'API_KEY=abc and more", #"token=$'open"#] {
             assert(line(raw).isEmpty, "\(raw) → \(line(raw))")
         }
         // a first line too long to be worth the work gets no line at all, before any pattern runs (the review's point 10)
         assert(line(String(repeating: "x", count: AgentPopup.readable + 1)).isEmpty)
         assert(line(String(repeating: "x", count: AgentPopup.readable)).count == AgentPopup.longest)
         assert(line("Short first line\n" + String(repeating: "y", count: 50_000)) == "Short first line")
-        // plain words stay as they are
+        // plain words stay as they are, a name like "token" or "password" with no value among them
         for plain in ["Sign in to Grok to continue", "Trust this folder?", "Write fake token to parent probe.env",
-                      "Which password manager should we support?", "Bash: npm run build -- --clean"] {
+                      "Which password manager should we support?", "Bash: npm run build -- --clean",
+                      "run --no-password --verbose", "Bash: git log --oneline -5", "Rotate the API key next week?"] {
             assert(line(plain) == plain, plain)
         }
     }
@@ -221,7 +195,7 @@ enum AgentChecks {
         approval.host = ""
         var v = AgentPopup()
         let approving = v.rows(AgentBoard([approval], now: now), held: false)
-        assert(approving.first?.shortState(now) == "Approval" && v.codexReads(approving, visible: true, now: now).isEmpty)
+        assert(approving.first?.shortState(now) == "Approval · just now" && v.codexReads(approving, visible: true, now: now).isEmpty)
         v.found("A reason read anyway", for: approval, in: AgentBoard([approval], now: now))
         assert(v.lines(approving).isEmpty)
 
@@ -270,9 +244,10 @@ enum AgentChecks {
         assert(s.lines(changed).isEmpty, "finished after the owner changed")
         s.found("Too late", for: next, in: AgentBoard())
         assert(s.lines(changed).isEmpty, "finished after the reading stopped")
-        // only the short, cleaned line is kept, never the reason as read
-        let raw = "Write API_TOKEN=sk-fake-0000TESTONLY to probe.env " + String(repeating: "z", count: 1000)
-        s.found(raw, for: next, in: after)
+        // only the short line is kept: a question shaped like a secret not at all, a long one cut
+        s.found("Write API_TOKEN=sk-fake-0000TESTONLY to probe.env?", for: next, in: after)
+        assert(s.lines(changed).isEmpty)
+        s.found("Which " + String(repeating: "z", count: 1000), for: next, in: after)
         assert(s.lines(changed)["b"]?.count == AgentPopup.longest)
         let kept = String(reflecting: s)
         assert(!kept.contains("sk-fake-0000TESTONLY") && !kept.contains(String(repeating: "z", count: 300)), kept)
@@ -288,17 +263,19 @@ enum AgentChecks {
                 var refused: Set<AudioObjectID> = []
                 var stopped: [AudioObjectID] = []
             }
+            func audio(_ fake: Fake) -> MicrophoneWatch.Audio {
+                MicrophoneWatch.Audio(
+                    processes: { fake.processes },
+                    listen: { object, selector, call in
+                        guard !fake.refused.contains(object) else { return nil }
+                        fake.listeners[object, default: [:]][selector] = call
+                        return { _, _ in }
+                    },
+                    stop: { object, selector, _ in fake.listeners[object]?[selector] = nil; fake.stopped.append(object) })
+            }
             let fake = Fake()
-            let audio = MicrophoneWatch.Audio(
-                processes: { fake.processes },
-                listen: { object, selector, call in
-                    guard !fake.refused.contains(object) else { return nil }
-                    fake.listeners[object, default: [:]][selector] = call
-                    return { _, _ in }
-                },
-                stop: { object, selector, _ in fake.listeners[object]?[selector] = nil; fake.stopped.append(object) })
             var heard = 0
-            let watch = MicrophoneWatch(audio) { heard += 1 }
+            let watch = MicrophoneWatch(audio(fake)) { heard += 1 }
             func notify(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) { fake.listeners[object]?[selector]?() }
             assert(watch.hearsList && watch.heard == [10, 20])
             // the call app starts its microphone while the music keeps playing on the same device, and stops it: the
@@ -321,10 +298,19 @@ enum AgentChecks {
             fake.refused = []
             notify(MicrophoneWatch.system, kAudioHardwarePropertyProcessObjectList)
             assert(watch.heard == [20, 30, 40] && heard == 5)
-            // the process list can't be heard: the processes there are still are
-            let deaf = MicrophoneWatch(.init(processes: { [7] }, listen: { object, _, _ in object == MicrophoneWatch.system ? nil : { _, _ in } },
-                                             stop: { _, _, _ in })) {}
-            assert(!deaf.hearsList && deaf.heard == [7])
+            // the process list refused at first: the processes there are still heard, and the list is tried again when
+            // one of them changes, catching up on a process that came meanwhile (the review's note on round 2)
+            let late = Fake()
+            late.refused = [MicrophoneWatch.system]
+            var lateHeard = 0
+            let lateWatch = MicrophoneWatch(audio(late)) { lateHeard += 1 }
+            assert(!lateWatch.hearsList && lateWatch.heard == [10, 20])
+            late.listeners[20]?[kAudioProcessPropertyIsRunningInput]?()
+            assert(!lateWatch.hearsList && lateHeard == 1, "still refused")
+            late.refused = []
+            late.processes = [10, 20, 50]
+            late.listeners[20]?[kAudioProcessPropertyIsRunningInput]?()
+            assert(lateWatch.hearsList && lateWatch.heard == [10, 20, 50] && lateHeard == 2)
         }
     }
 
@@ -356,8 +342,8 @@ enum AgentChecks {
         func asks(_ agent: BreakAgent = waiting(.question), _ processes: AgentContext.Processes? = nil) -> String? {
             AgentContext.codexAsks(agent, processes: processes ?? running)
         }
-        func pending(_ lines: [String], _ kind: BreakAgent.Kind? = .question, whole: Bool = true) -> String? {
-            AgentContext.codexPending(Data(lines.joined(separator: "\n").utf8), kind: kind, whole: whole)
+        func pending(_ lines: [String], _ kind: BreakAgent.Kind? = .question) -> String? {
+            AgentContext.codexPending(Data(lines.joined(separator: "\n").utf8), kind: kind)
         }
         let asked = "Which database should the new table go in?", schema = "Which schema should the new table go in?"
         let question2 = question.replacingOccurrences(of: #""call_id":"c2""#, with: #""call_id":"c5""#)
@@ -388,11 +374,34 @@ enum AgentChecks {
         assert(pending([meta, started, question, note, noted]) == asked && pending([meta, started, question, exec]) == asked)
         // two open questions: which one the wait is for can't be told
         assert(pending([meta, started, question, question2]) == nil)
-        // a tail that isn't the whole file and doesn't reach the turn's start could miss an earlier question of the
-        // same turn: nothing (fix round 2, item 1); a whole file with no turn's edge in it is one turn
-        assert(pending([question, note, noted], whole: false) == nil)
-        assert(pending([started, question, note, noted], whole: false) == asked)
-        assert(pending([question, note, noted]) == asked)
+        // only from a verified, readable turn (fix round 3, item 2): its start must be read, and found as a start, not
+        // the end of an earlier turn; a tail or a file with no turn start gives nothing
+        assert(pending([question, note, noted]) == nil && pending([meta, question]) == nil, "no turn start")
+        assert(pending([started, question, note, noted]) == asked)
+        assert(pending([meta, started, complete, question]) == nil, "a question after a completed turn, no fresh start")
+        assert(pending([meta, started, aborted, question]) == nil, "after a stopped turn")
+        // every record of the turn readable: one still being written (or broken) means nothing, wherever it is in the
+        // turn; one before the turn's start doesn't matter
+        let halfWritten = String(question2.dropLast(12))
+        assert(pending([meta, started, question, halfWritten]) == nil && pending([meta, started, "not json", question]) == nil)
+        assert(pending(["not json", started, question]) == asked)
+        // a helper's nested turn start isn't this turn's
+        let nested = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"n1","root_turn_id":"r1"}}"#
+        let rootStart = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"r1","root_turn_id":"r1"}}"#
+        assert(pending([meta, nested, question]) == nil && pending([meta, rootStart, question]) == asked)
+        // the review's case through the pop-up: a second question still being written. Nothing is taken, nothing kept,
+        // and the wait reads again; once both questions are written, there are two: still nothing
+        let path = file([meta, started, question, halfWritten])
+        open = [path]
+        let agent = waiting(.question), board = AgentBoard([agent], now: at(11))
+        var popup = AgentPopup()
+        let rows = popup.rows(board, held: false)
+        assert(popup.codexReads(rows, visible: true, now: at(11)).count == 1 && asks(agent) == nil)
+        popup.found(asks(agent), for: agent, in: board)
+        assert(popup.lines(rows).isEmpty && popup.codexReads(rows, visible: true, now: at(11) + 2).count == 1, "nothing kept, read again")
+        try! Data(([meta, started, question, question2].joined(separator: "\n") + "\n").utf8).write(to: URL(fileURLWithPath: path))
+        popup.found(asks(agent), for: agent, in: board)
+        assert(asks(agent) == nil && popup.lines(rows).isEmpty)
         // through the file reader itself: two questions with a long message between them, so the turn's start is past
         // the first 512 KB; one question in a turn that began there; and a turn whose start is past even the longer read
         let filler = #"{"type":"response_item","payload":{"type":"message","content":"\#(String(repeating: "a", count: 600_000))"}}"#
@@ -404,10 +413,11 @@ enum AgentChecks {
         open = [file([meta, started, question, huge, question2])]
         assert(asks() == nil, "the turn's start is past both reads")
         let cut = AgentContext.tailOf(URL(fileURLWithPath: open[0]), 512 << 10)!
-        assert(!cut.whole && AgentContext.codexPending(cut.data, kind: .question, whole: cut.whole) == nil)
+        assert(!cut.whole && AgentContext.codexPending(cut.data, kind: .question) == nil)
         assert(AgentContext.tailOf(URL(fileURLWithPath: file([meta, started, question])), 512 << 10)!.whole)
         // nothing from a command or an approval's reason ever comes out, whatever is pending and whatever the wait
-        for lines in [[meta, exec], [meta, plainCall], [meta, bare], [meta, exec, question], [meta, plainCall, question], [meta, exec, output]] {
+        for lines in [[meta, started, exec], [meta, started, plainCall], [meta, started, bare], [meta, started, exec, question],
+                      [meta, started, plainCall, question], [meta, started, exec, output]] {
             open = [file(lines)]
             for kind in [BreakAgent.Kind.permission, .question] {
                 let said = asks(waiting(kind)) ?? ""
@@ -417,27 +427,27 @@ enum AgentChecks {
         }
         // tied to the pane as the context is, or nothing: another Mac, a process started after the wait, none at all,
         // two conversations open, a helper's thread only; and only for a waiting Codex agent
-        open = [file([meta, question])]
+        open = [file([meta, started, question])]
         assert(asks() == asked)
         assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, kind: .question, host: "studio", since: at(10), pid: 4242)) == nil)
         assert(asks(waiting(.question), .init(started: { _ in at(10.5) }, openFiles: { _ in open })) == nil)
         assert(asks(BreakAgent(id: "b", app: .codex, blocked: true, kind: .question, since: at(10))) == nil, "no process")
         assert(asks(BreakAgent(id: "b", app: .codex, blocked: false, since: at(10), pid: 4242)) == nil, "not waiting")
         assert(asks(BreakAgent(id: "b", app: .claude, blocked: true, kind: .question, since: at(10), pid: 4242)) == nil)
-        open = [file([meta, question]), file([meta, question2])]
+        open = [file([meta, started, question]), file([meta, started, question2])]
         assert(asks() == nil, "two conversations open")
-        open = [file([#"{"type":"session_meta","payload":{"id":"t2","parent_thread_id":"t1","source":{"subagent":{}}}}"#, question])]
+        open = [file([#"{"type":"session_meta","payload":{"id":"t2","parent_thread_id":"t1","source":{"subagent":{}}}}"#, started, question])]
         assert(asks() == nil, "a helper's thread only")
         // which file is the conversation's own (the review's point 6): a root with no parent, written out as null or
         // left out, the same; anything that doesn't say enough is unknown, and then no file is taken
         let nullParent = #"{"type":"session_meta","payload":{"id":"t3","source":"cli","parent_thread_id":null}}"#
-        open = [file([nullParent, question])]
+        open = [file([nullParent, started, question])]
         assert(asks() == asked, "a null parent is no parent")
-        open = [file([meta, question]), file([nullParent, question])]
+        open = [file([meta, started, question]), file([nullParent, started, question])]
         assert(asks() == nil, "two roots, one written with a null parent: two conversations")
-        open = [file([#"{"type":"session_meta","payload":{}}"#, question])]
+        open = [file([#"{"type":"session_meta","payload":{}}"#, started, question])]
         assert(asks() == nil, "a description that says nothing isn't the conversation's own")
-        open = [file([meta, question]), file([#"{"type":"session_meta","payload":{"id":"t4"}}"#, question])]
+        open = [file([meta, started, question]), file([#"{"type":"session_meta","payload":{"id":"t4"}}"#, started, question])]
         assert(asks() == nil, "an incomplete one beside a known root")
         func own(_ payload: String) -> Bool? { AgentContext.codexIsOwnThread(Data(#"{"type":"session_meta","payload":\#(payload)}"#.utf8)) }
         assert(own(#"{"id":"t","source":"cli","parent_thread_id":null}"#) == true && own(#"{"id":"t","source":"cli"}"#) == true)
@@ -447,8 +457,7 @@ enum AgentChecks {
         assert(own("{}") == nil && own(#"{"id":"t"}"#) == nil && own(#"{"source":"cli"}"#) == nil)
         assert(own(#"{"id":"t","source":"mcp"}"#) == nil && own(#"{"id":"t","source":{"other":{}}}"#) == nil)
         assert(own(#"{"id":"t","source":"cli","parent_thread_id":""}"#) == nil)
-        assert(AgentContext.codexPending(Data(), kind: .question, whole: true) == nil
-               && AgentContext.codexPending(Data("not json\n".utf8), kind: .question, whole: true) == nil)
+        assert(AgentContext.codexPending(Data(), kind: .question) == nil && AgentContext.codexPending(Data("not json\n".utf8), kind: .question) == nil)
     }
 
     static func parsing() {
@@ -583,10 +592,10 @@ enum AgentChecks {
         assert(board.rows[2].stateText(at(20)) == "Failed · 9 min ago" && board.rows[3].stateText(at(20)) == "Finished · 3 min ago")
         assert(board.rows[5].stateText(at(20)) == "Working")
         assert(AgentBoard.Row(agent: waiting("x", since: 0, kind: .auth), state: .waiting).stateText(at(125)) == "Asks you to sign in · 2 hr 5 min")
-        assert(AgentBoard.Row(agent: waiting("x", since: 0), state: .waiting).stateText(at(0.5)) == "Waiting for you")
+        assert(AgentBoard.Row(agent: waiting("x", since: 0), state: .waiting).stateText(at(0.5)) == "Waiting for you · just now")
         assert(AgentBoard.Row(agent: waiting("x", since: 0), state: .waiting).stateText(at(120)) == "Waiting for you · 2 hr")
         assert(AgentBoard.Row(agent: failed("x", since: 0), state: .failed).stateText(at(0.2)) == "Failed · just now")
-        assert(AgentBoard.Row(agent: waiting("x", since: 5), state: .waiting).stateText(at(0)) == "Waiting for you", "a clock ahead on another Mac")
+        assert(AgentBoard.Row(agent: waiting("x", since: 5), state: .waiting).stateText(at(0)) == "Waiting for you · just now", "a clock ahead on another Mac")
 
         // failed stays until its × is clicked, and comes back when it fails again
         let cleared = AgentBoard(agents, dismissed: ["f1": at(11)], now: at(20))

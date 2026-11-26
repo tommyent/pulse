@@ -5,8 +5,9 @@ import Foundation
 /// (`BreakController.microphoneInUse`), each audio process's `kAudioProcessPropertyIsRunningInput`, heard on every
 /// process, and the process list itself as processes come and go. A device running for output (music) doesn't change
 /// it, so input starting or stopping on a device that's already playing is still heard. Only whether a process
-/// records is heard, never what. A listener that can't be added is left out and tried again at the next list change;
-/// the agents ring's 5-second tick covers what's missed meanwhile.
+/// records is heard, never what. A listener that can't be added is left out and tried again: a process's at the next
+/// list change, the list's own at the next input change it hears. The agents ring's 5-second tick covers what's
+/// missed meanwhile.
 @MainActor
 final class MicrophoneWatch {
     /// CoreAudio, or a check's stand-in: the processes, and adding or removing a listener on one object (`listen`
@@ -31,13 +32,26 @@ final class MicrophoneWatch {
     init(_ audio: Audio = .live, changed: @escaping () -> Void) {
         self.audio = audio
         self.changed = changed
-        list = audio.listen(Self.system, kAudioHardwarePropertyProcessObjectList) { [weak self] in self?.processesChanged() }
+        listenToList()
         follow()
+    }
+
+    private func listenToList() {
+        guard list == nil else { return }
+        list = audio.listen(Self.system, kAudioHardwarePropertyProcessObjectList) { [weak self] in self?.processesChanged() }
     }
 
     private func processesChanged() {
         follow()
         changed()   // a recording app may have just quit
+    }
+
+    private func inputChanged() {
+        if list == nil {   // the list still unheard: try it again, and catch up on processes that came meanwhile
+            listenToList()
+            follow()
+        }
+        changed()
     }
 
     /// Listens to the processes there are now, and stops listening to the ones that are gone.
@@ -48,7 +62,7 @@ final class MicrophoneWatch {
             listening[process] = nil
         }
         for process in now where listening[process] == nil {
-            listening[process] = audio.listen(process, kAudioProcessPropertyIsRunningInput) { [weak self] in self?.changed() }
+            listening[process] = audio.listen(process, kAudioProcessPropertyIsRunningInput) { [weak self] in self?.inputChanged() }
         }
     }
 }
