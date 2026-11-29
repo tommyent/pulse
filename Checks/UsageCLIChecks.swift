@@ -759,6 +759,141 @@ enum UsageCLIChecks {
         do { try blockedInstaller.install(); assertionFailure("expected parentNotDirectory") } catch PulseCLIInstall.InstallError.parentNotDirectory {}
         let untouchedParent = try String(contentsOf: blockedParent, encoding: .utf8)
         assert(untouchedParent == "keep")
+
+        // 11. Conflicting non-empty folder (and symlink) at recordURL must survive Install and Remove untouched.
+        func readText(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
+        func binEntries() throws -> [String] { try fm.contentsOfDirectory(atPath: binDir.path).sorted() }
+
+        let folderRecord = dir.appending(path: "record-conflict-dir")
+        let folderMarker = folderRecord.appending(path: "marker.txt")
+        try fm.createDirectory(at: folderRecord, withIntermediateDirectories: true)
+        try Data("must survive".utf8).write(to: folderMarker)
+        let folderRecInstaller = PulseCLIInstall(bundledURL: appHelper, installURL: linkURL, recordURL: folderRecord)
+        try folderRecInstaller.install()
+        assert(folderRecInstaller.status() == .installed)
+        let afterInstallMarker = try readText(folderMarker)
+        assert(afterInstallMarker == "must survive", "Install must leave folder at recordURL untouched")
+        try folderRecInstaller.remove()
+        assert(folderRecInstaller.status() == .notInstalled)
+        let afterRemoveMarker = try readText(folderMarker)
+        assert(afterRemoveMarker == "must survive", "Remove must leave folder at recordURL untouched")
+        try folderRecInstaller.remove()   // Remove when notInstalled must also leave folder untouched
+        let afterSecondRemoveMarker = try readText(folderMarker)
+        assert(afterSecondRemoveMarker == "must survive")
+
+        let externalFile = dir.appending(path: "external-target.txt")
+        try Data("do not touch".utf8).write(to: externalFile)
+        let symlinkRecord = dir.appending(path: "record-symlink")
+        assert(symlink(externalFile.path, symlinkRecord.path) == 0)
+        let symlinkRecInstaller = PulseCLIInstall(bundledURL: appHelper, installURL: linkURL, recordURL: symlinkRecord)
+        try symlinkRecInstaller.install()
+        try symlinkRecInstaller.remove()
+        let keptRecordLink = try fm.destinationOfSymbolicLink(atPath: symlinkRecord.path)
+        let keptExternal = try readText(externalFile)
+        assert(keptRecordLink == externalFile.path && keptExternal == "do not touch",
+               "symlink at recordURL and its target must survive Install and Remove")
+
+        // 12. Update Link swap-back race (RENAME_SWAP): foreign file, directory or symlink injected before swap is restored.
+        // 12a. Foreign regular file swapped in before RENAME_SWAP.
+        assert(symlink(otherHelper.path, linkURL.path) == 0)
+        let swapFileInstaller = PulseCLIInstall(
+            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
+            hooks: .init(beforeSwap: {
+                _ = unlink(linkURL.path)
+                try? Data("foreign tool".utf8).write(to: linkURL)
+            })
+        )
+        do { try swapFileInstaller.install(); assertionFailure("expected conflict on swapped foreign file") }
+        catch PulseCLIInstall.InstallError.conflict {}
+        let restoredFile = try readText(linkURL)
+        let afterSwapFile = try binEntries()
+        assert(restoredFile == "foreign tool", "foreign file must be restored by swap-back")
+        assert(afterSwapFile == ["pulse"], "no temp link left behind: \(afterSwapFile)")
+        try fm.removeItem(at: linkURL)
+
+        // 12b. Foreign non-empty directory swapped in before RENAME_SWAP.
+        assert(symlink(otherHelper.path, linkURL.path) == 0)
+        let swapDirInstaller = PulseCLIInstall(
+            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
+            hooks: .init(beforeSwap: {
+                _ = unlink(linkURL.path)
+                try? FileManager.default.createDirectory(at: linkURL, withIntermediateDirectories: true)
+                try? Data("inside dir".utf8).write(to: linkURL.appending(path: "inside.txt"))
+            })
+        )
+        do { try swapDirInstaller.install(); assertionFailure("expected conflict on swapped foreign directory") }
+        catch PulseCLIInstall.InstallError.conflict {}
+        let restoredInside = try readText(linkURL.appending(path: "inside.txt"))
+        let afterSwapDir = try binEntries()
+        assert(restoredInside == "inside dir", "foreign directory and contents must be restored by swap-back")
+        assert(afterSwapDir == ["pulse"], "no temp link left behind: \(afterSwapDir)")
+        try fm.removeItem(at: linkURL)
+
+        // 12c. Foreign symlink swapped in before RENAME_SWAP.
+        assert(symlink(otherHelper.path, linkURL.path) == 0)
+        let swapLinkInstaller = PulseCLIInstall(
+            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
+            hooks: .init(beforeSwap: {
+                _ = unlink(linkURL.path)
+                _ = symlink("/usr/bin/true", linkURL.path)
+            })
+        )
+        do { try swapLinkInstaller.install(); assertionFailure("expected conflict on swapped foreign symlink") }
+        catch PulseCLIInstall.InstallError.conflict {}
+        let restoredLink = try fm.destinationOfSymbolicLink(atPath: linkURL.path)
+        let afterSwapLink = try binEntries()
+        assert(restoredLink == "/usr/bin/true", "foreign symlink must be restored by swap-back")
+        assert(afterSwapLink == ["pulse"])
+        try fm.removeItem(at: linkURL)
+
+        // 13. Remove rename-back race (RENAME_EXCL): foreign entry injected before rename-aside is restored without destruction.
+        // 13a. Clean rename-back.
+        try installer.install()
+        assert(installer.status() == .installed)
+        let removeRaceInstaller = PulseCLIInstall(
+            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
+            hooks: .init(beforeRemoveAside: {
+                _ = unlink(linkURL.path)
+                try? Data("foreign-v1".utf8).write(to: linkURL)
+            })
+        )
+        do { try removeRaceInstaller.remove(); assertionFailure("expected conflict on raced foreign file during Remove") }
+        catch PulseCLIInstall.InstallError.conflict {}
+        let restoredRemoveFile = try readText(linkURL)
+        let afterRemoveRace = try binEntries()
+        assert(restoredRemoveFile == "foreign-v1", "foreign file must be renamed back to installURL")
+        assert(afterRemoveRace == ["pulse"], "no temp file left behind: \(afterRemoveRace)")
+        assert(fm.fileExists(atPath: recordURL.path), "record must not be cleared on failed Remove")
+        try fm.removeItem(at: linkURL)
+
+        // 13b. Rename-back collision: a second entry appears at installURL before rename-back (RENAME_EXCL preserves both).
+        try installer.install()
+        var collisionError = ""
+        let removeCollisionInstaller = PulseCLIInstall(
+            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
+            hooks: .init(
+                beforeRemoveAside: {
+                    _ = unlink(linkURL.path)
+                    try? Data("foreign-v1".utf8).write(to: linkURL)
+                },
+                beforeRemoveRestore: {
+                    try? Data("foreign-v2".utf8).write(to: linkURL)
+                }
+            )
+        )
+        do { try removeCollisionInstaller.remove(); assertionFailure("expected conflict on rename-back collision") }
+        catch PulseCLIInstall.InstallError.conflict(let message) { collisionError = message }
+        let newerAtDest = try readText(linkURL)
+        assert(newerAtDest == "foreign-v2", "RENAME_EXCL must never overwrite newer entry at installURL")
+        let allAfterCollision = try binEntries()
+        let leftovers = allAfterCollision.filter { $0.hasPrefix(".pulse-remove-") }
+        assert(leftovers.count == 1, "displaced foreign entry must stay preserved under temp name: \(allAfterCollision)")
+        let preservedPath = binDir.appending(path: leftovers[0])
+        let preservedContent = try readText(preservedPath)
+        assert(preservedContent == "foreign-v1", "displaced entry contents must be preserved intact")
+        assert(collisionError.contains(leftovers[0]), "error message must report preserved temp path: \(collisionError)")
+        try fm.removeItem(at: linkURL)
+        try fm.removeItem(at: preservedPath)
         print("Usage CLI installer checks passed")
     }
 
