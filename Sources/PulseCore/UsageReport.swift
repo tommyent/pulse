@@ -592,14 +592,12 @@ public enum UsageCommand {
         return appHelper.path
     }
 
-    /// Shell-quoted command for the bundled CLI: `"<path>" usage --json`.
+    /// Shell-quoted command for the bundled CLI: `'<path>' usage --json`.
+    /// Single-quoted so interactive zsh history expansion (`!`), `$`, backticks,
+    /// spaces and quotes in the path are all taken literally.
     public static func quotedJSONCommand(path: String) -> String {
-        let escaped = path
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "$", with: "\\$")
-            .replacingOccurrences(of: "`", with: "\\`")
-        return "\"\(escaped)\" usage --json"
+        let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
+        return "'\(escaped)' usage --json"
     }
 
     /// Short instruction block copied by Settings → Agents for a coding agent's instructions file (CLAUDE.md, AGENTS.md).

@@ -599,6 +599,34 @@ enum UsageCLIChecks {
         print("Usage CLI argument checks passed")
     }
 
+    static func runInInteractiveZsh(_ commandLine: String) throws -> (status: Int32, stdout: String, stderr: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-f", "-i", "+Z", "-o", "NO_MONITOR", "-o", "NO_PROMPT_SP"]
+        process.environment = [
+            "PATH": "/usr/bin:/bin",
+            "TERM": "dumb",
+            "PROMPT": "",
+            "RPROMPT": "",
+            "HISTFILE": "/dev/null",
+        ]
+        let stdinPipe = Pipe(), stdoutPipe = Pipe(), stderrPipe = Pipe()
+        process.standardInput = stdinPipe
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        try process.run()
+        stdinPipe.fileHandleForWriting.write(Data((commandLine + "\nexit $?\n").utf8))
+        try stdinPipe.fileHandleForWriting.close()
+        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (
+            process.terminationStatus,
+            String(decoding: outData, as: UTF8.self),
+            String(decoding: errData, as: UTF8.self)
+        )
+    }
+
     static func commandPathChecks() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -606,12 +634,12 @@ enum UsageCLIChecks {
         let standardApp = URL(fileURLWithPath: "/Applications/Pulse.app")
         let standardPath = UsageCommand.bundledPath(bundleURL: standardApp, executableURL: nil)
         assert(standardPath == "/Applications/Pulse.app/Contents/Helpers/pulse", standardPath)
-        assert(UsageCommand.quotedJSONCommand(path: standardPath) == "\"/Applications/Pulse.app/Contents/Helpers/pulse\" usage --json")
+        assert(UsageCommand.quotedJSONCommand(path: standardPath) == "'/Applications/Pulse.app/Contents/Helpers/pulse' usage --json")
 
         let spacedApp = URL(fileURLWithPath: "/Applications/My Apps/Pulse Beta.app")
         let spacedPath = UsageCommand.bundledPath(bundleURL: spacedApp, executableURL: nil)
         assert(spacedPath == "/Applications/My Apps/Pulse Beta.app/Contents/Helpers/pulse", spacedPath)
-        assert(UsageCommand.quotedJSONCommand(path: spacedPath) == "\"/Applications/My Apps/Pulse Beta.app/Contents/Helpers/pulse\" usage --json")
+        assert(UsageCommand.quotedJSONCommand(path: spacedPath) == "'/Applications/My Apps/Pulse Beta.app/Contents/Helpers/pulse' usage --json")
 
         // Bare SwiftPM dev build falls back to sibling PulseCLI when executable.
         let devDir = dir.appending(path: "debug")
@@ -622,19 +650,44 @@ enum UsageCLIChecks {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: devCLI.path)
         assert(UsageCommand.bundledPath(bundleURL: devDir, executableURL: devExe) == devCLI.path)
 
-        // Shell-sensitive characters in double quotes are escaped.
-        let tricky = "/tmp/a\"b\\c$d`e/Pulse.app/Contents/Helpers/pulse"
-        assert(UsageCommand.quotedJSONCommand(path: tricky) == "\"/tmp/a\\\"b\\\\c\\$d\\`e/Pulse.app/Contents/Helpers/pulse\" usage --json")
+        // Single-quoting preserves !, $, backticks, double quotes, backslashes and escapes apostrophes as '\''.
+        let tricky = "/tmp/Pulse Review!build/it's $HOME `id` \"q\"\\x/Pulse.app/Contents/Helpers/pulse"
+        assert(UsageCommand.quotedJSONCommand(path: tricky)
+               == "'/tmp/Pulse Review!build/it'\\''s $HOME `id` \"q\"\\x/Pulse.app/Contents/Helpers/pulse' usage --json")
 
-        // Agent instruction snippet embeds the quoted command verbatim.
+        // Agent instruction snippet embeds the single-quoted command verbatim.
         let standardBlock = UsageCommand.agentInstruction(path: standardPath)
         assert(standardBlock == """
         - Before starting a long job or another agent, check plan usage with
-          "/Applications/Pulse.app/Contents/Helpers/pulse" usage --json
+          '/Applications/Pulse.app/Contents/Helpers/pulse' usage --json
           and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
         """, standardBlock)
         let spacedBlock = UsageCommand.agentInstruction(path: spacedPath)
-        assert(spacedBlock.contains("\"/Applications/My Apps/Pulse Beta.app/Contents/Helpers/pulse\" usage --json"), spacedBlock)
+        assert(spacedBlock.contains("'/Applications/My Apps/Pulse Beta.app/Contents/Helpers/pulse' usage --json"), spacedBlock)
+
+        // Prove interactive zsh executes the generated command literally for a path with !, ', spaces, $, backticks and ".
+        let trickyApp = dir.appending(path: "Pulse Review!build/it's $HOME `uname` \"q\"/Pulse.app")
+        let trickyHelper = trickyApp.appending(path: "Contents/Helpers/pulse")
+        try FileManager.default.createDirectory(at: trickyHelper.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nprintf 'PATH:%s|ARGS:%s\\n' \"$0\" \"$*\"\n".utf8).write(to: trickyHelper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: trickyHelper.path)
+
+        // Negative control: double-quoting a '!' path fails in interactive zsh with history expansion.
+        let doubleQuotedBad = try runInInteractiveZsh("\"\(trickyHelper.path.replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "$", with: "\\$").replacingOccurrences(of: "`", with: "\\`"))\" usage --json")
+        assert(doubleQuotedBad.stderr.contains("event not found") && !doubleQuotedBad.stdout.contains("ARGS:usage --json"),
+               "interactive zsh harness must exercise ! history expansion: \(doubleQuotedBad)")
+
+        // Positive check: the exact line from UsageCommand.agentInstruction runs cleanly in interactive zsh.
+        let resolvedPath = UsageCommand.bundledPath(bundleURL: trickyApp, executableURL: nil)
+        let blockLines = UsageCommand.agentInstruction(path: resolvedPath).split(separator: "\n").map(String.init)
+        assert(blockLines.count == 3)
+        let commandLine = blockLines[1].trimmingCharacters(in: .whitespaces)
+        assert(commandLine == UsageCommand.quotedJSONCommand(path: resolvedPath))
+        let interactive = try runInInteractiveZsh(commandLine)
+        assert(interactive.status == 0
+               && interactive.stdout.contains("PATH:\(resolvedPath)|ARGS:usage --json")
+               && !interactive.stderr.contains("event not found"),
+               "single-quoted command must run cleanly in interactive zsh: \(interactive)")
         print("Usage CLI command path & quoting checks passed")
     }
 

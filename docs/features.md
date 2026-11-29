@@ -54,7 +54,7 @@ Pulse bundles a command-line tool inside the app (`/Applications/Pulse.app/Conte
 
 ```markdown
 - Before starting a long job or another agent, check plan usage with
-  "/Applications/Pulse.app/Contents/Helpers/pulse" usage --json
+  '/Applications/Pulse.app/Contents/Helpers/pulse' usage --json
   and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
 ```
 

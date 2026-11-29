@@ -41,7 +41,7 @@ Coding agents can run `/Applications/Pulse.app/Contents/Helpers/pulse usage [--j
 
 ```markdown
 - Before starting a long job or another agent, check plan usage with
-  "/Applications/Pulse.app/Contents/Helpers/pulse" usage --json
+  '/Applications/Pulse.app/Contents/Helpers/pulse' usage --json
   and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
 ```
 
