@@ -610,22 +610,27 @@ struct UsageCLISettingsSection: View {
         self.commandPath = commandPath
     }
 
-    private var copyCommand: String {
-        UsageCommand.quotedJSONCommand(path: commandPath)
+    private var instruction: String {
+        UsageCommand.agentInstruction(path: commandPath)
     }
 
     var body: some View {
         Section("Usage command") {
-            HStack(alignment: .center, spacing: 8) {
-                Text(verbatim: commandPath)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Let your coding agents check plan usage. Add this to their instructions (CLAUDE.md, AGENTS.md):")
+                    .font(.callout).foregroundStyle(.pulseSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: instruction)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.pulsePrimary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
                 Button {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(copyCommand, forType: .string)
+                    NSPasteboard.general.setString(instruction, forType: .string)
                     copied = true
                     copies += 1
                     AccessibilityNotification.Announcement("Copied").post()
@@ -635,8 +640,8 @@ struct UsageCLISettingsSection: View {
                         Text(copied ? "Copied" : "Copy")
                     }
                 }
-                .accessibilityLabel(copied ? "Copied" : "Copy usage command")
-                .help("Copies \(copyCommand)")
+                .accessibilityLabel(copied ? "Copied" : "Copy agent instructions")
+                .help("Copies these instructions for CLAUDE.md or AGENTS.md")
                 .task(id: copies) {
                     guard copies > 0 else { return }
                     do {
@@ -647,10 +652,9 @@ struct UsageCLISettingsSection: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Coding agents can run this to check plan usage before starting work.")
-                    .font(.callout).foregroundStyle(.pulseSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                exampleBox(Self.exampleText, label: "Example pulse usage output", maxHeight: nil)
+                SettingsDisclosure(title: "Example output") {
+                    exampleBox(Self.exampleText, label: "Example pulse usage output", maxHeight: nil)
+                }
                 if !Self.exampleJSON.isEmpty {
                     SettingsDisclosure(title: "Example --json output") {
                         exampleBox(Self.exampleJSON, label: "Example pulse usage JSON output", maxHeight: 220)

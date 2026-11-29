@@ -592,7 +592,7 @@ public enum UsageCommand {
         return appHelper.path
     }
 
-    /// Shell-quoted command copied by Settings → Agents: `"<path>" usage --json`.
+    /// Shell-quoted command for the bundled CLI: `"<path>" usage --json`.
     public static func quotedJSONCommand(path: String) -> String {
         let escaped = path
             .replacingOccurrences(of: "\\", with: "\\\\")
@@ -600,6 +600,15 @@ public enum UsageCommand {
             .replacingOccurrences(of: "$", with: "\\$")
             .replacingOccurrences(of: "`", with: "\\`")
         return "\"\(escaped)\" usage --json"
+    }
+
+    /// Short instruction block copied by Settings → Agents for a coding agent's instructions file (CLAUDE.md, AGENTS.md).
+    public static func agentInstruction(path: String) -> String {
+        """
+        - Before starting a long job or another agent, check plan usage with
+          \(quotedJSONCommand(path: path))
+          and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
+        """
     }
 
     public static let topHelp = """

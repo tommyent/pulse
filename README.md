@@ -37,7 +37,15 @@ Click a picture to see it full size.
 
 ### For coding agents
 
-Coding agents can run `/Applications/Pulse.app/Contents/Helpers/pulse usage [--json]` straight from inside the app to read live limits, per-model caps, Antigravity pools, forecasts and sign-in health from Pulse with no network calls. If Pulse is somewhere else, **Settings → Agents** shows its path. [Usage command & JSON format →](docs/features.md#usage-command)
+Coding agents can run `/Applications/Pulse.app/Contents/Helpers/pulse usage [--json]` straight from inside the app to read live limits, per-model caps, Antigravity pools, forecasts and sign-in health from Pulse with no network calls. Add this to their instructions (`CLAUDE.md`, `AGENTS.md`), or copy it with your app's exact path from **Settings → Agents**:
+
+```markdown
+- Before starting a long job or another agent, check plan usage with
+  "/Applications/Pulse.app/Contents/Helpers/pulse" usage --json
+  and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
+```
+
+[Usage command & JSON format →](docs/features.md#usage-command)
 
 ## Install
 

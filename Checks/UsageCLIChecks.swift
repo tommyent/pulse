@@ -625,6 +625,16 @@ enum UsageCLIChecks {
         // Shell-sensitive characters in double quotes are escaped.
         let tricky = "/tmp/a\"b\\c$d`e/Pulse.app/Contents/Helpers/pulse"
         assert(UsageCommand.quotedJSONCommand(path: tricky) == "\"/tmp/a\\\"b\\\\c\\$d\\`e/Pulse.app/Contents/Helpers/pulse\" usage --json")
+
+        // Agent instruction snippet embeds the quoted command verbatim.
+        let standardBlock = UsageCommand.agentInstruction(path: standardPath)
+        assert(standardBlock == """
+        - Before starting a long job or another agent, check plan usage with
+          "/Applications/Pulse.app/Contents/Helpers/pulse" usage --json
+          and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
+        """, standardBlock)
+        let spacedBlock = UsageCommand.agentInstruction(path: spacedPath)
+        assert(spacedBlock.contains("\"/Applications/My Apps/Pulse Beta.app/Contents/Helpers/pulse\" usage --json"), spacedBlock)
         print("Usage CLI command path & quoting checks passed")
     }
 
