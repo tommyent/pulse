@@ -1,4 +1,4 @@
-// Run from the project: swiftc $(find Sources/Pulse -name "*.swift" ! -name PulseApp.swift) Checks/SettingsStateChecks.swift -o /tmp/pulse-state-check && /tmp/pulse-state-check
+// Run from the project: SPARKLE=.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64; swiftc -F "$SPARKLE" -Xlinker -rpath -Xlinker "$SPARKLE" Sources/PulseCore/*.swift $(find Sources/Pulse -name "*.swift" ! -name PulseApp.swift) Checks/SettingsStateChecks.swift Checks/ThemeChecks.swift -o /tmp/pulse-state-check && /tmp/pulse-state-check
 // Builds every source but the app's entry point, so it stands in for the two things PulseApp.swift defines.
 import SwiftUI
 
@@ -485,7 +485,8 @@ enum SettingsStateChecks {
         }
         let scratch = FileManager.default.temporaryDirectory.appending(path: "panes-\(UUID().uuidString)")
         let cliInstall = PulseCLIInstall(bundledURL: scratch.appending(path: "Pulse.app/Contents/Helpers/pulse"),
-                                         installURL: scratch.appending(path: "bin/pulse"))
+                                         installURL: scratch.appending(path: "bin/pulse"),
+                                         recordURL: scratch.appending(path: "cli-link"))
         let panes = Panes(), store = ThemeStore(folder: scratch)
         let switcher = NSHostingView(rootView: Switcher(panes: panes, store: store, cliInstall: cliInstall))
         switcher.frame = NSRect(x: 0, y: 0, width: width, height: 600)

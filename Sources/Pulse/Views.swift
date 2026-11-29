@@ -563,7 +563,7 @@ struct UsageCard: View {
             }
             .foregroundStyle(.pulsePrimary)
             UsageRows(windows: windows, tint: skin.accent(snapshot.id, pool: pool))
-            if let msg = snapshot.healthMessage {
+            if let msg = snapshot.displaySnapshot().healthMessage {
                 Text(msg).font(.caption).foregroundStyle(.pulseSecondary)
                     .fixedSize(horizontal: false, vertical: true)   // wraps: a failure's reason is the part you need
                     .embossed(skin, size: 10)
@@ -1079,7 +1079,7 @@ struct OverlayView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0; onCardFrame?($0) }
             }
         } else if state.cardVisible, state.persisted.enabled.contains(state.selected) {
-            let snapshot = state.snapshots[state.selected] ?? .checking(state.selected)
+            let snapshot = (state.snapshots[state.selected] ?? .checking(state.selected)).displaySnapshot()
             let pools = snapshot.shownWindows().pools
             let pool = pools.indices.contains(state.selectedPool) ? state.selectedPool : 0
             UsageCard(snapshot: snapshot, windows: pools[pool], pool: pool,
@@ -1129,8 +1129,9 @@ struct OverlayView: View {
                 .accessibilityHint("Shows the agents open in Rex")
             }
             ForEach(state.enabledAccounts) { id in
-                let stale = state.snapshots[id]?.health == .stale
-                ForEach((state.snapshots[id]?.shownWindows() ?? []).ringPools { !state.showsPool(id, $0).wrappedValue }, id: \.index) { pool in
+                let shown = state.snapshots[id]?.displaySnapshot()
+                let stale = shown?.health == .stale
+                ForEach((shown?.shownWindows() ?? []).ringPools { !state.showsPool(id, $0).wrappedValue }, id: \.index) { pool in
                     let windows = pool.windows
                     Button {
                         toggleCard(id, pool: pool.index)
@@ -1173,7 +1174,7 @@ struct OverlayView: View {
                     }
                     .help([id.displayName, windows.first?.pool].compactMap { $0 }.joined(separator: " · "))
                     .accessibilityLabel([id.displayName, windows.first?.pool].compactMap { $0 }.joined(separator: ", ") + " usage")
-                    .accessibilityValue([windows.spokenValue(remaining: state.showsRemaining), state.snapshots[id]?.healthMessage ?? ""]
+                    .accessibilityValue([windows.spokenValue(remaining: state.showsRemaining), shown?.healthMessage ?? ""]
                         .filter { !$0.isEmpty }.joined(separator: "; "))
                 }
             }
@@ -1331,7 +1332,8 @@ struct MenuBarPopover: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(state.enabledAccounts) { id in
-                        if let snap = state.snapshots[id] {
+                        if let raw = state.snapshots[id] {
+                            let snap = raw.displaySnapshot()
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
                                     BrandIcon(account: id, size: 13).raised(skin)
@@ -1618,7 +1620,7 @@ struct SettingsView: View {
                                     }
                             } label: {
                                 Text(id.displayName)
-                                if let snap = state.snapshots[id] {
+                                if let snap = state.snapshots[id]?.displaySnapshot() {
                                     Text(snap.healthMessage ?? "\(snap.planLabel) · updated \(snap.fetchedAt.formatted(date: .omitted, time: .shortened))")
                                 }
                             }

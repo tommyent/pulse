@@ -617,12 +617,19 @@ struct UsageCLISettingsSection: View {
     private var statusSubtitle: String {
         switch status {
         case .installed:
-            "Installed at \(installDisplay)"
+            "Linked at \(installDisplay)"
         case .notInstalled:
             "Not installed. Links pulse into \(installDirDisplay)."
+        case .transientLocation:
+            PulseCLIInstall.moveToApplicationsMessage
         case .linkedToOtherPulse(let target, let broken):
-            broken ? "Broken link at \(installDisplay) (points to \(PulseCLIInstall.abbreviateHome(target)))"
-                   : "Linked to another copy (\(PulseCLIInstall.abbreviateHome(target)))"
+            if installer.isTransient {
+                "\(broken ? "Broken link" : "Linked to another copy") at \(installDisplay). \(PulseCLIInstall.moveToApplicationsMessage)"
+            } else if broken {
+                "Broken link at \(installDisplay) (points to \(PulseCLIInstall.abbreviateHome(target)))"
+            } else {
+                "Linked to another copy (\(PulseCLIInstall.abbreviateHome(target)))"
+            }
         case .conflict(let detail):
             detail
         case .bundledMissing:
@@ -632,7 +639,7 @@ struct UsageCLISettingsSection: View {
 
     private var isWarning: Bool {
         switch status {
-        case .conflict, .linkedToOtherPulse(_, broken: true): true
+        case .conflict, .transientLocation, .linkedToOtherPulse(_, broken: true): true
         default: false
         }
     }
@@ -669,7 +676,7 @@ struct UsageCLISettingsSection: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Coding agents can run `pulse usage` or `pulse usage --json` to read limits, forecasts and sign-in health from Pulse without network calls.")
+                Text("Links into \(installDirDisplay), which must be on your shell’s PATH to run `pulse usage`; otherwise run `\(installDisplay) usage`. Add `--json` for scripts and agents. Makes no network calls.")
                     .font(.callout).foregroundStyle(.pulseSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 exampleBox(Self.exampleText, label: "Example pulse usage output", maxHeight: nil)
@@ -694,7 +701,7 @@ struct UsageCLISettingsSection: View {
                 .help("Removes the symlink at \(installDisplay)")
         case .linkedToOtherPulse:
             HStack(spacing: 8) {
-                if installer.bundledExists {
+                if installer.canInstall {
                     Button("Update Link") { run { try installer.install() } }
                         .accessibilityLabel("Update \(installDisplay) to point to this copy of Pulse")
                         .help("Updates \(installDisplay) to point to this copy of Pulse")
@@ -703,7 +710,7 @@ struct UsageCLISettingsSection: View {
                     .accessibilityLabel("Remove pulse command from \(installDirDisplay)")
                     .help("Removes the symlink at \(installDisplay)")
             }
-        case .bundledMissing:
+        case .bundledMissing, .transientLocation:
             Button("Install") {}
                 .disabled(true)
                 .accessibilityLabel("Install pulse command in \(installDirDisplay)")

@@ -1,4 +1,4 @@
-// Run: swiftc Sources/Pulse/DockGeometry.swift Sources/Pulse/Models.swift Checks/OverlayChecks.swift -o /tmp/pulse-overlay-check && /tmp/pulse-overlay-check
+// Run: swiftc Sources/Pulse/DockGeometry.swift Sources/PulseCore/Models.swift Sources/Pulse/Skin.swift Checks/OverlayChecks.swift -o /tmp/pulse-overlay-check && /tmp/pulse-overlay-check
 import Foundation
 import CoreGraphics
 import SwiftUI

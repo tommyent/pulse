@@ -26,7 +26,7 @@ Each ring's outer arc is the account's shortest limit, usually the 5-hour sessio
 
 When the recent pace would use up a limit before it resets, its row on the card and in the menu bar popover adds a line such as "At this rate you hit the limit Sat 3 PM", and VoiceOver reads it. That's what the current rate works out to, not a prediction, so it goes away when use slows, and its time is rounded down. The pace is the rise in the used percent over the last 24 hours, or since Pulse first saw this limit period if that's more recent. The line waits for 10% used and 20 minutes of readings, and shows only from a live reading under 10 minutes old. Pulse starts the pace over when the reset time moves by 15 minutes or more, when the used percent falls by more than 5 points, and after a day without a reading. Rings, badges and alerts don't use it.
 
-When a refresh fails, the ring dims and keeps its last numbers, and its card says when they're from and why. By the next refresh after a window's reset time, its old number is gone: the ring shows a dash and the card says "Reset since the last update", until a refresh succeeds. A window with no reset time keeps its last number. A provider that doesn't answer within 2 minutes counts as a failed refresh, so it can't hold up the others.
+When a refresh fails, the ring dims and keeps its last numbers, and its card says when they're from and why. Once a window's reset time has passed, its old number is cleared so it never reads as current: the ring shows a dash (and drops any near-limit badge) and the card says "Reset since the last update", until the next refresh brings a new number. A reading older than 10 minutes without a newer refresh is also shown as stale. A window with no reset time keeps its last number. A provider that doesn't answer within 2 minutes counts as a failed refresh, so it can't hold up the others.
 
 <p align="center"><a href="screenshots/all-accounts.png"><img src="screenshots/all-accounts.png" width="300" alt="Menu bar usage panel with Claude, Codex, Grok and Antigravity limits and forecast lines"></a></p>
 
@@ -52,18 +52,23 @@ To try the alerts without draining the battery, simulate a charge: `defaults wri
 
 `Pulse.app` bundles a command-line tool (`Pulse.app/Contents/Helpers/pulse`) so coding agents can read plan usage, forecasts and sign-in health directly from Pulse without making network calls. It works with or without Rex.
 
-Open **Settings → Agents → Usage command** to see where the bundled binary sits, whether it is linked onto your `PATH`, and an example of its output. **Install** creates a symlink at `~/.local/bin/pulse` (creating `~/.local/bin` if needed), **Update Link** updates a link that points to another copy of `Pulse.app`, and **Remove** deletes Pulse's link. Pulse never overwrites or removes a file or link it didn't create.
+Open **Settings → Agents → Usage command** to see where the bundled binary sits, whether it is linked at `~/.local/bin/pulse`, and an example of its output. **Install** creates a symlink at `~/.local/bin/pulse` (creating `~/.local/bin` if needed); `~/.local/bin` must be on your shell's `PATH` to run `pulse` without a path, or you can run `~/.local/bin/pulse usage` directly. Install is disabled while Pulse runs from a temporary location (App Translocation, a read-only volume or a disk image): move Pulse to Applications first. If you move `Pulse.app` later, Settings marks the link as broken and offers **Update Link** (and **Remove**). Pulse only updates or removes links to a Pulse app bundle (`io.github.tommyent.pulse`) or the target it recorded when installing; it never overwrites or deletes other files or links.
 
 ```sh
 pulse usage                       # short human-readable summary of enabled providers
+~/.local/bin/pulse usage          # direct path if ~/.local/bin isn't on your shell's PATH
 pulse usage --json                # stable JSON for scripts and agents
 pulse usage claude codex          # filter to specific providers (even if disabled)
 pulse usage --all                 # include providers disabled in Settings → Accounts
 ```
 
-`pulse usage` reads Pulse's saved snapshots (`~/Library/Application Support/Pulse/snapshots.json`) and account order (`state.json`) through Pulse's own model and forecast code, so percentages, reset times, per-model caps, Antigravity pools, Grok product shares, forecasts (`At this rate you hit the limit …`) and sign-in messages match what the cards show for the same moment.
+`pulse usage` reads Pulse's saved snapshots (`~/Library/Application Support/Pulse/snapshots.json`, saved as each provider finishes during a refresh) and account order (`state.json`) through the same model, freshness, elapsed-reset and forecast code that the cards and rings use. Percentages, reset times, per-model caps, Antigravity pools, Grok product shares (including 0% products, `No usage this period` and `Unavailable`), forecasts (`At this rate you hit the limit …`) and sign-in messages match what the cards show for the same moment.
 
-- **Stale readings and Pulse not running:** if Pulse is not running, `pulse usage` says so plainly at the top (and sets `pulse_running: false` and `stale: true` in JSON). As when Pulse relaunches, any previously `ok` snapshot is marked `stale`, forecasts are omitted, and any window whose reset time has passed shows no percentage (`Reset since the last update`). Readings older than 10 minutes while Pulse is running are treated the same way. If no saved usage data exists yet, `pulse usage` says so and exits `1` (still printing valid JSON with `--json`). Invalid arguments exit `2`.
+- **Stale readings, relaunch and Pulse not running:** if Pulse is not running, `pulse usage` says so plainly at the top (and sets `pulse_running: false` and `stale: true` in JSON). As when Pulse relaunches, any previously `ok` reading from before Pulse's launch time, from a stopped Pulse, or older than 10 minutes is shown as `stale`, forecasts are omitted, and any window whose reset time has passed shows no percentage (`Reset since the last update`, `near_limit: false`).
+- **Exit codes:**
+  - `0` — at least one requested provider has a reading (including stale, non-`ok` health, or Pulse-not-running cached readings; check `pulse_running`, `stale`, `age_seconds` and `health`).
+  - `1` — none of the requested providers has a reading (no `snapshots.json` yet, no saved reading for the requested or enabled providers, or `snapshots.json` couldn't be read). With `--json`, valid JSON is still written to stdout.
+  - `2` — invalid arguments (unknown command, option or provider name).
 
 #### `--json` format
 
@@ -124,7 +129,7 @@ pulse usage --all                 # include providers disabled in Settings → A
 
 - **Top-level:** `version` (`1`), `pulse_running` (bool), `stale` (bool — true when Pulse isn't running, no snapshots exist, or any listed provider is stale), `generated_at` (ISO-8601 UTC), optional `notice` (present when Pulse isn't running or has no saved data), `providers` (array).
 - **Provider:** `id` (`claude`, `codex`, `grok`, `antigravity`), `name`, optional `plan`, `enabled` (bool), `health` (`ok`, `stale`, `needs_auth`, `missing_client`, `provider_error`, `no_data`), `stale` (bool), optional `health_message`, optional `fetched_at` (ISO-8601 UTC), optional `age_seconds`, optional `age_label`, `windows` (array).
-- **Window:** `id`, `label`, `kind` (`limit`, `cap` for per-model caps, `share` for Grok product shares), optional `pool` (Antigravity pool name, e.g. `Gemini`, `Claude and GPT`), `percent_used` (number or `null` when unknown or reset since the last update), optional `resets_at` (ISO-8601 UTC), optional `reset_label`, optional `forecast_at` (ISO-8601 UTC), optional `forecast_label`, `near_limit` (bool), and on Grok product shares optional `share_percent` and `share_label`.
+- **Window:** `id`, `label`, `kind` (`limit`, `cap` for per-model caps, `share` for Grok product shares), optional `pool` (Antigravity pool name, e.g. `Gemini`, `Claude and GPT`), `percent_used` (number or `null` when unknown or reset since the last update), optional `resets_at` (ISO-8601 UTC), optional `reset_label`, optional `forecast_at` (ISO-8601 UTC), optional `forecast_label`, `near_limit` (bool), and on Grok product shares optional `share_percent` and `share_label`. On a Grok product share (`kind: "share"`), `percent_used` is that product's part of the total period allowance (e.g. `30` of a `39%`-used allowance), whereas `share_percent` (`76.9`) and `share_label` (`77% of this week’s usage`) are its share of the credits spent so far this period.
 
 ### Agents on the rail
 

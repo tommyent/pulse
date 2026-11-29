@@ -197,16 +197,40 @@ public struct AccountSnapshot: Codable, Identifiable, Sendable {
                         fetchedAt: .now, source: .cliStatus, detail: "\(id.displayName) didn't answer")
     }
 
-    /// The windows to draw. Until its reset, a stale number can only have grown, so it stays, dimmed by the views, its
-    /// near-limit badge included. Past its reset it's known to be wrong, so it becomes unknown instead of still reading 99%.
-    /// The rail rereads this on every refresh pass (`refreshing` is published), so that shows within one poll of the reset.
-    /// A forecast shows only from a fresh reading: a Mac waking from sleep still has its old `.ok` snapshot until a fetch ends.
-    public func shownWindows(now: Date = .now) -> [UsageWindow] {
-        let fresh = health != .stale && now.timeIntervalSince(fetchedAt) <= Self.freshInterval
+    /// True when this reading is stale: Pulse isn't running, the snapshot itself is `.stale`,
+    /// the reading is older than `freshInterval` (10 min), or it was fetched before the running Pulse launched.
+    public func isStale(now: Date = .now, pulseRunning: Bool = true, launchedAt: Date? = nil) -> Bool {
+        if !pulseRunning || health == .stale { return true }
+        if now.timeIntervalSince(fetchedAt) > Self.freshInterval { return true }
+        if let launchedAt, fetchedAt < launchedAt { return true }
+        return false
+    }
+
+    /// The snapshot as presented at `now` by both Pulse's cards and `pulse usage`: an `.ok` reading that is
+    /// stale (past `freshInterval`, predates the running Pulse's launch, or read while Pulse is stopped)
+    /// becomes `.stale`. Non-`.ok` errors such as `.needsAuth` stay as they are.
+    public func displaySnapshot(now: Date = .now, pulseRunning: Bool = true, launchedAt: Date? = nil) -> AccountSnapshot {
+        var shown = self
+        if shown.health == .ok, isStale(now: now, pulseRunning: pulseRunning, launchedAt: launchedAt) {
+            shown.health = .stale
+        }
+        return shown
+    }
+
+    /// The windows to draw and report at `now`. One rule shared by the app's rings/cards and `pulse usage`:
+    /// - A forecast shows only from a fresh `.ok` reading (not stale, <= 10 min old, and from the current run).
+    /// - Any window whose reset time has passed (`resetsAt <= now`) clears `percentUsed` and `forecast`,
+    ///   so an elapsed limit never reads as current or near its limit.
+    /// Until its reset, a stale number can only have grown, so it stays (dimmed by the views), near-limit badge included.
+    public func shownWindows(now: Date = .now, pulseRunning: Bool = true, launchedAt: Date? = nil) -> [UsageWindow] {
+        let fresh = !isStale(now: now, pulseRunning: pulseRunning, launchedAt: launchedAt) && health == .ok
         return windows.map { w in
             var shown = w
             if !fresh { shown.forecast = nil }
-            if health == .stale, let reset = w.resetsAt, reset <= now { shown.percentUsed = nil }
+            if let reset = w.resetsAt, reset <= now {
+                shown.percentUsed = nil
+                shown.forecast = nil
+            }
             return shown
         }
     }

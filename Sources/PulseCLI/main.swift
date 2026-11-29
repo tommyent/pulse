@@ -5,10 +5,12 @@ import MachO
 import PulseCore
 #endif
 
-private func pulseIsRunning() -> Bool {
-    NSRunningApplication
+private func runningPulse() -> (running: Bool, launchedAt: Date?) {
+    let apps = NSRunningApplication
         .runningApplications(withBundleIdentifier: PulseStorage.bundleIdentifier)
-        .contains { !$0.isTerminated }
+        .filter { !$0.isTerminated }
+    guard !apps.isEmpty else { return (false, nil) }
+    return (true, apps.compactMap(\.launchDate).max())
 }
 
 private func executableURL() -> URL? {
@@ -35,9 +37,11 @@ private func cliVersion() -> String {
     return "pulse (development build)"
 }
 
+let pulseState = runningPulse()
 let result = UsageCommand.run(
     arguments: Array(CommandLine.arguments.dropFirst()),
-    pulseRunning: pulseIsRunning,
+    pulseRunning: { pulseState.running },
+    pulseLaunchedAt: { pulseState.launchedAt },
     version: cliVersion()
 )
 if !result.stdout.isEmpty {

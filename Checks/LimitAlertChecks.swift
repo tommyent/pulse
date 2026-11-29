@@ -1,4 +1,4 @@
-// Run: swiftc Sources/Pulse/Models.swift Checks/LimitAlertChecks.swift -o /tmp/pulse-limit-check && /tmp/pulse-limit-check
+// Run: swiftc Sources/PulseCore/Models.swift Checks/LimitAlertChecks.swift -o /tmp/pulse-limit-check && /tmp/pulse-limit-check
 import Foundation
 
 @main
@@ -54,7 +54,8 @@ enum LimitAlertChecks {
                "past its reset a stale number is unknown, and no longer near a limit")
         assert(shown(.stale, reset, at: reset).percentUsed == nil, "the reset moment itself counts as past")
         assert(shown(.stale, nil, at: after).percentUsed == 99, "with no reset time there's nothing to prove it wrong")
-        assert(shown(.ok, reset, at: after).percentUsed == 99, "a live number is the provider's own, even just past its reset")
+        assert(shown(.ok, reset, at: after).percentUsed == nil && !shown(.ok, reset, at: after).isNearLimit,
+               "past its reset, a live window clears its old percentage too instead of showing 99% as current")
 
         // a fetch that ran out of time goes down the failed-fetch path: stale numbers stay, with its reason
         let none = AccountSnapshot.noAnswer(.claude)

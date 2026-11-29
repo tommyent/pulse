@@ -247,6 +247,7 @@ public struct UsageReport: Codable, Equatable, Sendable {
         snapshots: [AccountID: AccountSnapshot]?,
         prefs: AccountPrefs = .defaults,
         pulseRunning: Bool,
+        launchedAt: Date? = nil,
         now: Date = .now,
         includeDisabled: Bool = false,
         filter: [AccountID]? = nil
@@ -286,7 +287,7 @@ public struct UsageReport: Codable, Equatable, Sendable {
                     windows: []
                 )
             }
-            return buildProvider(snap, enabled: isEnabled, pulseRunning: pulseRunning, now: now)
+            return buildProvider(snap, enabled: isEnabled, pulseRunning: pulseRunning, launchedAt: launchedAt, now: now)
         }
 
         let notice: String? = pulseRunning ? nil : "Pulse is not running; showing last saved readings."
@@ -296,20 +297,15 @@ public struct UsageReport: Codable, Equatable, Sendable {
     }
 
     private static func buildProvider(_ snap: AccountSnapshot, enabled: Bool,
-                                      pulseRunning: Bool, now: Date) -> Provider {
+                                      pulseRunning: Bool, launchedAt: Date?, now: Date) -> Provider {
         let elapsed = now.timeIntervalSince(snap.fetchedAt)
         let ageSeconds = max(0, Int(elapsed.rounded()))
-        let tooOld = elapsed > AccountSnapshot.freshInterval
 
-        // Mirror AppState.init(): when Pulse isn't running (or an .ok reading passed the 10-minute
-        // freshness window), treat an .ok snapshot as stale so shownWindows drops forecasts and blanks
-        // windows that have already passed their reset time. Preserve non-.ok errors (e.g. needsAuth).
-        var effective = snap
-        if effective.health == .ok, (!pulseRunning || tooOld) {
-            effective.health = .stale
-        }
+        // Share the exact freshness, relaunch and elapsed-reset rules with Pulse's cards and rings.
+        let effective = snap.displaySnapshot(now: now, pulseRunning: pulseRunning, launchedAt: launchedAt)
+        let shown = snap.shownWindows(now: now, pulseRunning: pulseRunning, launchedAt: launchedAt)
+        let isStale = snap.isStale(now: now, pulseRunning: pulseRunning, launchedAt: launchedAt)
 
-        let shown = effective.shownWindows(now: now)
         let creditTotal = shown.first { $0.id == "period_all" }
         var outWindows: [Window] = []
         for poolWindows in shown.pools {
@@ -328,7 +324,6 @@ public struct UsageReport: Codable, Equatable, Sendable {
 
         let plan = snap.planLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let health = ProviderHealth(effective.health)
-        let isStale = !pulseRunning || health == .stale || tooOld
         let message = effective.healthMessage(at: now).map(plainSpaces)
 
         return Provider(
@@ -438,21 +433,23 @@ public struct UsageReport: Codable, Equatable, Sendable {
                 }
 
                 if !shares.isEmpty {
-                    let nonZero = shares.filter { ($0.percentUsed ?? 0) > 0 && $0.shareLabel != nil }
-                    if !nonZero.isEmpty {
-                        let suffix = nonZero.first?.shareLabel.flatMap { label -> String? in
+                    let total = nonShares.first { $0.id == "period_all" }
+                    if total?.percentUsed == 0, shares.allSatisfy({ $0.percentUsed == 0 }) {
+                        lines.append("\(indent)Usage by product: No usage this period")
+                    } else {
+                        let suffix = shares.compactMap(\.shareLabel).first.flatMap { label -> String? in
                             guard let space = label.firstIndex(of: " ") else { return nil }
                             return String(label[label.index(after: space)...])
                         }
-                        let parts = nonZero.compactMap { share -> String? in
-                            guard let label = share.shareLabel else { return nil }
-                            let pct = label.split(separator: " ", maxSplits: 1).first.map(String.init) ?? label
-                            return "\(share.label) \(pct)"
+                        let parts = shares.map { share -> String in
+                            if let label = share.shareLabel {
+                                let pct = label.split(separator: " ", maxSplits: 1).first.map(String.init) ?? label
+                                return "\(share.label) \(pct)"
+                            }
+                            return "\(share.label) Unavailable"
                         }
-                        if !parts.isEmpty {
-                            let tail = suffix.map { " (\($0))" } ?? ""
-                            lines.append("\(indent)Usage by product: \(parts.joined(separator: ", "))\(tail)")
-                        }
+                        let tail = suffix.map { " (\($0))" } ?? ""
+                        lines.append("\(indent)Usage by product: \(parts.joined(separator: ", "))\(tail)")
                     }
                 }
             }
@@ -608,6 +605,7 @@ public enum UsageCommand {
         arguments: [String],
         dataDirectory: URL = PulseStorage.directory,
         pulseRunning: () -> Bool,
+        pulseLaunchedAt: () -> Date? = { nil },
         now: Date = .now,
         version: String = "pulse"
     ) -> Output {
@@ -632,6 +630,7 @@ public enum UsageCommand {
                 arguments: Array(arguments.dropFirst()),
                 dataDirectory: dataDirectory,
                 pulseRunning: pulseRunning,
+                pulseLaunchedAt: pulseLaunchedAt,
                 now: now
             )
         default:
@@ -643,6 +642,7 @@ public enum UsageCommand {
         arguments: [String],
         dataDirectory: URL,
         pulseRunning: () -> Bool,
+        pulseLaunchedAt: () -> Date?,
         now: Date
     ) -> Output {
         var json = false
@@ -670,6 +670,7 @@ public enum UsageCommand {
         }
 
         let running = pulseRunning()
+        let launchedAt = running ? pulseLaunchedAt() : nil
         let snapshotsURL = dataDirectory.appending(path: "snapshots.json")
         let stateURL = dataDirectory.appending(path: "state.json")
         let prefs = UsageReport.AccountPrefs.load(from: stateURL)
@@ -680,18 +681,20 @@ public enum UsageCommand {
                 snapshots: snapshots,
                 prefs: prefs,
                 pulseRunning: running,
+                launchedAt: launchedAt,
                 now: now,
                 includeDisabled: includeDisabled,
                 filter: filter.isEmpty ? nil : filter
             )
-            let exitCode: Int32 = snapshots.isEmpty ? 1 : 0
-            return format(report, json: json, exitCode: exitCode)
+            let hasReading = report.providers.contains { $0.health != .noData }
+            return format(report, json: json, exitCode: hasReading ? 0 : 1)
 
         case .missing:
             let report = UsageReport.build(
                 snapshots: nil,
                 prefs: prefs,
                 pulseRunning: running,
+                launchedAt: launchedAt,
                 now: now,
                 includeDisabled: includeDisabled,
                 filter: filter.isEmpty ? nil : filter

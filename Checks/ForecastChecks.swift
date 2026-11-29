@@ -1,4 +1,4 @@
-// Run: swiftc Sources/Pulse/Models.swift Checks/ForecastChecks.swift -o /tmp/pulse-forecast-check && /tmp/pulse-forecast-check -AppleLocale en_US
+// Run: swiftc Sources/PulseCore/Models.swift Checks/ForecastChecks.swift -o /tmp/pulse-forecast-check && /tmp/pulse-forecast-check -AppleLocale en_US
 // Also: TZ=Asia/Kolkata /tmp/pulse-forecast-check -AppleLocale en_GB   (a 24-hour clock, in a zone whose hours fall on UTC's half hours)
 import Foundation
 

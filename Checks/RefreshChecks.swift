@@ -1,4 +1,4 @@
-// Run: swiftc Sources/Pulse/Models.swift Checks/RefreshChecks.swift -o /tmp/pulse-refresh-check && /tmp/pulse-refresh-check
+// Run: swiftc Sources/PulseCore/Models.swift Checks/RefreshChecks.swift -o /tmp/pulse-refresh-check && /tmp/pulse-refresh-check
 import Foundation
 
 /// Stands in for the providers: counts each start, and holds a provider's fetches until released, ignoring cancellation

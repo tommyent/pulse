@@ -317,11 +317,16 @@ final class AppState: ObservableObject {
                     } else {
                         snapshots[snap.id] = snap.keepingHistory(of: snapshots[snap.id])
                     }
+                    saveSnapshots()   // save as each provider lands so `pulse usage` matches the cards mid-refresh
                     announceNearLimit(snap)
                 }
             }
         } while refreshRequested
         refreshing = false
+        saveSnapshots()
+    }
+
+    private func saveSnapshots() {
         try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
         try? JSONEncoder().encode(snapshots).write(to: Self.snapshotsURL, options: .atomic)
     }
