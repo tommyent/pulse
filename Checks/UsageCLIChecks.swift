@@ -1,6 +1,5 @@
 // Run from the project: swiftc Sources/PulseCore/*.swift Checks/UsageCLIChecks.swift -o /tmp/pulse-usage-cli-check && /tmp/pulse-usage-cli-check -AppleLocale en_US
 import Foundation
-import Darwin
 
 @main
 enum UsageCLIChecks {
@@ -21,25 +20,6 @@ enum UsageCLIChecks {
     static func writeState(_ object: [String: Any], to dir: URL) throws {
         let data = try JSONSerialization.data(withJSONObject: object)
         try data.write(to: dir.appending(path: "state.json"), options: .atomic)
-    }
-
-    @discardableResult
-    static func makeAppBundle(at bundleURL: URL, bundleID: String?, withHelper: Bool = true) throws -> URL {
-        let fm = FileManager.default
-        let contents = bundleURL.appending(path: "Contents")
-        let helpers = contents.appending(path: "Helpers")
-        try fm.createDirectory(at: helpers, withIntermediateDirectories: true)
-        if let bundleID {
-            let plist: [String: Any] = ["CFBundleIdentifier": bundleID, "CFBundleShortVersionString": "0.5.0"]
-            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-            try data.write(to: contents.appending(path: "Info.plist"), options: .atomic)
-        }
-        let helper = helpers.appending(path: "pulse")
-        if withHelper {
-            try Data("#!/bin/sh\necho ok\n".utf8).write(to: helper)
-            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
-        }
-        return helper
     }
 
     static func liveFixtureChecks() throws {
@@ -619,282 +599,33 @@ enum UsageCLIChecks {
         print("Usage CLI argument checks passed")
     }
 
-    static func installChecks() throws {
+    static func commandPathChecks() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let fm = FileManager.default
-        let appURL = dir.appending(path: "Apps/Pulse.app")
-        let appHelper = appURL.appending(path: "Contents/Helpers/pulse")
-        let binDir = dir.appending(path: "home/.local/bin")
-        let linkURL = binDir.appending(path: "pulse")
-        let recordURL = dir.appending(path: "support/cli-link")
-        let installer = PulseCLIInstall(bundledURL: appHelper, installURL: linkURL, recordURL: recordURL)
+        let standardApp = URL(fileURLWithPath: "/Applications/Pulse.app")
+        let standardPath = UsageCommand.bundledPath(bundleURL: standardApp, executableURL: nil)
+        assert(standardPath == "/Applications/Pulse.app/Contents/Helpers/pulse", standardPath)
+        assert(UsageCommand.quotedJSONCommand(path: standardPath) == "\"/Applications/Pulse.app/Contents/Helpers/pulse\" usage --json")
 
-        // 1. Bundled binary missing.
-        assert(installer.status() == .bundledMissing && !installer.canInstall)
-        do { try installer.install(); assertionFailure("expected bundledMissing") } catch PulseCLIInstall.InstallError.bundledMissing {}
+        let spacedApp = URL(fileURLWithPath: "/Applications/My Apps/Pulse Beta.app")
+        let spacedPath = UsageCommand.bundledPath(bundleURL: spacedApp, executableURL: nil)
+        assert(spacedPath == "/Applications/My Apps/Pulse Beta.app/Contents/Helpers/pulse", spacedPath)
+        assert(UsageCommand.quotedJSONCommand(path: spacedPath) == "\"/Applications/My Apps/Pulse Beta.app/Contents/Helpers/pulse\" usage --json")
 
-        // Create real Pulse.app bundle with CFBundleIdentifier == io.github.tommyent.pulse.
-        try makeAppBundle(at: appURL, bundleID: PulseStorage.bundleIdentifier)
+        // Bare SwiftPM dev build falls back to sibling PulseCLI when executable.
+        let devDir = dir.appending(path: "debug")
+        try FileManager.default.createDirectory(at: devDir, withIntermediateDirectories: true)
+        let devExe = devDir.appending(path: "Pulse")
+        let devCLI = devDir.appending(path: "PulseCLI")
+        try Data("#!/bin/sh\n".utf8).write(to: devCLI)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: devCLI.path)
+        assert(UsageCommand.bundledPath(bundleURL: devDir, executableURL: devExe) == devCLI.path)
 
-        // 2. Fresh install creates missing parent dir and symlink, idempotent, then remove cleans up.
-        assert(installer.status() == .notInstalled && installer.canInstall)
-        try installer.install()
-        assert(installer.status() == .installed)
-        try installer.install()   // idempotent
-        assert(installer.status() == .installed)
-        try installer.remove()
-        assert(installer.status() == .notInstalled)
-        try installer.remove()    // idempotent
-
-        // 3. Hand-made symlink to the real Pulse helper (no record file) is recognized and removable.
-        assert(!fm.fileExists(atPath: recordURL.path))
-        assert(symlink(appHelper.path, linkURL.path) == 0)
-        assert(installer.status() == .installed)
-        try installer.remove()
-        assert(installer.status() == .notInstalled)
-
-        // 4. Another real Pulse.app bundle (CFBundleIdentifier == io.github.tommyent.pulse) can be updated or removed.
-        let otherAppURL = dir.appending(path: "Old/Pulse Beta.app")
-        let otherHelper = try makeAppBundle(at: otherAppURL, bundleID: PulseStorage.bundleIdentifier)
-        assert(symlink(otherHelper.path, linkURL.path) == 0)
-        assert(installer.status() == .linkedToOtherPulse(target: otherHelper.path, broken: false))
-        try installer.install()
-        assert(installer.status() == .installed)
-        try installer.remove()
-
-        // 5. After Pulse installs a link and the app later moves away (broken symlink), Update Link is offered.
-        let movableApp = dir.appending(path: "DownloadsCopy/Pulse.app")
-        let movableHelper = try makeAppBundle(at: movableApp, bundleID: PulseStorage.bundleIdentifier)
-        let oldInstaller = PulseCLIInstall(bundledURL: movableHelper, installURL: linkURL, recordURL: recordURL)
-        try oldInstaller.install()
-        assert(oldInstaller.status() == .installed)
-        let movedApp = dir.appending(path: "Applications/Pulse.app")
-        try fm.createDirectory(at: movedApp.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fm.moveItem(at: movableApp, to: movedApp)
-        let movedInstaller = PulseCLIInstall(bundledURL: movedApp.appending(path: "Contents/Helpers/pulse"),
-                                             installURL: linkURL, recordURL: recordURL)
-        assert(movedInstaller.status() == .linkedToOtherPulse(target: movableHelper.path, broken: true))
-        assert(movedInstaller.canInstall)
-        try movedInstaller.install()
-        assert(movedInstaller.status() == .installed)
-        try movedInstaller.remove()
-
-        // 6. NotPulse.app/Contents/Helpers/pulse (different bundle ID, no Info.plist, or dangling) MUST be treated as conflict.
-        let notPulseWithID = try makeAppBundle(at: dir.appending(path: "Other/NotPulse.app"), bundleID: "com.example.notpulse")
-        assert(symlink(notPulseWithID.path, linkURL.path) == 0)
-        if case .conflict = installer.status() {} else { assertionFailure("NotPulse.app with other bundle ID must conflict") }
-        do { try installer.install(); assertionFailure("must not replace NotPulse.app link") } catch PulseCLIInstall.InstallError.conflict {}
-        do { try installer.remove(); assertionFailure("must not remove NotPulse.app link") } catch PulseCLIInstall.InstallError.conflict {}
-        let keptNotPulse = try fm.destinationOfSymbolicLink(atPath: linkURL.path)
-        assert(keptNotPulse == notPulseWithID.path)
-        try fm.removeItem(at: linkURL)
-
-        let notPulseNoPlist = try makeAppBundle(at: dir.appending(path: "NoPlist/NotPulse.app"), bundleID: nil)
-        assert(symlink(notPulseNoPlist.path, linkURL.path) == 0)
-        if case .conflict = installer.status() {} else { assertionFailure("NotPulse.app without Info.plist must conflict") }
-        do { try installer.install(); assertionFailure("must not replace link without Info.plist") } catch PulseCLIInstall.InstallError.conflict {}
-        do { try installer.remove(); assertionFailure("must not remove link without Info.plist") } catch PulseCLIInstall.InstallError.conflict {}
-        try fm.removeItem(at: linkURL)
-
-        // Hand-made dangling link to NotPulse.app (never recorded by Pulse) -> conflict.
-        let goneNotPulse = dir.appending(path: "Gone/NotPulse.app/Contents/Helpers/pulse")
-        assert(symlink(goneNotPulse.path, linkURL.path) == 0)
-        if case .conflict = installer.status() {} else { assertionFailure("unrecorded dangling link must conflict") }
-        do { try installer.install(); assertionFailure("must not replace unrecorded dangling link") } catch PulseCLIInstall.InstallError.conflict {}
-        do { try installer.remove(); assertionFailure("must not remove unrecorded dangling link") } catch PulseCLIInstall.InstallError.conflict {}
-        try fm.removeItem(at: linkURL)
-
-        // 7. Transient locations: App Translocation path and read-only / disk-image volume disable Install.
-        let translocatedApp = dir.appending(path: "AppTranslocation/11111111-2222-3333-4444-555555555555/d/Pulse.app")
-        let translocatedHelper = try makeAppBundle(at: translocatedApp, bundleID: PulseStorage.bundleIdentifier)
-        let translocatedInstaller = PulseCLIInstall(bundledURL: translocatedHelper, installURL: linkURL, recordURL: recordURL)
-        assert(translocatedInstaller.isTransient && !translocatedInstaller.canInstall)
-        assert(translocatedInstaller.status() == .transientLocation)
-        do {
-            try translocatedInstaller.install()
-            assertionFailure("translocated app must refuse Install")
-        } catch PulseCLIInstall.InstallError.transientLocation(let msg) {
-            assert(msg == PulseCLIInstall.moveToApplicationsMessage)
-        }
-
-        let dmgInstaller = PulseCLIInstall(bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
-                                           isTransientLocation: { _ in true })
-        assert(dmgInstaller.isTransient && !dmgInstaller.canInstall && dmgInstaller.status() == .transientLocation)
-        do { try dmgInstaller.install(); assertionFailure("disk image / read-only volume must refuse Install") }
-        catch PulseCLIInstall.InstallError.transientLocation {}
-        // Even if linked to another Pulse copy, transient install refuses to update the link to the transient path.
-        assert(symlink(otherHelper.path, linkURL.path) == 0)
-        assert(dmgInstaller.status() == .linkedToOtherPulse(target: otherHelper.path, broken: false) && !dmgInstaller.canInstall)
-        do { try dmgInstaller.install(); assertionFailure("transient app must not update existing link") }
-        catch PulseCLIInstall.InstallError.transientLocation {}
-        let unchangedAfterTransient = try fm.destinationOfSymbolicLink(atPath: linkURL.path)
-        assert(unchangedAfterTransient == otherHelper.path)
-        try fm.removeItem(at: linkURL)
-
-        // 8. Conflict with regular file: never overwritten or deleted.
-        try Data("someone else's tool".utf8).write(to: linkURL)
-        if case .conflict = installer.status() {} else { assertionFailure("expected conflict for regular file") }
-        do { try installer.install(); assertionFailure("must not overwrite regular file") } catch PulseCLIInstall.InstallError.conflict {}
-        do { try installer.remove(); assertionFailure("must not remove regular file") } catch PulseCLIInstall.InstallError.conflict {}
-        let untouchedFile = try String(contentsOf: linkURL, encoding: .utf8)
-        assert(untouchedFile == "someone else's tool")
-        try fm.removeItem(at: linkURL)
-
-        // 9. Conflict with unrelated symlink: never overwritten or deleted.
-        assert(symlink("/usr/bin/true", linkURL.path) == 0)
-        if case .conflict = installer.status() {} else { assertionFailure("expected conflict for unrelated symlink") }
-        do { try installer.install(); assertionFailure("must not overwrite unrelated symlink") } catch PulseCLIInstall.InstallError.conflict {}
-        do { try installer.remove(); assertionFailure("must not remove unrelated symlink") } catch PulseCLIInstall.InstallError.conflict {}
-        let untouchedLink = try fm.destinationOfSymbolicLink(atPath: linkURL.path)
-        assert(untouchedLink == "/usr/bin/true")
-        try fm.removeItem(at: linkURL)
-
-        // 10. Parent path is a regular file: fails cleanly without clobbering it.
-        let blockedParent = dir.appending(path: "not-a-dir")
-        try Data("keep".utf8).write(to: blockedParent)
-        let blockedInstaller = PulseCLIInstall(bundledURL: appHelper, installURL: blockedParent.appending(path: "pulse"), recordURL: recordURL)
-        if case .conflict = blockedInstaller.status() {} else { assertionFailure("expected conflict when parent is file") }
-        do { try blockedInstaller.install(); assertionFailure("expected parentNotDirectory") } catch PulseCLIInstall.InstallError.parentNotDirectory {}
-        let untouchedParent = try String(contentsOf: blockedParent, encoding: .utf8)
-        assert(untouchedParent == "keep")
-
-        // 11. Conflicting non-empty folder (and symlink) at recordURL must survive Install and Remove untouched.
-        func readText(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
-        func binEntries() throws -> [String] { try fm.contentsOfDirectory(atPath: binDir.path).sorted() }
-
-        let folderRecord = dir.appending(path: "record-conflict-dir")
-        let folderMarker = folderRecord.appending(path: "marker.txt")
-        try fm.createDirectory(at: folderRecord, withIntermediateDirectories: true)
-        try Data("must survive".utf8).write(to: folderMarker)
-        let folderRecInstaller = PulseCLIInstall(bundledURL: appHelper, installURL: linkURL, recordURL: folderRecord)
-        try folderRecInstaller.install()
-        assert(folderRecInstaller.status() == .installed)
-        let afterInstallMarker = try readText(folderMarker)
-        assert(afterInstallMarker == "must survive", "Install must leave folder at recordURL untouched")
-        try folderRecInstaller.remove()
-        assert(folderRecInstaller.status() == .notInstalled)
-        let afterRemoveMarker = try readText(folderMarker)
-        assert(afterRemoveMarker == "must survive", "Remove must leave folder at recordURL untouched")
-        try folderRecInstaller.remove()   // Remove when notInstalled must also leave folder untouched
-        let afterSecondRemoveMarker = try readText(folderMarker)
-        assert(afterSecondRemoveMarker == "must survive")
-
-        let externalFile = dir.appending(path: "external-target.txt")
-        try Data("do not touch".utf8).write(to: externalFile)
-        let symlinkRecord = dir.appending(path: "record-symlink")
-        assert(symlink(externalFile.path, symlinkRecord.path) == 0)
-        let symlinkRecInstaller = PulseCLIInstall(bundledURL: appHelper, installURL: linkURL, recordURL: symlinkRecord)
-        try symlinkRecInstaller.install()
-        try symlinkRecInstaller.remove()
-        let keptRecordLink = try fm.destinationOfSymbolicLink(atPath: symlinkRecord.path)
-        let keptExternal = try readText(externalFile)
-        assert(keptRecordLink == externalFile.path && keptExternal == "do not touch",
-               "symlink at recordURL and its target must survive Install and Remove")
-
-        // 12. Update Link swap-back race (RENAME_SWAP): foreign file, directory or symlink injected before swap is restored.
-        // 12a. Foreign regular file swapped in before RENAME_SWAP.
-        assert(symlink(otherHelper.path, linkURL.path) == 0)
-        let swapFileInstaller = PulseCLIInstall(
-            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
-            hooks: .init(beforeSwap: {
-                _ = unlink(linkURL.path)
-                try? Data("foreign tool".utf8).write(to: linkURL)
-            })
-        )
-        do { try swapFileInstaller.install(); assertionFailure("expected conflict on swapped foreign file") }
-        catch PulseCLIInstall.InstallError.conflict {}
-        let restoredFile = try readText(linkURL)
-        let afterSwapFile = try binEntries()
-        assert(restoredFile == "foreign tool", "foreign file must be restored by swap-back")
-        assert(afterSwapFile == ["pulse"], "no temp link left behind: \(afterSwapFile)")
-        try fm.removeItem(at: linkURL)
-
-        // 12b. Foreign non-empty directory swapped in before RENAME_SWAP.
-        assert(symlink(otherHelper.path, linkURL.path) == 0)
-        let swapDirInstaller = PulseCLIInstall(
-            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
-            hooks: .init(beforeSwap: {
-                _ = unlink(linkURL.path)
-                try? FileManager.default.createDirectory(at: linkURL, withIntermediateDirectories: true)
-                try? Data("inside dir".utf8).write(to: linkURL.appending(path: "inside.txt"))
-            })
-        )
-        do { try swapDirInstaller.install(); assertionFailure("expected conflict on swapped foreign directory") }
-        catch PulseCLIInstall.InstallError.conflict {}
-        let restoredInside = try readText(linkURL.appending(path: "inside.txt"))
-        let afterSwapDir = try binEntries()
-        assert(restoredInside == "inside dir", "foreign directory and contents must be restored by swap-back")
-        assert(afterSwapDir == ["pulse"], "no temp link left behind: \(afterSwapDir)")
-        try fm.removeItem(at: linkURL)
-
-        // 12c. Foreign symlink swapped in before RENAME_SWAP.
-        assert(symlink(otherHelper.path, linkURL.path) == 0)
-        let swapLinkInstaller = PulseCLIInstall(
-            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
-            hooks: .init(beforeSwap: {
-                _ = unlink(linkURL.path)
-                _ = symlink("/usr/bin/true", linkURL.path)
-            })
-        )
-        do { try swapLinkInstaller.install(); assertionFailure("expected conflict on swapped foreign symlink") }
-        catch PulseCLIInstall.InstallError.conflict {}
-        let restoredLink = try fm.destinationOfSymbolicLink(atPath: linkURL.path)
-        let afterSwapLink = try binEntries()
-        assert(restoredLink == "/usr/bin/true", "foreign symlink must be restored by swap-back")
-        assert(afterSwapLink == ["pulse"])
-        try fm.removeItem(at: linkURL)
-
-        // 13. Remove rename-back race (RENAME_EXCL): foreign entry injected before rename-aside is restored without destruction.
-        // 13a. Clean rename-back.
-        try installer.install()
-        assert(installer.status() == .installed)
-        let removeRaceInstaller = PulseCLIInstall(
-            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
-            hooks: .init(beforeRemoveAside: {
-                _ = unlink(linkURL.path)
-                try? Data("foreign-v1".utf8).write(to: linkURL)
-            })
-        )
-        do { try removeRaceInstaller.remove(); assertionFailure("expected conflict on raced foreign file during Remove") }
-        catch PulseCLIInstall.InstallError.conflict {}
-        let restoredRemoveFile = try readText(linkURL)
-        let afterRemoveRace = try binEntries()
-        assert(restoredRemoveFile == "foreign-v1", "foreign file must be renamed back to installURL")
-        assert(afterRemoveRace == ["pulse"], "no temp file left behind: \(afterRemoveRace)")
-        assert(fm.fileExists(atPath: recordURL.path), "record must not be cleared on failed Remove")
-        try fm.removeItem(at: linkURL)
-
-        // 13b. Rename-back collision: a second entry appears at installURL before rename-back (RENAME_EXCL preserves both).
-        try installer.install()
-        var collisionError = ""
-        let removeCollisionInstaller = PulseCLIInstall(
-            bundledURL: appHelper, installURL: linkURL, recordURL: recordURL,
-            hooks: .init(
-                beforeRemoveAside: {
-                    _ = unlink(linkURL.path)
-                    try? Data("foreign-v1".utf8).write(to: linkURL)
-                },
-                beforeRemoveRestore: {
-                    try? Data("foreign-v2".utf8).write(to: linkURL)
-                }
-            )
-        )
-        do { try removeCollisionInstaller.remove(); assertionFailure("expected conflict on rename-back collision") }
-        catch PulseCLIInstall.InstallError.conflict(let message) { collisionError = message }
-        let newerAtDest = try readText(linkURL)
-        assert(newerAtDest == "foreign-v2", "RENAME_EXCL must never overwrite newer entry at installURL")
-        let allAfterCollision = try binEntries()
-        let leftovers = allAfterCollision.filter { $0.hasPrefix(".pulse-remove-") }
-        assert(leftovers.count == 1, "displaced foreign entry must stay preserved under temp name: \(allAfterCollision)")
-        let preservedPath = binDir.appending(path: leftovers[0])
-        let preservedContent = try readText(preservedPath)
-        assert(preservedContent == "foreign-v1", "displaced entry contents must be preserved intact")
-        assert(collisionError.contains(leftovers[0]), "error message must report preserved temp path: \(collisionError)")
-        try fm.removeItem(at: linkURL)
-        try fm.removeItem(at: preservedPath)
-        print("Usage CLI installer checks passed")
+        // Shell-sensitive characters in double quotes are escaped.
+        let tricky = "/tmp/a\"b\\c$d`e/Pulse.app/Contents/Helpers/pulse"
+        assert(UsageCommand.quotedJSONCommand(path: tricky) == "\"/tmp/a\\\"b\\\\c\\$d\\`e/Pulse.app/Contents/Helpers/pulse\" usage --json")
+        print("Usage CLI command path & quoting checks passed")
     }
 
     static func exampleChecks() throws {
@@ -917,7 +648,7 @@ enum UsageCLIChecks {
         try pulseNotRunningChecks()
         try filterAndExitCodeChecks()
         argumentChecks()
-        try installChecks()
+        try commandPathChecks()
         try exampleChecks()
         print("usage CLI checks passed (\(Locale.current.identifier), \(TimeZone.current.identifier))")
     }

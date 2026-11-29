@@ -575,6 +575,33 @@ public enum UsageCommand {
         }
     }
 
+    /// Full path to the bundled `pulse` executable inside this app bundle
+    /// (`Contents/Helpers/pulse`, or sibling `PulseCLI` for bare SwiftPM builds).
+    public static func bundledPath(
+        bundleURL: URL = Bundle.main.bundleURL,
+        executableURL: URL? = Bundle.main.executableURL
+    ) -> String {
+        let appHelper = bundleURL.appending(path: "Contents/Helpers/pulse")
+        if bundleURL.pathExtension == "app" || FileManager.default.isExecutableFile(atPath: appHelper.path) {
+            return appHelper.path
+        }
+        if let sibling = executableURL?.deletingLastPathComponent().appending(path: "PulseCLI"),
+           FileManager.default.isExecutableFile(atPath: sibling.path) {
+            return sibling.path
+        }
+        return appHelper.path
+    }
+
+    /// Shell-quoted command copied by Settings → Agents: `"<path>" usage --json`.
+    public static func quotedJSONCommand(path: String) -> String {
+        let escaped = path
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "$", with: "\\$")
+            .replacingOccurrences(of: "`", with: "\\`")
+        return "\"\(escaped)\" usage --json"
+    }
+
     public static let topHelp = """
     Usage: pulse <command> [options]
 

@@ -1475,7 +1475,6 @@ private struct SettingsWindowReader: NSViewRepresentable {
     @Published var themeImport: String?
     @Published var soundImport = ""
     @Published var testPush = ""
-    @Published var cliStatus: String?
 }
 
 /// Settings › Appearance's Copy Agent Prompt. After a copy it is green and reads "✓ Copied" for `shown`, and VoiceOver

@@ -35,9 +35,9 @@ Click a picture to see it full size.
 
 [All features →](docs/features.md)
 
-### For coding agents (`pulse usage`)
+### For coding agents
 
-`Pulse.app` bundles a `pulse` command (**Settings → Agents → Usage command** links it at `~/.local/bin/pulse`; add `~/.local/bin` to your shell's `PATH` or run `~/.local/bin/pulse usage` directly) so coding agents can read live limits, per-model caps, Antigravity pools, forecasts and sign-in health from Pulse with `pulse usage` or `pulse usage --json`, with no network calls. [Usage command & JSON format →](docs/features.md#usage-command-pulse-usage)
+Coding agents can run `/Applications/Pulse.app/Contents/Helpers/pulse usage [--json]` straight from inside the app to read live limits, per-model caps, Antigravity pools, forecasts and sign-in health from Pulse with no network calls. If Pulse is somewhere else, **Settings → Agents** shows its path. [Usage command & JSON format →](docs/features.md#usage-command)
 
 ## Install
 

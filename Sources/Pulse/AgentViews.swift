@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 #if canImport(PulseCore)
 import PulseCore
@@ -494,7 +495,7 @@ struct AgentSettingsSection: View {
     let rexFound: Bool
     var shortcut: Binding<HotKeyCombo> = .constant(.agentsDefault)
     var shortcutNote: String? = nil   // why the chosen shortcut isn't working
-    var cliInstall: PulseCLIInstall = .current()
+    var cliPath: String = UsageCommand.bundledPath()
     @State private var sounds: [String] = []
 
     private var onRail: Binding<Bool> {
@@ -502,7 +503,7 @@ struct AgentSettingsSection: View {
     }
 
     var body: some View {
-        UsageCLISettingsSection(installer: cliInstall)
+        UsageCLISettingsSection(commandPath: cliPath)
         Section("On the rail") {
             // the caption is outside the switch: a link in a disabled control couldn't be clicked
             LabeledContent {
@@ -597,86 +598,56 @@ struct AgentSettingsSection: View {
 
 /// Settings → Agents → Usage command. Works with or without Rex.
 struct UsageCLISettingsSection: View {
-    let installer: PulseCLIInstall
-    @ObservedObject private var results = SettingsResults.shared
-    @State private var status: PulseCLIInstall.Status
+    let commandPath: String
+    @State private var copied = false
+    @State private var copies = 0
 
     private static let exampleReport = UsageReport.exampleReport()
-    private static let exampleText = "$ pulse usage\n" + exampleReport.formattedText()
+    private static let exampleText = "$ /Applications/Pulse.app/Contents/Helpers/pulse usage\n" + exampleReport.formattedText()
     private static let exampleJSON = (try? exampleReport.formattedJSON()) ?? ""
 
-    init(installer: PulseCLIInstall = .current()) {
-        self.installer = installer
-        _status = State(initialValue: installer.status())
+    init(commandPath: String = UsageCommand.bundledPath()) {
+        self.commandPath = commandPath
     }
 
-    private var installDisplay: String { PulseCLIInstall.abbreviateHome(installer.installURL.path) }
-    private var installDirDisplay: String { PulseCLIInstall.abbreviateHome(installer.installURL.deletingLastPathComponent().path) }
-    private var bundledDisplay: String { PulseCLIInstall.abbreviateHome(installer.bundledURL.path) }
-
-    private var statusSubtitle: String {
-        switch status {
-        case .installed:
-            "Linked at \(installDisplay)"
-        case .notInstalled:
-            "Not installed. Links pulse into \(installDirDisplay)."
-        case .transientLocation:
-            PulseCLIInstall.moveToApplicationsMessage
-        case .linkedToOtherPulse(let target, let broken):
-            if installer.isTransient {
-                "\(broken ? "Broken link" : "Linked to another copy") at \(installDisplay). \(PulseCLIInstall.moveToApplicationsMessage)"
-            } else if broken {
-                "Broken link at \(installDisplay) (points to \(PulseCLIInstall.abbreviateHome(target)))"
-            } else {
-                "Linked to another copy (\(PulseCLIInstall.abbreviateHome(target)))"
-            }
-        case .conflict(let detail):
-            detail
-        case .bundledMissing:
-            "Bundled command not found in this build."
-        }
-    }
-
-    private var isWarning: Bool {
-        switch status {
-        case .conflict, .transientLocation, .linkedToOtherPulse(_, broken: true): true
-        default: false
-        }
+    private var copyCommand: String {
+        UsageCommand.quotedJSONCommand(path: commandPath)
     }
 
     var body: some View {
         Section("Usage command") {
-            LabeledContent {
-                controls
-            } label: {
-                Text("Command-line tool")
-                Text(statusSubtitle)
-                    .foregroundStyle(isWarning ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.pulseSecondary))
-            }
-            .onAppear { status = installer.status() }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                status = installer.status()
-            }
-
-            LabeledContent("Location") {
-                Text(verbatim: bundledDisplay)
+            HStack(alignment: .center, spacing: 8) {
+                Text(verbatim: commandPath)
                     .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.pulseSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .foregroundStyle(.pulsePrimary)
                     .textSelection(.enabled)
-                    .help(installer.bundledURL.path)
-            }
-
-            if let message = results.cliStatus {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(copyCommand, forType: .string)
+                    copied = true
+                    copies += 1
+                    AccessibilityNotification.Announcement("Copied").post()
+                } label: {
+                    ZStack {
+                        Text("Copied").hidden()
+                        Text(copied ? "Copied" : "Copy")
+                    }
+                }
+                .accessibilityLabel(copied ? "Copied" : "Copy usage command")
+                .help("Copies \(copyCommand)")
+                .task(id: copies) {
+                    guard copies > 0 else { return }
+                    do {
+                        try await Task.sleep(for: CopyPromptButton.shown)
+                        copied = false
+                    } catch {}
+                }
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Links into \(installDirDisplay), which must be on your shell’s PATH to run `pulse usage`; otherwise run `\(installDisplay) usage`. Add `--json` for scripts and agents. Makes no network calls.")
+                Text("Coding agents can run this to check plan usage before starting work.")
                     .font(.callout).foregroundStyle(.pulseSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 exampleBox(Self.exampleText, label: "Example pulse usage output", maxHeight: nil)
@@ -686,36 +657,6 @@ struct UsageCLISettingsSection: View {
                     }
                 }
             }
-        }
-    }
-
-    @ViewBuilder private var controls: some View {
-        switch status {
-        case .notInstalled:
-            Button("Install") { run { try installer.install() } }
-                .accessibilityLabel("Install pulse command in \(installDirDisplay)")
-                .help("Creates a symlink at \(installDisplay) pointing to Pulse’s bundled command")
-        case .installed:
-            Button("Remove") { run { try installer.remove() } }
-                .accessibilityLabel("Remove pulse command from \(installDirDisplay)")
-                .help("Removes the symlink at \(installDisplay)")
-        case .linkedToOtherPulse:
-            HStack(spacing: 8) {
-                if installer.canInstall {
-                    Button("Update Link") { run { try installer.install() } }
-                        .accessibilityLabel("Update \(installDisplay) to point to this copy of Pulse")
-                        .help("Updates \(installDisplay) to point to this copy of Pulse")
-                }
-                Button("Remove") { run { try installer.remove() } }
-                    .accessibilityLabel("Remove pulse command from \(installDirDisplay)")
-                    .help("Removes the symlink at \(installDisplay)")
-            }
-        case .bundledMissing, .transientLocation:
-            Button("Install") {}
-                .disabled(true)
-                .accessibilityLabel("Install pulse command in \(installDirDisplay)")
-        case .conflict:
-            EmptyView()
         }
     }
 
@@ -731,15 +672,5 @@ struct UsageCLISettingsSection: View {
         .padding(10)
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityLabel(label)
-    }
-
-    private func run(_ action: () throws -> Void) {
-        do {
-            try action()
-            results.cliStatus = nil
-        } catch {
-            results.cliStatus = error.localizedDescription
-        }
-        status = installer.status()
     }
 }

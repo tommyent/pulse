@@ -48,23 +48,20 @@ To try the alerts without draining the battery, simulate a charge: `defaults wri
 
 ## Agents
 
-### Usage command (`pulse usage`)
+### Usage command
 
-`Pulse.app` bundles a command-line tool (`Pulse.app/Contents/Helpers/pulse`) so coding agents can read plan usage, forecasts and sign-in health directly from Pulse without making network calls. It works with or without Rex.
-
-Open **Settings → Agents → Usage command** to see where the bundled binary sits, whether it is linked at `~/.local/bin/pulse`, and an example of its output. **Install** creates a symlink at `~/.local/bin/pulse` (creating `~/.local/bin` if needed); `~/.local/bin` must be on your shell's `PATH` to run `pulse` without a path, or you can run `~/.local/bin/pulse usage` directly. Install is disabled while Pulse runs from a temporary location (App Translocation, a read-only volume or a disk image): move Pulse to Applications first. If you move `Pulse.app` later, Settings marks the link as broken and offers **Update Link** (and **Remove**). Pulse only updates or removes links to a Pulse app bundle (`io.github.tommyent.pulse`) or the target it recorded when installing; it never overwrites or deletes other files or links.
+Pulse bundles a command-line tool inside the app (`/Applications/Pulse.app/Contents/Helpers/pulse usage [--json]`) so coding agents can read plan usage, forecasts and sign-in health directly from Pulse without making network calls. It runs straight from inside the app, with or without Rex. If Pulse is somewhere else, open **Settings → Agents → Usage command** to see its path, copy the quoted command, and view example output.
 
 ```sh
-pulse usage                       # short human-readable summary of enabled providers
-~/.local/bin/pulse usage          # direct path if ~/.local/bin isn't on your shell's PATH
-pulse usage --json                # stable JSON for scripts and agents
-pulse usage claude codex          # filter to specific providers (even if disabled)
-pulse usage --all                 # include providers disabled in Settings → Accounts
+/Applications/Pulse.app/Contents/Helpers/pulse usage               # short human-readable summary of enabled providers
+/Applications/Pulse.app/Contents/Helpers/pulse usage --json        # stable JSON for scripts and agents
+/Applications/Pulse.app/Contents/Helpers/pulse usage claude codex  # filter to specific providers (even if disabled)
+/Applications/Pulse.app/Contents/Helpers/pulse usage --all         # include providers disabled in Settings → Accounts
 ```
 
-`pulse usage` reads Pulse's saved snapshots (`~/Library/Application Support/Pulse/snapshots.json`, saved as each provider finishes during a refresh) and account order (`state.json`) through the same model, freshness, elapsed-reset and forecast code that the cards and rings use. Percentages, reset times, per-model caps, Antigravity pools, Grok product shares (including 0% products, `No usage this period` and `Unavailable`), forecasts (`At this rate you hit the limit …`) and sign-in messages match what the cards show for the same moment.
+The command reads Pulse's saved snapshots (`~/Library/Application Support/Pulse/snapshots.json`, saved as each provider finishes during a refresh) and account order (`state.json`) through the same model, freshness, elapsed-reset and forecast code that the cards and rings use. Percentages, reset times, per-model caps, Antigravity pools, Grok product shares (including 0% products, `No usage this period` and `Unavailable`), forecasts (`At this rate you hit the limit …`) and sign-in messages match what the cards show for the same moment.
 
-- **Stale readings, relaunch and Pulse not running:** if Pulse is not running, `pulse usage` says so plainly at the top (and sets `pulse_running: false` and `stale: true` in JSON). As when Pulse relaunches, any previously `ok` reading from before Pulse's launch time, from a stopped Pulse, or older than 10 minutes is shown as `stale`, forecasts are omitted, and any window whose reset time has passed shows no percentage (`Reset since the last update`, `near_limit: false`).
+- **Stale readings, relaunch and Pulse not running:** if Pulse is not running, the command says so plainly at the top (and sets `pulse_running: false` and `stale: true` in JSON). As when Pulse relaunches, any previously `ok` reading from before Pulse's launch time, from a stopped Pulse, or older than 10 minutes is shown as `stale`, forecasts are omitted, and any window whose reset time has passed shows no percentage (`Reset since the last update`, `near_limit: false`).
 - **Exit codes:**
   - `0` — at least one requested provider has a reading (including stale, non-`ok` health, or Pulse-not-running cached readings; check `pulse_running`, `stale`, `age_seconds` and `health`).
   - `1` — none of the requested providers has a reading (no `snapshots.json` yet, no saved reading for the requested or enabled providers, or `snapshots.json` couldn't be read). With `--json`, valid JSON is still written to stdout.
@@ -72,7 +69,7 @@ pulse usage --all                 # include providers disabled in Settings → A
 
 #### `--json` format
 
-`pulse usage --json` prints a UTF-8 JSON object with stable keys (`version: 1`):
+`/Applications/Pulse.app/Contents/Helpers/pulse usage --json` prints a UTF-8 JSON object with stable keys (`version: 1`):
 
 ```json
 {
