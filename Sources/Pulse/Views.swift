@@ -2,6 +2,9 @@ import os
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 private struct ShowsRemainingKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
@@ -1470,6 +1473,7 @@ private struct SettingsWindowReader: NSViewRepresentable {
     @Published var themeImport: String?
     @Published var soundImport = ""
     @Published var testPush = ""
+    @Published var cliStatus: String?
 }
 
 /// Settings › Appearance's Copy Agent Prompt. After a copy it is green and reads "✓ Copied" for `shown`, and VoiceOver

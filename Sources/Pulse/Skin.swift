@@ -1,4 +1,16 @@
 import SwiftUI
+#if canImport(PulseCore)
+import PulseCore
+#endif
+
+extension AccountID {
+    /// Display P3, not sRGB: the same hues as before, deep enough to hold their own next to
+    /// macOS's P3 system colours on wide-gamut displays (sRGB screens clip them to their nearest).
+    /// Classic's colour: the voice tint and the chat use it; rings and bars take their skin's (`PulseSkin.accent`).
+    var accent: Color { PulseSkin.classic.accent(self) }
+    /// A later pool of models on one account (Antigravity's Claude and GPT) has its own colour, so its ring can't pass for the first.
+    func accent(pool: Int) -> Color { PulseSkin.classic.accent(self, pool: pool) }
+}
 
 /// Which of Settings' two theme menus a theme belongs in: the light theme's, the dark theme's, or both ("any": it
 /// draws the same in both modes).

@@ -472,17 +472,22 @@ enum SettingsStateChecks {
         struct Switcher: View {
             @ObservedObject var panes: Panes
             let store: ThemeStore
+            let cliInstall: PulseCLIInstall
             var body: some View {
                 SettingsLayout(selection: $panes.pane) {
                     switch panes.pane {
                     case .appearance: AppearanceSettings(saved: .constant(AppState.Persisted()), themes: store)
+                    case .agents: Form { AgentSettingsSection(settings: .constant(AgentSettings()), rexFound: false, cliInstall: cliInstall) }.formStyle(.grouped)
                     default: Form { BatterySettingsSection(settings: .constant(BatterySettings())) }
                     }
                 }
             }
         }
-        let panes = Panes(), store = ThemeStore(folder: FileManager.default.temporaryDirectory.appending(path: "panes-\(UUID().uuidString)"))
-        let switcher = NSHostingView(rootView: Switcher(panes: panes, store: store))
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "panes-\(UUID().uuidString)")
+        let cliInstall = PulseCLIInstall(bundledURL: scratch.appending(path: "Pulse.app/Contents/Helpers/pulse"),
+                                         installURL: scratch.appending(path: "bin/pulse"))
+        let panes = Panes(), store = ThemeStore(folder: scratch)
+        let switcher = NSHostingView(rootView: Switcher(panes: panes, store: store, cliInstall: cliInstall))
         switcher.frame = NSRect(x: 0, y: 0, width: width, height: 600)
         let switchWindow = NSWindow(contentRect: switcher.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         switchWindow.contentView = switcher
@@ -490,13 +495,14 @@ enum SettingsStateChecks {
         spin()
         results.themeImport = "Imported Ember as ember.json."
         results.testPush = "Sent"
+        results.cliStatus = "Couldn’t create link."
         let originalFrame = switchWindow.frame
-        for pane in [SettingsPane.battery, .appearance, .battery, .appearance] {
+        for pane in [SettingsPane.agents, .battery, .appearance, .agents, .appearance] {
             panes.pane = pane
             spin()
             assert(switchWindow.frame == originalFrame, "changing panes preserves the window frame")
         }
-        assert(results.themeImport == "Imported Ember as ember.json." && results.testPush == "Sent", "results survive pane switches")
+        assert(results.themeImport == "Imported Ember as ember.json." && results.testPush == "Sent" && results.cliStatus == "Couldn’t create link.", "results survive pane switches")
         switchWindow.close()
     }
 

@@ -40,9 +40,12 @@ ditto .build/Pulse.app "$APP"
 
 # Nested code first, inside-out and without --deep, as Sparkle's documentation signs it; then the app.
 FW="$APP/Contents/Frameworks/Sparkle.framework"
+CLI="$APP/Contents/Helpers/pulse"
+[[ -x "$CLI" ]] || fail "missing bundled CLI: $CLI"
 for code in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW"; do
     codesign -f -s "$DEVELOPER_ID" --options runtime --timestamp "$code"
 done
+codesign -f -s "$DEVELOPER_ID" --options runtime --timestamp --identifier io.github.tommyent.pulse.cli "$CLI"
 codesign -f -s "$DEVELOPER_ID" --options runtime --timestamp --entitlements scripts/Pulse.entitlements "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 for f in "$APP" "$APP"/Contents/**/*(.ND); do   # every piece of code, so nothing unsigned by us slips in
@@ -50,6 +53,8 @@ for f in "$APP" "$APP"/Contents/**/*(.ND); do   # every piece of code, so nothin
     INFO="$(codesign -dv "$f" 2>&1)"
     [[ "$INFO" == *"flags=0x10000(runtime)"* && "$INFO" == *"TeamIdentifier=$TEAM"* && "$INFO" == *Timestamp=* ]] \
         || fail "$f: signature lacks the hardened runtime, Team ID $TEAM or a secure timestamp"
+    [[ "$(codesign -d --entitlements - --xml "$f" 2>/dev/null)" != *get-task-allow* ]] \
+        || fail "$f: has the debug entitlement get-task-allow"
 done
 ENTITLEMENTS="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
 [[ "$ENTITLEMENTS" == *com.apple.security.device.audio-input* && "$ENTITLEMENTS" != *get-task-allow* ]] \

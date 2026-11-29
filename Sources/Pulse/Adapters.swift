@@ -3,6 +3,9 @@ import Security
 import WebKit
 import OSLog
 import Synchronization
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 // MARK: - Shared helpers
 

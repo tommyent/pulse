@@ -35,6 +35,10 @@ Click a picture to see it full size.
 
 [All features →](docs/features.md)
 
+### For coding agents (`pulse usage`)
+
+`Pulse.app` bundles a `pulse` command (`Settings → Agents → Usage command` links it into `~/.local/bin/pulse`) so coding agents can read live limits, per-model caps, Antigravity pools, forecasts and sign-in health from Pulse with `pulse usage` or `pulse usage --json`, with no network calls. [Usage command & JSON format →](docs/features.md#usage-command-pulse-usage)
+
 ## Install
 
 1. [Download Pulse](https://github.com/tommyent/pulse/releases/latest) and open the DMG.

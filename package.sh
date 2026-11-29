@@ -20,7 +20,7 @@ swift build -c release "$@"
 BIN_DIR="$(swift build -c release "$@" --show-bin-path)"
 STAGE="$(mktemp -d .build/package.XXXXXX)"
 APP="$STAGE/Pulse.app"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -49,6 +49,8 @@ if [[ -z "${PULSE_RELEASE:-}" ]]; then
 fi
 
 cp "$BIN_DIR/Pulse" "$APP/Contents/MacOS/Pulse"
+cp "$BIN_DIR/PulseCLI" "$APP/Contents/Helpers/pulse"
+chmod 755 "$APP/Contents/Helpers/pulse"
 cp -R "$BIN_DIR/Pulse_Pulse.bundle" "$APP/Contents/Resources/"
 cp Sources/Pulse/Resources/AppIcon.icns "$APP/Contents/Resources/"
 # Sparkle with its symlinks and permissions; its XPC services are for sandboxed apps, so they stay out
@@ -56,8 +58,10 @@ rsync -a --exclude XPCServices "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frame
 codesign -f -s "${CODE_SIGN_IDENTITY:--}" "$APP/Contents/Frameworks/Sparkle.framework"   # resealed without them
 
 ./scripts/stamp-sdk.sh "$APP/Contents/MacOS/Pulse"
+./scripts/stamp-sdk.sh "$APP/Contents/Helpers/pulse"
+codesign -f -s "${CODE_SIGN_IDENTITY:--}" --identifier io.github.tommyent.pulse.cli "$APP/Contents/Helpers/pulse"
 codesign -f -s "${CODE_SIGN_IDENTITY:--}" "$APP"   # the identifier comes from Info.plist
-codesign --verify --strict "$APP"
+codesign --verify --deep --strict "$APP"
 
 # Preserve previous builds for rollback; the stage folder is gone once the bundle is in place.
 if [[ -e .build/Pulse.app ]]; then

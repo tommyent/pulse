@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 struct ThemeFileWarning: View {
     let text: String

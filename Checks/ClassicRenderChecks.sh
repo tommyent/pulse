@@ -14,12 +14,13 @@ mkdir -p "$OUT/base" "$OUT/head-out" "$OUT/base-out"
 git archive "$BASE" Sources | tar -x -C "$OUT/base"
 (cd "$OUT/base" && git apply "$OLDPWD/Checks/ClassicColours.patch")
 SPARKLE="$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64"
-build() {   # sources folder, output binary
+build() {   # output binary, sources folder(s)
+    local out="$1"; shift
     swiftc -F "$SPARKLE" -Xlinker -rpath -Xlinker "$SPARKLE" \
-        $(find "$1" -name "*.swift" ! -name PulseApp.swift) Checks/ClassicRender.swift -o "$2"
+        $(find "$@" -name "*.swift" ! -name PulseApp.swift) Checks/ClassicRender.swift -o "$out"
 }
-build "$OUT/base/Sources/Pulse" "$OUT/base-render"
-build Sources/Pulse "$OUT/head-render"
+build "$OUT/base-render" "$OUT/base/Sources/Pulse"
+build "$OUT/head-render" Sources/PulseCore Sources/Pulse
 "$OUT/base-render" "$PWD/Sources/Pulse" "$OUT/base-out" >/dev/null
 "$OUT/head-render" "$PWD/Sources/Pulse" "$OUT/head-out" >/dev/null
 for look in classic classic-glass; do

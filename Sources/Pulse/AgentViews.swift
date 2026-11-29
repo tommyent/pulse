@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 extension BreakAgent.App {
     var account: AccountID {
@@ -491,6 +494,7 @@ struct AgentSettingsSection: View {
     let rexFound: Bool
     var shortcut: Binding<HotKeyCombo> = .constant(.agentsDefault)
     var shortcutNote: String? = nil   // why the chosen shortcut isn't working
+    var cliInstall: PulseCLIInstall = .current()
     @State private var sounds: [String] = []
 
     private var onRail: Binding<Bool> {
@@ -498,6 +502,7 @@ struct AgentSettingsSection: View {
     }
 
     var body: some View {
+        UsageCLISettingsSection(installer: cliInstall)
         Section("On the rail") {
             // the caption is outside the switch: a link in a disabled control couldn't be clicked
             LabeledContent {
@@ -587,5 +592,147 @@ struct AgentSettingsSection: View {
             }
         }
         .disabled(!rexFound)
+    }
+}
+
+/// Settings → Agents → Usage command. Works with or without Rex.
+struct UsageCLISettingsSection: View {
+    let installer: PulseCLIInstall
+    @ObservedObject private var results = SettingsResults.shared
+    @State private var status: PulseCLIInstall.Status
+
+    private static let exampleReport = UsageReport.exampleReport()
+    private static let exampleText = "$ pulse usage\n" + exampleReport.formattedText()
+    private static let exampleJSON = (try? exampleReport.formattedJSON()) ?? ""
+
+    init(installer: PulseCLIInstall = .current()) {
+        self.installer = installer
+        _status = State(initialValue: installer.status())
+    }
+
+    private var installDisplay: String { PulseCLIInstall.abbreviateHome(installer.installURL.path) }
+    private var installDirDisplay: String { PulseCLIInstall.abbreviateHome(installer.installURL.deletingLastPathComponent().path) }
+    private var bundledDisplay: String { PulseCLIInstall.abbreviateHome(installer.bundledURL.path) }
+
+    private var statusSubtitle: String {
+        switch status {
+        case .installed:
+            "Installed at \(installDisplay)"
+        case .notInstalled:
+            "Not installed. Links pulse into \(installDirDisplay)."
+        case .linkedToOtherPulse(let target, let broken):
+            broken ? "Broken link at \(installDisplay) (points to \(PulseCLIInstall.abbreviateHome(target)))"
+                   : "Linked to another copy (\(PulseCLIInstall.abbreviateHome(target)))"
+        case .conflict(let detail):
+            detail
+        case .bundledMissing:
+            "Bundled command not found in this build."
+        }
+    }
+
+    private var isWarning: Bool {
+        switch status {
+        case .conflict, .linkedToOtherPulse(_, broken: true): true
+        default: false
+        }
+    }
+
+    var body: some View {
+        Section("Usage command") {
+            LabeledContent {
+                controls
+            } label: {
+                Text("Command-line tool")
+                Text(statusSubtitle)
+                    .foregroundStyle(isWarning ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.pulseSecondary))
+            }
+            .onAppear { status = installer.status() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                status = installer.status()
+            }
+
+            LabeledContent("Location") {
+                Text(verbatim: bundledDisplay)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.pulseSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(installer.bundledURL.path)
+            }
+
+            if let message = results.cliStatus {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Coding agents can run `pulse usage` or `pulse usage --json` to read limits, forecasts and sign-in health from Pulse without network calls.")
+                    .font(.callout).foregroundStyle(.pulseSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                exampleBox(Self.exampleText, label: "Example pulse usage output", maxHeight: nil)
+                if !Self.exampleJSON.isEmpty {
+                    SettingsDisclosure(title: "Example --json output") {
+                        exampleBox(Self.exampleJSON, label: "Example pulse usage JSON output", maxHeight: 220)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        switch status {
+        case .notInstalled:
+            Button("Install") { run { try installer.install() } }
+                .accessibilityLabel("Install pulse command in \(installDirDisplay)")
+                .help("Creates a symlink at \(installDisplay) pointing to Pulse’s bundled command")
+        case .installed:
+            Button("Remove") { run { try installer.remove() } }
+                .accessibilityLabel("Remove pulse command from \(installDirDisplay)")
+                .help("Removes the symlink at \(installDisplay)")
+        case .linkedToOtherPulse:
+            HStack(spacing: 8) {
+                if installer.bundledExists {
+                    Button("Update Link") { run { try installer.install() } }
+                        .accessibilityLabel("Update \(installDisplay) to point to this copy of Pulse")
+                        .help("Updates \(installDisplay) to point to this copy of Pulse")
+                }
+                Button("Remove") { run { try installer.remove() } }
+                    .accessibilityLabel("Remove pulse command from \(installDirDisplay)")
+                    .help("Removes the symlink at \(installDisplay)")
+            }
+        case .bundledMissing:
+            Button("Install") {}
+                .disabled(true)
+                .accessibilityLabel("Install pulse command in \(installDirDisplay)")
+        case .conflict:
+            EmptyView()
+        }
+    }
+
+    private func exampleBox(_ text: String, label: String, maxHeight: CGFloat?) -> some View {
+        ScrollView(maxHeight == nil ? .horizontal : [.horizontal, .vertical], showsIndicators: maxHeight != nil) {
+            Text(verbatim: text)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(.pulsePrimary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: true, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: maxHeight, alignment: .topLeading)
+        .padding(10)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityLabel(label)
+    }
+
+    private func run(_ action: () throws -> Void) {
+        do {
+            try action()
+            results.cliStatus = nil
+        } catch {
+            results.cliStatus = error.localizedDescription
+        }
+        status = installer.status()
     }
 }

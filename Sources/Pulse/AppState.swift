@@ -1,6 +1,9 @@
 import CryptoKit
 import SwiftUI
 import os
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "state")
 
@@ -224,11 +227,9 @@ final class AppState: ObservableObject {
     private let fetches = ProviderFetches { await fetchSnapshot($0) }
     private var canSave = true   // false: saving now could erase settings Pulse couldn't read or keep a copy of
 
-    private static let dir = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appending(path: "Pulse")
-    private static let stateURL = dir.appending(path: "state.json")
-    private static let snapshotsURL = dir.appending(path: "snapshots.json")
+    private static let dir = PulseStorage.directory
+    private static let stateURL = PulseStorage.stateURL
+    private static let snapshotsURL = PulseStorage.snapshotsURL
 
     init() {
         let loaded = Persisted.load(from: Self.stateURL)

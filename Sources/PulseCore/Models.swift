@@ -1,9 +1,18 @@
-import SwiftUI
+import Foundation
 
-enum AccountID: String, Codable, CaseIterable, Identifiable {
+public enum PulseStorage {
+    public static let bundleIdentifier = "io.github.tommyent.pulse"
+    public static let directory: URL = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appending(path: "Pulse")
+    public static let stateURL: URL = directory.appending(path: "state.json")
+    public static let snapshotsURL: URL = directory.appending(path: "snapshots.json")
+}
+
+public enum AccountID: String, Codable, CaseIterable, Identifiable, Sendable {
     case claude, codex, grok, antigravity
-    var id: String { rawValue }
-    var displayName: String {
+    public var id: String { rawValue }
+    public var displayName: String {
         switch self {
         case .claude: "Claude"
         case .codex: "Codex"
@@ -11,13 +20,7 @@ enum AccountID: String, Codable, CaseIterable, Identifiable {
         case .antigravity: "Antigravity"
         }
     }
-    /// Display P3, not sRGB: the same hues as before, deep enough to hold their own next to
-    /// macOS's P3 system colours on wide-gamut displays (sRGB screens clip them to their nearest).
-    /// Classic's colour: the voice tint and the chat use it; rings and bars take their skin's (`PulseSkin.accent`).
-    var accent: Color { PulseSkin.classic.accent(self) }
-    /// A later pool of models on one account (Antigravity's Claude and GPT) has its own colour, so its ring can't pass for the first.
-    func accent(pool: Int) -> Color { PulseSkin.classic.accent(self, pool: pool) }
-    var glyph: String {
+    public var glyph: String {
         switch self {
         case .claude: "asterisk"
         case .codex: "circle.hexagongrid"
@@ -27,31 +30,49 @@ enum AccountID: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum Health: String, Codable { case ok, needsAuth, missingClient, stale, providerError }
-enum Source: String, Codable { case officialProtocol, officialUsagePage, cliStatus, mock }
+public enum Health: String, Codable, Sendable { case ok, needsAuth, missingClient, stale, providerError }
+public enum Source: String, Codable, Sendable { case officialProtocol, officialUsagePage, cliStatus, mock }
 
 /// When a limit's used percent rose. A flat stretch adds nothing, so a day's history is at most one of these per poll, about 720.
-struct UsageSample: Codable {
-    var at: Date
-    var used: Double
+public struct UsageSample: Codable, Equatable, Sendable {
+    public var at: Date
+    public var used: Double
+
+    public init(at: Date, used: Double) {
+        self.at = at
+        self.used = used
+    }
 }
 
-struct UsageWindow: Codable, Identifiable {
-    var id: String        // session_5h, weekly_all, weekly_model_<model>, period_<product>, or a provider's own
-    var label: String
-    var percentUsed: Double?   // 0–100
-    var resetsAt: Date?
-    var pool: String? = nil   // the group of models sharing this limit, where an account has several
-    var samples: [UsageSample]? = nil   // the history behind `forecast`, from `AccountSnapshot.keepingHistory`
-    var forecast: Date? = nil   // when this pace reaches the limit, set only if that's before the reset
+public struct UsageWindow: Codable, Identifiable, Sendable {
+    public var id: String        // session_5h, weekly_all, weekly_model_<model>, period_<product>, or a provider's own
+    public var label: String
+    public var percentUsed: Double?   // 0–100
+    public var resetsAt: Date?
+    public var pool: String? = nil   // the group of models sharing this limit, where an account has several
+    public var samples: [UsageSample]? = nil   // the history behind `forecast`, from `AccountSnapshot.keepingHistory`
+    public var forecast: Date? = nil   // when this pace reaches the limit, set only if that's before the reset
 
-    enum CreditPeriod: String, Codable {
+    public enum CreditPeriod: String, Codable, Sendable {
         case weekly, monthly
 
-        var shareLabel: String { self == .weekly ? "of this week’s usage" : "of this month’s usage" }
+        public var shareLabel: String { self == .weekly ? "of this week’s usage" : "of this month’s usage" }
     }
-    var creditPeriod: CreditPeriod?
-    var productShareLabel: String {
+    public var creditPeriod: CreditPeriod?
+
+    public init(id: String, label: String, percentUsed: Double?, resetsAt: Date?, pool: String? = nil,
+                samples: [UsageSample]? = nil, forecast: Date? = nil, creditPeriod: CreditPeriod? = nil) {
+        self.id = id
+        self.label = label
+        self.percentUsed = percentUsed
+        self.resetsAt = resetsAt
+        self.pool = pool
+        self.samples = samples
+        self.forecast = forecast
+        self.creditPeriod = creditPeriod
+    }
+
+    public var productShareLabel: String {
         if let creditPeriod { return creditPeriod.shareLabel }
         // Earlier snapshots stored the billing period only in the total's label.
         switch label {
@@ -62,26 +83,26 @@ struct UsageWindow: Codable, Identifiable {
     }
 
     /// Product percentages and the period total are both fractions of the allowance.
-    func shareOfUsage(total: Double?) -> (percent: Double, label: String)? {
+    public func shareOfUsage(total: Double?) -> (percent: Double, label: String)? {
         guard isShare, let total, total.isFinite, total > 0,
               let used = percentUsed, used.isFinite, used >= 0, used <= total else { return nil }
         let percent = used / total * 100
         return (percent, percent > 0 && percent < 0.5 ? "<1%" : "\(Int(percent.rounded()))%")
     }
 
-    static let nearLimitPercent: Double = 98
-    var isNearLimit: Bool { !isShare && (percentUsed ?? 0) >= Self.nearLimitPercent }
+    public static let nearLimitPercent: Double = 98
+    public var isNearLimit: Bool { !isShare && (percentUsed ?? 0) >= Self.nearLimitPercent }
 
     /// A product's share of Grok's credits, not a limit of its own: "66% left" of Grok Build would be wrong with 44% of the credits left.
-    var isShare: Bool { id.hasPrefix("period_") && id != "period_all" }
+    public var isShare: Bool { id.hasPrefix("period_") && id != "period_all" }
     /// Whether "Show what's left" turns this window around. A share always reads as what was used.
-    func showsLeft(_ remaining: Bool) -> Bool { remaining && !isShare }
+    public func showsLeft(_ remaining: Bool) -> Bool { remaining && !isShare }
     /// A limit on one model beside the account's general limits: Claude's per-model weeks, an Antigravity model's own limit.
-    var isCap: Bool { id.hasPrefix("weekly_model") }
+    public var isCap: Bool { id.hasPrefix("weekly_model") }
 }
 
 // A ring's parts go by what each window is, never by provider or model name.
-extension [UsageWindow] {
+public extension [UsageWindow] {
     /// General limits, shortest first as the adapters list them, then caps, fullest first. A share of a limit gets no slot.
     /// A cap with no number waits behind the known ones, so it can't hide one that's nearly full, and holds its slot when there's no other.
     private var ranked: [UsageWindow] {
@@ -131,18 +152,33 @@ extension [UsageWindow] {
     }
 }
 
-struct AccountSnapshot: Codable, Identifiable {
-    var id: AccountID
-    var displayName: String
-    var planLabel: String
-    var health: Health
-    var windows: [UsageWindow]
-    var fetchedAt: Date
-    var source: Source
-    var detail: String? = nil   // provider-specific reason behind needsAuth / providerError
+public struct AccountSnapshot: Codable, Identifiable, Sendable {
+    public var id: AccountID
+    public var displayName: String
+    public var planLabel: String
+    public var health: Health
+    public var windows: [UsageWindow]
+    public var fetchedAt: Date
+    public var source: Source
+    public var detail: String? = nil   // provider-specific reason behind needsAuth / providerError
+
+    public init(id: AccountID, displayName: String, planLabel: String, health: Health,
+                windows: [UsageWindow], fetchedAt: Date, source: Source, detail: String? = nil) {
+        self.id = id
+        self.displayName = displayName
+        self.planLabel = planLabel
+        self.health = health
+        self.windows = windows
+        self.fetchedAt = fetchedAt
+        self.source = source
+        self.detail = detail
+    }
+
+    /// How old a live reading can be before forecasts stop showing and the CLI treats it as stale.
+    public static let freshInterval: TimeInterval = 10 * 60
 
     /// A failed fetch keeps the last good windows on screen, marked stale, with this failure's reason.
-    func staleKeeping(_ old: AccountSnapshot) -> AccountSnapshot {
+    public func staleKeeping(_ old: AccountSnapshot) -> AccountSnapshot {
         var stale = old
         stale.health = .stale
         stale.detail = detail
@@ -150,13 +186,13 @@ struct AccountSnapshot: Codable, Identifiable {
     }
 
     /// A card opened before the first fetch lands: nothing is known yet, so it mustn't ask for a sign-in.
-    static func checking(_ id: AccountID) -> AccountSnapshot {
+    public static func checking(_ id: AccountID) -> AccountSnapshot {
         AccountSnapshot(id: id, displayName: id.displayName, planLabel: "", health: .providerError, windows: [],
                         fetchedAt: .now, source: .cliStatus, detail: "Checking \(id.displayName)…")
     }
 
     /// A fetch that ran out of time, for AppState to handle like any other failed fetch.
-    static func noAnswer(_ id: AccountID) -> AccountSnapshot {
+    public static func noAnswer(_ id: AccountID) -> AccountSnapshot {
         AccountSnapshot(id: id, displayName: id.displayName, planLabel: "", health: .providerError, windows: [],
                         fetchedAt: .now, source: .cliStatus, detail: "\(id.displayName) didn't answer")
     }
@@ -165,8 +201,8 @@ struct AccountSnapshot: Codable, Identifiable {
     /// near-limit badge included. Past its reset it's known to be wrong, so it becomes unknown instead of still reading 99%.
     /// The rail rereads this on every refresh pass (`refreshing` is published), so that shows within one poll of the reset.
     /// A forecast shows only from a fresh reading: a Mac waking from sleep still has its old `.ok` snapshot until a fetch ends.
-    func shownWindows(now: Date = .now) -> [UsageWindow] {
-        let fresh = health != .stale && now.timeIntervalSince(fetchedAt) <= 10 * 60
+    public func shownWindows(now: Date = .now) -> [UsageWindow] {
+        let fresh = health != .stale && now.timeIntervalSince(fetchedAt) <= Self.freshInterval
         return windows.map { w in
             var shown = w
             if !fresh { shown.forecast = nil }
@@ -179,7 +215,7 @@ struct AccountSnapshot: Codable, Identifiable {
 
     /// A live fetch's windows, with the history each continues and, where the pace over the last day reaches the limit before
     /// the reset, a forecast. A share, or a window with no reset or no percent, gets neither. `percentUsed` stays the provider's.
-    func keepingHistory(of old: AccountSnapshot?) -> AccountSnapshot {
+    public func keepingHistory(of old: AccountSnapshot?) -> AccountSnapshot {
         guard health == .ok else { return self }
         var kept = self
         for (i, window) in windows.enumerated() {
@@ -218,7 +254,7 @@ struct AccountSnapshot: Codable, Identifiable {
     /// "account.window" (98, as before there were steps) and "account.window@99" / "@100" to the reset already
     /// announced; dropping under 95% rearms them except for Grok, whose dips do not prove a reset.
     /// A jump past several steps is one announcement.
-    func newlyNearLimit(alerted: inout [String: Date], now: Date = .now) -> [UsageWindow] {
+    public func newlyNearLimit(alerted: inout [String: Date], now: Date = .now) -> [UsageWindow] {
         guard health == .ok else { return [] }   // cached and stale numbers never alert
         var crossed: [UsageWindow] = []
         for w in windows where !w.isShare {
@@ -248,23 +284,25 @@ struct AccountSnapshot: Codable, Identifiable {
         return crossed
     }
 
-    func alertKey(_ w: UsageWindow) -> String { "\(id.rawValue).\(w.id)" }
+    public func alertKey(_ w: UsageWindow) -> String { "\(id.rawValue).\(w.id)" }
 
     /// The time alone today; from any other day the date too, so a days-old reading can't pass for this morning's.
-    func lastUpdated(now: Date = .now) -> String {
+    public func lastUpdated(now: Date = .now) -> String {
         Calendar.current.isDate(fetchedAt, inSameDayAs: now) ? fetchedAt.formatted(date: .omitted, time: .shortened)
             : fetchedAt.formatted(date: .abbreviated, time: .shortened)
     }
 
-    var healthMessage: String? {
+    public func healthMessage(at now: Date) -> String? {
         switch health {
         case .ok: nil
         case .needsAuth: detail ?? signInMessage
         case .missingClient: "Install \(displayName) CLI"
-        case .stale: "Stale — last updated \(lastUpdated())" + (detail.map { ". \($0)" } ?? "")
+        case .stale: "Stale — last updated \(lastUpdated(now: now))" + (detail.map { ". \($0)" } ?? "")
         case .providerError: detail ?? "\(displayName) usage unavailable"
         }
     }
+
+    public var healthMessage: String? { healthMessage(at: .now) }
 
     /// Here rather than in the adapters, so a needsAuth snapshot saved by an older build also says what to do.
     private var signInMessage: String {
@@ -276,7 +314,7 @@ struct AccountSnapshot: Codable, Identifiable {
     }
 
     /// The sign-in Pulse can open itself. Codex and Antigravity sign in only through their own CLIs.
-    var connectTitle: String? {
+    public var connectTitle: String? {
         health == .needsAuth && (id == .claude || id == .grok) ? "Connect \(displayName)…" : nil
     }
 }
@@ -288,18 +326,18 @@ struct AccountSnapshot: Codable, Identifiable {
 /// queue behind the same prompt or lock and hold another thread. The default limit leaves room for the slowest honest
 /// failure: Grok's CLI path timing out at every step before its web fallback, about 109 s.
 @MainActor
-final class ProviderFetches {
+public final class ProviderFetches {
     private let limit: Duration
     private let fetch: @Sendable (AccountID) async -> AccountSnapshot
     private var running: Set<AccountID> = []
 
-    init(limit: Duration = .seconds(120), fetch: @escaping @Sendable (AccountID) async -> AccountSnapshot) {
+    public init(limit: Duration = .seconds(120), fetch: @escaping @Sendable (AccountID) async -> AccountSnapshot) {
         self.limit = limit
         self.fetch = fetch
     }
 
     /// nil: the provider's last fetch still hasn't ended, so there's nothing new; its snapshot already says it didn't answer.
-    func answer(_ id: AccountID) async -> AccountSnapshot? {
+    public func answer(_ id: AccountID) async -> AccountSnapshot? {
         guard running.insert(id).inserted else { return nil }
         let (answers, sink) = AsyncStream.makeStream(of: AccountSnapshot.self)
         let work = Task {
@@ -322,12 +360,14 @@ final class ProviderFetches {
 /// Everyone asking for one slow thing waits on a single attempt, until `finish` or `limit`. An earlier attempt's limit never
 /// wakes a later attempt's waiters.
 @MainActor
-final class SharedWait {
+public final class SharedWait {
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var attempt = 0
 
+    public init() {}
+
     /// Joins the attempt in flight, or calls `start` to begin one.
-    func join(limit: Duration, start: () -> Void) async {
+    public func join(limit: Duration, start: () -> Void) async {
         await withCheckedContinuation { cont in
             waiting.append(cont)
             guard waiting.count == 1 else { return }
@@ -341,7 +381,7 @@ final class SharedWait {
         }
     }
 
-    func finish() {
+    public func finish() {
         let done = waiting
         waiting = []
         attempt += 1
@@ -352,7 +392,7 @@ final class SharedWait {
 /// "Resets in 51 min" / "Resets in 4h 12m" / "Resets Mon 3:00 AM" / "Resets Fri, Sep 25 at 12:21 PM" (en_US).
 /// Time follows the user's locale and 12/24-hour setting. From six days out a weekday alone is
 /// ambiguous ("Fri" seen on a Friday means next week), so the date is added.
-func resetLabel(_ date: Date?, now: Date = .now) -> String {
+public func resetLabel(_ date: Date?, now: Date = .now) -> String {
     guard let date else { return "" }
     let s = date.timeIntervalSince(now)
     if s <= 0 { return "Resetting…" }
@@ -370,7 +410,7 @@ private func dayStyle(secondsAway s: TimeInterval) -> Date.FormatStyle {
 
 /// "At this rate you hit the limit" and "in under 5 min" / "in about 40 min" / "in about 4 hours" / "Sat 3 PM" / "Sat, Nov 14 at 3 PM".
 /// nil when there's none or it has passed. Rounded down, so it errs early and can't read later than the reset beside it.
-func forecastLabel(_ date: Date?, now: Date = .now) -> String? {
+public func forecastLabel(_ date: Date?, now: Date = .now) -> String? {
     guard let date, date > now else { return nil }
     let s = date.timeIntervalSince(now), minutes = Int(s / 60)
     let when: String

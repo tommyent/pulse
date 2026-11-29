@@ -48,6 +48,86 @@ To try the alerts without draining the battery, simulate a charge: `defaults wri
 
 ## Agents
 
+### Usage command (`pulse usage`)
+
+`Pulse.app` bundles a command-line tool (`Pulse.app/Contents/Helpers/pulse`) so coding agents can read plan usage, forecasts and sign-in health directly from Pulse without making network calls. It works with or without Rex.
+
+Open **Settings → Agents → Usage command** to see where the bundled binary sits, whether it is linked onto your `PATH`, and an example of its output. **Install** creates a symlink at `~/.local/bin/pulse` (creating `~/.local/bin` if needed), **Update Link** updates a link that points to another copy of `Pulse.app`, and **Remove** deletes Pulse's link. Pulse never overwrites or removes a file or link it didn't create.
+
+```sh
+pulse usage                       # short human-readable summary of enabled providers
+pulse usage --json                # stable JSON for scripts and agents
+pulse usage claude codex          # filter to specific providers (even if disabled)
+pulse usage --all                 # include providers disabled in Settings → Accounts
+```
+
+`pulse usage` reads Pulse's saved snapshots (`~/Library/Application Support/Pulse/snapshots.json`) and account order (`state.json`) through Pulse's own model and forecast code, so percentages, reset times, per-model caps, Antigravity pools, Grok product shares, forecasts (`At this rate you hit the limit …`) and sign-in messages match what the cards show for the same moment.
+
+- **Stale readings and Pulse not running:** if Pulse is not running, `pulse usage` says so plainly at the top (and sets `pulse_running: false` and `stale: true` in JSON). As when Pulse relaunches, any previously `ok` snapshot is marked `stale`, forecasts are omitted, and any window whose reset time has passed shows no percentage (`Reset since the last update`). Readings older than 10 minutes while Pulse is running are treated the same way. If no saved usage data exists yet, `pulse usage` says so and exits `1` (still printing valid JSON with `--json`). Invalid arguments exit `2`.
+
+#### `--json` format
+
+`pulse usage --json` prints a UTF-8 JSON object with stable keys (`version: 1`):
+
+```json
+{
+  "generated_at": "2026-11-29T15:00:00Z",
+  "pulse_running": true,
+  "stale": false,
+  "version": 1,
+  "providers": [
+    {
+      "id": "claude",
+      "name": "Claude",
+      "plan": "Ultra",
+      "enabled": true,
+      "health": "ok",
+      "stale": false,
+      "fetched_at": "2026-11-29T14:59:00Z",
+      "age_seconds": 60,
+      "age_label": "1 min ago",
+      "windows": [
+        {
+          "id": "session_5h_five_hour",
+          "label": "Current session",
+          "kind": "limit",
+          "percent_used": 14,
+          "resets_at": "2026-11-29T18:42:00Z",
+          "reset_label": "Resets in 3h 42m",
+          "near_limit": false
+        },
+        {
+          "id": "weekly_all_seven_day",
+          "label": "All models",
+          "kind": "limit",
+          "percent_used": 57,
+          "resets_at": "2026-12-05T11:00:00Z",
+          "reset_label": "Resets Sat 6:00 AM",
+          "forecast_at": "2026-12-04T19:00:00Z",
+          "forecast_label": "At this rate you hit the limit Fri 2 PM",
+          "near_limit": false
+        },
+        {
+          "id": "weekly_model_seven_day_opus",
+          "label": "Opus",
+          "kind": "cap",
+          "percent_used": 11,
+          "resets_at": "2026-12-05T11:00:00Z",
+          "reset_label": "Resets Sat 6:00 AM",
+          "near_limit": false
+        }
+      ]
+    }
+  ]
+}
+```
+
+- **Top-level:** `version` (`1`), `pulse_running` (bool), `stale` (bool — true when Pulse isn't running, no snapshots exist, or any listed provider is stale), `generated_at` (ISO-8601 UTC), optional `notice` (present when Pulse isn't running or has no saved data), `providers` (array).
+- **Provider:** `id` (`claude`, `codex`, `grok`, `antigravity`), `name`, optional `plan`, `enabled` (bool), `health` (`ok`, `stale`, `needs_auth`, `missing_client`, `provider_error`, `no_data`), `stale` (bool), optional `health_message`, optional `fetched_at` (ISO-8601 UTC), optional `age_seconds`, optional `age_label`, `windows` (array).
+- **Window:** `id`, `label`, `kind` (`limit`, `cap` for per-model caps, `share` for Grok product shares), optional `pool` (Antigravity pool name, e.g. `Gemini`, `Claude and GPT`), `percent_used` (number or `null` when unknown or reset since the last update), optional `resets_at` (ISO-8601 UTC), optional `reset_label`, optional `forecast_at` (ISO-8601 UTC), optional `forecast_label`, `near_limit` (bool), and on Grok product shares optional `share_percent` and `share_label`.
+
+### Agents on the rail
+
 **Settings → Agents → Show agents on the rail** adds a ring under the Codex pet for the coding agents open in [Rex](https://www.superlogical.com/rex), Superlogical's terminal in beta for Mac: Claude Code, Codex, Antigravity and Grok, on this Mac and the other Macs Rex connects to. It's off by default and needs Rex: when Pulse doesn't find the `rex` command on this Mac, the switch stays off and Settings links to Rex's page. With the usage rings hidden, the agents ring is hidden too, and Pulse doesn't read Rex for it.
 
 - **The ring** holds the agents' icons, each on a small disc: one disc for one agent, and from two a cluster of overlapping discs. Active agents are in colour and come first, with those that need you in front; idle agents are grey, behind them. With more than four agents it shows three and "+N" for the rest, which are the idle ones unless more than three are active. The ring turns orange while an agent waits for you and red when one has failed, and gets a small tick for 15 minutes after one finishes, or until you look at its pane in Rex. With no agent open in Rex it shows a dimmed glyph. When the rail grows, the number under the ring is how many agents are working. Once one needs you, the ring is orange or red and the number is how many need you: the ones waiting and the ones that failed. Finished and idle agents are never counted, so with nobody working or waiting it reads 0. On the minimized rail the ring has a tick only while someone needs you: longer for each agent, and red once one has failed.

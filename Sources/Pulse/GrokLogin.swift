@@ -1,5 +1,8 @@
 import AppKit
 import WebKit
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 enum Keychain {
     static let service = "io.github.tommyent.pulse.auth"

@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 import os
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "alerts")
 
