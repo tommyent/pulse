@@ -40,9 +40,9 @@ Click a picture to see it full size.
 Coding agents can run `/Applications/Pulse.app/Contents/Helpers/pulse usage [--json]` straight from inside the app to read live limits, per-model caps, Antigravity pools, forecasts and sign-in health from Pulse with no network calls. Add this to their instructions (`CLAUDE.md`, `AGENTS.md`), or copy it with your app's exact path from **Settings → Agents**:
 
 ```markdown
-- Before starting a long job or another agent, check plan usage with
-  '/Applications/Pulse.app/Contents/Helpers/pulse' usage --json
-  and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
+- Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.
+  Run '/Applications/Pulse.app/Contents/Helpers/pulse' usage (add --json for data).
+  Ask the user how they want it used before acting on what it reports.
 ```
 
 [Usage command & JSON format →](docs/features.md#usage-command)

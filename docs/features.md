@@ -53,9 +53,9 @@ To try the alerts without draining the battery, simulate a charge: `defaults wri
 Pulse bundles a command-line tool inside the app (`/Applications/Pulse.app/Contents/Helpers/pulse usage [--json]`) so coding agents can read plan usage, forecasts and sign-in health directly from Pulse without making network calls. It runs straight from inside the app, with or without Rex. Add this to your agents' instructions (`CLAUDE.md`, `AGENTS.md`), or open **Settings → Agents → Usage command** to copy it with your app's exact path and view example output:
 
 ```markdown
-- Before starting a long job or another agent, check plan usage with
-  '/Applications/Pulse.app/Contents/Helpers/pulse' usage --json
-  and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
+- Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.
+  Run '/Applications/Pulse.app/Contents/Helpers/pulse' usage (add --json for data).
+  Ask the user how they want it used before acting on what it reports.
 ```
 
 ```sh

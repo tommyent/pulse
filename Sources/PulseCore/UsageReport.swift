@@ -592,20 +592,23 @@ public enum UsageCommand {
         return appHelper.path
     }
 
-    /// Shell-quoted command for the bundled CLI: `'<path>' usage --json`.
-    /// Single-quoted so interactive zsh history expansion (`!`), `$`, backticks,
-    /// spaces and quotes in the path are all taken literally.
-    public static func quotedJSONCommand(path: String) -> String {
-        let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
-        return "'\(escaped)' usage --json"
+    /// Single-quoted path safe in POSIX sh and interactive zsh (`!`, `$`, backticks,
+    /// spaces and quotes stay literal; embedded apostrophes are escaped as `'\''`).
+    public static func quotedPath(_ path: String) -> String {
+        "'\(path.replacingOccurrences(of: "'", with: "'\\''"))'"
+    }
+
+    /// Shell-quoted command for the bundled CLI: `'<path>' usage` (or with `--json`).
+    public static func quotedCommand(path: String, json: Bool = false) -> String {
+        json ? "\(quotedPath(path)) usage --json" : "\(quotedPath(path)) usage"
     }
 
     /// Short instruction block copied by Settings → Agents for a coding agent's instructions file (CLAUDE.md, AGENTS.md).
     public static func agentInstruction(path: String) -> String {
         """
-        - Before starting a long job or another agent, check plan usage with
-          \(quotedJSONCommand(path: path))
-          and prefer the agent with the most room left; skip one near its limit or whose sign-in isn't ok.
+        - Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.
+          Run \(quotedCommand(path: path)) (add --json for data).
+          Ask the user how they want it used before acting on what it reports.
         """
     }
 
