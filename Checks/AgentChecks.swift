@@ -34,6 +34,7 @@ enum AgentChecks {
         coalescedPlaceRefresh()
         context()
         notifier()
+        alert()
         popup()
         popupLine()
         popupPath()
@@ -42,9 +43,121 @@ enum AgentChecks {
         timing()
         settingsAndRex()
         print("Agent checks passed: Rex's error state and kind, closed panes, waits kept across reports, the card's order and counts, "
-              + "the card by Mac, the bubbles, idle agents and their context, the quiet rules and a break on screen, one alert for each wait, which Rex app is asked and what a row click sends, the card's keys, "
+              + "the card by Mac, the bubbles, idle agents and their context, the quiet rules and a break on screen, one alert for each wait, alert clicks leaving only the rest open, which Rex app is asked and what a row click sends, the card's keys, "
             + "the pop-up's rows, closes and lines, from Rex's record to the pop-up, a waiting Codex agent's question and never an approval's reason, a microphone starting or stopping, "
             + "a wait whose start becomes known, off by default, and the ring only with Rex")
+    }
+
+    static func alert() {
+        let now = at(20)
+        let a = waiting("a", .claude, since: 10, kind: .permission)
+        let b = waiting("b", .codex, since: 12, kind: .question)
+        let f = finished("f", .claude, since: 18)
+        let w = working("w")
+        let two = AgentBoard([a, b, f, w], now: now)
+
+        // Two waiting: opens with both and sounds once.
+        var alert = AgentAlert()
+        assert(!alert.isOpen)
+        let opened = alert.update(two, fire: true, after: nil)
+        guard case let .show(openRows, openFinished, openAfter, true, true) = opened else {
+            fatalError("expected alert to open with sound: \(opened)")
+        }
+        assert(alert.isOpen && openRows.map(\.id) == ["a", "b"] && openFinished.map(\.id) == ["f"] && openAfter == nil)
+
+        // Click one: it leaves the alert's list; the other stays open, relisted with no second sound.
+        alert.click(a)
+        let afterFirst = alert.update(two, fire: false, after: nil)
+        guard case let .show(leftRows, leftFinished, _, true, false) = afterFirst else {
+            fatalError("expected alert to stay open with b left: \(afterFirst)")
+        }
+        assert(alert.isOpen && leftRows.map(\.id) == ["b"] && leftFinished.map(\.id) == ["f"])
+        assert(alert.update(two, fire: false, after: nil) == .none, "clicked wait stays out without redundant redraw")
+
+        // Learning the clicked wait's start time keeps the same BreakAgent.Wait, so it stays out.
+        var aKnown = waiting("a", .claude, since: 8, kind: .permission)
+        aKnown.opened = a.since
+        assert(aKnown.wait == a.wait)
+        assert(alert.update(AgentBoard([aKnown, b, f], now: now), fire: false, after: nil) == .none)
+
+        // Clicking a working agent doesn't touch the open alert.
+        alert.click(w)
+        assert(alert.update(two, fire: false, after: nil) == .none)
+
+        // Same remaining agent changing its message redraws in place, never relists.
+        var bMsg = b
+        bMsg.msg = "Run tests?"
+        let redrawn = alert.update(AgentBoard([a, bMsg, f], now: now), fire: false, after: nil)
+        guard case let .show(redrawRows, _, _, false, false) = redrawn else {
+            fatalError("expected in-place redraw: \(redrawn)")
+        }
+        assert(redrawRows.map(\.id) == ["b"])
+
+        // A new wait arrives after a click (new agent c, and a waiting anew): both show while old clicked a stayed out.
+        let c = waiting("c", .grok, since: 19, kind: .auth)
+        let withC = alert.update(AgentBoard([a, bMsg, c, f], now: now), fire: false, after: nil)
+        guard case let .show(cRows, _, _, true, false) = withC else {
+            fatalError("expected new agent c to show: \(withC)")
+        }
+        assert(cRows.map(\.id) == ["b", "c"])
+
+        let aNew = waiting("a", .claude, since: 19.5, kind: .permission)
+        let withANew = alert.update(AgentBoard([aNew, bMsg, c, f], now: now), fire: false, after: nil)
+        guard case let .show(aNewRows, _, _, true, false) = withANew else {
+            fatalError("expected new wait for a to show: \(withANew)")
+        }
+        assert(aNewRows.map(\.id) == ["b", "c", "a"])
+
+        // Click until nobody is left: the last click closes the alert.
+        alert.click(bMsg)
+        alert.click(c)
+        let oneLeft = alert.update(AgentBoard([aNew, bMsg, c, f], now: now), fire: false, after: nil)
+        guard case let .show(lastRows, _, _, true, false) = oneLeft else {
+            fatalError("expected only aNew left: \(oneLeft)")
+        }
+        assert(alert.isOpen && lastRows.map(\.id) == ["a"])
+
+        alert.click(aNew)
+        assert(alert.update(AgentBoard([aNew, bMsg, c, f], now: now), fire: false, after: nil) == .close)
+        assert(!alert.isOpen)
+        assert(alert.update(AgentBoard([aNew, bMsg, c, f], now: now), fire: false, after: nil) == .none)
+
+        // A new wait arriving after the alert closed opens a fresh alert with sound.
+        let d = waiting("d", .claude, since: 15, kind: .permission)
+        let reopened = alert.update(AgentBoard([d], now: now), fire: true, after: .call)
+        guard case let .show(reopenRows, _, reopenAfter, true, true) = reopened else {
+            fatalError("expected fresh alert after close: \(reopened)")
+        }
+        assert(alert.isOpen && reopenRows.map(\.id) == ["d"] && reopenAfter == .call)
+
+        // Dismiss closes and forgets clicked waits for the next alert.
+        let bothAgain = AgentBoard([a, b], now: now)
+        alert.dismiss()
+        assert(!alert.isOpen)
+        _ = alert.update(bothAgain, fire: true, after: nil)
+        alert.click(a)
+        _ = alert.update(bothAgain, fire: false, after: nil)
+        alert.dismiss()
+        assert(!alert.isOpen)
+        let afterDismiss = alert.update(bothAgain, fire: true, after: nil)
+        guard case let .show(dismissRows, _, _, true, true) = afterDismiss else {
+            fatalError("expected both agents on next alert after dismiss: \(afterDismiss)")
+        }
+        assert(dismissRows.map(\.id) == ["a", "b"])
+
+        // Closes once nobody remaining needs you (even if the already-clicked agent is still waiting).
+        alert.click(a)
+        _ = alert.update(bothAgain, fire: false, after: nil)
+        assert(alert.update(AgentBoard([a, working("b")], now: now), fire: false, after: nil) == .close)
+        assert(!alert.isOpen)
+
+        // Clicking an agent while the alert is closed (e.g. from the card or pop-up) never suppresses a later alert.
+        alert.click(a)
+        let later = alert.update(AgentBoard([a], now: now), fire: true, after: nil)
+        guard case let .show(laterRows, _, _, true, true) = later else {
+            fatalError("click while closed must not suppress later alert: \(later)")
+        }
+        assert(laterRows.map(\.id) == ["a"])
     }
 
     static func popup() {

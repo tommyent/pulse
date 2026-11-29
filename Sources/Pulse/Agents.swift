@@ -471,3 +471,59 @@ enum AlertRefresh: Equatable {
         return Set(rows.map(\.id)) == Set(shown.map(\.id)) ? .redraw : .relist
     }
 }
+
+/// The centre-screen agents alert: who it lists while open, which waits have been clicked away (`BreakAgent.Wait`,
+/// as in `AgentPopup`), and what each board update should do (`AlertRefresh`, or closing once nobody's left).
+struct AgentAlert {
+    enum Action: Equatable {
+        case none
+        case show(rows: [AgentBoard.Row], finished: [AgentBoard.Row], after: AgentHold?, relist: Bool, sound: Bool)
+        case close
+    }
+
+    private(set) var isOpen = false
+    private var rows: [AgentBoard.Row] = []          // needing + finished last shown in the open alert
+    private var after: AgentHold?
+    private var clicked: [String: BreakAgent.Wait] = [:]   // block → wait clicked away while this alert is open
+
+    /// Advances the alert for `board`. Opens when `fire` is true; while open, drops clicked waits, shows new waits,
+    /// redraws in place when the same agents change, and closes once nobody needing you is left on it.
+    mutating func update(_ board: AgentBoard, fire: Bool, after: AgentHold?) -> Action {
+        let allNeeding = board.rows.filter { $0.state == .waiting || $0.state == .failed }
+        var current: [String: BreakAgent.Wait] = [:]
+        for row in allNeeding where current[row.id] == nil { current[row.id] = row.agent.wait }
+        clicked = clicked.filter { current[$0.key] == $0.value }
+        guard fire || isOpen else { return .none }
+        let needing = allNeeding.filter { clicked[$0.id] != $0.agent.wait }
+        let finished = board.rows.filter { $0.state == .finished }
+        guard !needing.isEmpty else {
+            let wasOpen = isOpen
+            dismiss()
+            return wasOpen ? .close : .none
+        }
+        let next = needing + finished
+        let nextAfter = fire ? after : self.after
+        var change = !isOpen ? AlertRefresh.relist : AlertRefresh.from(rows, to: next)
+        if change == .none, nextAfter != self.after { change = .redraw }
+        guard change != .none else { return .none }
+        let wasOpen = isOpen
+        isOpen = true
+        rows = next
+        self.after = nextAfter
+        return .show(rows: needing, finished: finished, after: nextAfter, relist: change == .relist, sound: !wasOpen)
+    }
+
+    /// A click on an agent's row: that wait leaves the open alert's list. Ignored while the alert is closed.
+    mutating func click(_ agent: BreakAgent) {
+        guard isOpen, agent.needsYou else { return }
+        clicked[agent.id] = agent.wait
+    }
+
+    /// Dismiss, or nobody left on the alert.
+    mutating func dismiss() {
+        isOpen = false
+        rows = []
+        after = nil
+        clicked = [:]
+    }
+}

@@ -43,10 +43,9 @@ final class AgentsMonitor: ObservableObject {
     private weak var state: AppState?
     private var settings = AgentSettings()
     private var notifier = AgentNotifier()
+    private var alertState = AgentAlert()
     private var timer: Timer?
     private var panel: NSPanel?
-    private var alertRows: [AgentBoard.Row] = []   // the rows the open alert shows
-    private var alertAfter: AgentHold?
     private var sound: NSSound?             // kept until it has played
     private var cancellables: Set<AnyCancellable> = []
     private let clicks = LatestRequest()
@@ -126,7 +125,7 @@ final class AgentsMonitor: ObservableObject {
         if holding != hold { hold = holding }
         let result = notifier.step(needing, now: now, settings: settings, hold: rule)
         if result.sound { play(settings.sound) }
-        if result.alert { showAlert(after: result.after) } else if panel != nil { showAlert(after: alertAfter, again: true) }
+        updateAlert(fire: result.alert, after: result.after)
         updatePopup(fresh, held: rule != nil, now: now)
 
         let every: TimeInterval? = needing.isEmpty ? (fresh.justFinished ? 30 : nil) : 5
@@ -158,38 +157,34 @@ final class AgentsMonitor: ObservableObject {
 
     // MARK: the alert
 
-    /// One alert for everyone who needs you, with the system sound once. While it's open (`again`) it follows the rows
-    /// (`AlertRefresh`): redrawn in place when the same agents show something new, listed anew and centred for its new
-    /// size when they change, never with another sound, and closed once nobody needs you.
-    private func showAlert(after: AgentHold?, again: Bool = false) {
+    /// One alert for everyone who needs you, with the system sound once. While it's open (`AgentAlert`) it drops
+    /// clicked waits, follows new waits and updates (`AlertRefresh`), never plays a second sound, and closes once
+    /// nobody is left on it or nobody needs you.
+    private func updateAlert(fire: Bool, after: AgentHold?) {
         guard let state else { return }
-        let needing = board.rows.filter { $0.state == .waiting || $0.state == .failed }
-        let finished = board.rows.filter { $0.state == .finished }
-        guard !needing.isEmpty else { return closeAlert() }
-        let rows = needing + finished
-        let change = panel == nil ? AlertRefresh.relist : AlertRefresh.from(alertRows, to: rows)
-        guard change != .none else { return }
-        alertRows = rows
-        func view() -> AgentsAlertView {
-            AgentsAlertView(rows: needing, finished: finished, after: alertAfter?.after,
-                            show: { [weak self] in self?.show($0) }, dismiss: { [weak self] in self?.closeAlert() })
-        }
-        if change == .redraw, let panel { return AlertPanel.update(panel, view(), state: state) }
-        let open = panel != nil
-        panel?.close()
-        alertAfter = again ? alertAfter : after
-        panel = AlertPanel.show(view(), announcing: AgentsAlertView.title(needing.count), state: state)
-        if !open {
-            NSSound.beep()   // the alert sound chosen in System Settings → Sound
-            log.notice("agents alert: \(needing.count) need you\(after.map { ", held by \($0)" } ?? "", privacy: .public)")
+        switch alertState.update(board, fire: fire, after: after) {
+        case .none:
+            return
+        case .close:
+            panel?.close()
+            panel = nil
+        case let .show(needing, finished, after, relist, sound):
+            let view = AgentsAlertView(rows: needing, finished: finished, after: after?.after,
+                                       show: { [weak self] in self?.show($0) }, dismiss: { [weak self] in self?.closeAlert() })
+            if !relist, let panel { return AlertPanel.update(panel, view, state: state) }
+            panel?.close()
+            panel = AlertPanel.show(view, announcing: AgentsAlertView.title(needing.count), state: state)
+            if sound {
+                NSSound.beep()   // the alert sound chosen in System Settings → Sound
+                log.notice("agents alert: \(needing.count) need you\(after.map { ", held by \($0)" } ?? "", privacy: .public)")
+            }
         }
     }
 
     private func closeAlert() {
+        alertState.dismiss()
         panel?.close()
         panel = nil
-        alertRows = []
-        alertAfter = nil
     }
 
     // MARK: the pop-up
@@ -294,7 +289,7 @@ final class AgentsMonitor: ObservableObject {
     /// `rex` command can (`RexAgents.show`).
     func show(_ agent: BreakAgent) {
         state?.collapseOverlay()
-        closeAlert()
+        alertState.click(agent)     // leaves the open alert's list; closes it if nobody is left
         popupState.close([agent])   // seen: the pop-up doesn't list this wait again
         update()
         let rex = RexAgents.executable(), click = clicks.next(), earlier = showing

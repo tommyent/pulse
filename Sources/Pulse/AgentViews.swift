@@ -445,8 +445,8 @@ private struct AgentRow: View {
     }
 }
 
-/// Pulse's alert for agents that have waited: everyone who needs you in one card, which stays until it's dismissed
-/// or nobody needs you any more.
+/// Pulse's alert for agents that have waited: everyone who needs you in one card, which stays until it's dismissed,
+/// every agent on it has been clicked, or nobody needs you any more.
 struct AgentsAlertView: View {
     let rows: [AgentBoard.Row]       // who needs you
     let finished: [AgentBoard.Row]
