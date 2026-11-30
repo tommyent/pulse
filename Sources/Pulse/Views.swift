@@ -1340,13 +1340,12 @@ struct OverlayView: View {
 struct MenuBarPopover: View {
     @ObservedObject var state: AppState
     @Environment(\.pulseSkin) private var skin
-    @Environment(\.glassSetting) private var glass
     @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
     @State private var canCheckForUpdates = false
 
     var body: some View {
-        let content = VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(state.enabledAccounts) { id in
@@ -1435,20 +1434,10 @@ struct MenuBarPopover: View {
         }
         .padding(14)
         .frame(width: 300)
-        surface(content)
+        .pulseSurface(in: Rectangle(), bordered: false)   // the native menu window already supplies its rim
         .ignoresSafeArea()   // the window reserves vertical insets even though the popover draws its own surface
         .onReceive(Updates.shared.controller.updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
         .environment(\.showsRemaining, state.showsRemaining)
-    }
-
-    @ViewBuilder private func surface<Content: View>(_ content: Content) -> some View {
-        if #unavailable(macOS 15), let glass, glass.level == .liquid {
-            // Sonoma's menu window leaves the wallpaper unclipped and misplaces some scroll-view label masks.
-            content.modifier(LevelPanel(setting: glass, shape: RoundedRectangle(cornerRadius: 12),
-                                        crop: glass.wallpaperCrop, showsLabelContrast: false))
-        } else {
-            content.pulseSurface(in: Rectangle(), bordered: false)
-        }
     }
 }
 

@@ -267,13 +267,12 @@ struct LevelPanel<S: Shape>: ViewModifier {
     let shape: S
     var crop: WallpaperCrop?
     var readingSize: CGSize?
-    var showsLabelContrast = true
     @State private var size = CGSize.zero
 
     func body(content: Content) -> some View {
         let picture = Wallpaper.picture(setting)
         let framing = crop ?? WallpaperCrop()
-        let usesWallpaperFinish = showsLabelContrast && crop != nil && !reduceTransparency && picture != nil
+        let usesWallpaperFinish = crop != nil && !reduceTransparency && picture != nil
         let sample = usesWallpaperFinish ? readingSize ?? size : size
         let reading = picture.flatMap {
             WallpaperReader.read($0, size: sample, crop: framing)
