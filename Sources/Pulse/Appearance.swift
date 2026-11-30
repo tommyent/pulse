@@ -70,13 +70,21 @@ struct PulseSurface<S: Shape>: View {
         switch appearance {
         case .glass:
             // Keep the foreground outside glass's adaptive foreground/vibrancy treatment.
-            Color.clear.glassEffect(.regular, in: shape)
+            glass
                 // A fixed legibility veil keeps untinted glass dark over bright windows too. A veil, because a tint in
                 // the glass only shows while its window is key. Much darker and the rings' tracks disappear into it.
                 .overlay { shape.fill(.black.opacity(0.65)) }
                 .environment(\.appearsActive, true)
         case .solid:
             shape.fill(skin.surface.color)
+        }
+    }
+
+    @ViewBuilder private var glass: some View {
+        if #available(macOS 26, *) {
+            Color.clear.glassEffect(.regular, in: shape)
+        } else {
+            shape.fill(.thinMaterial)
         }
     }
 }

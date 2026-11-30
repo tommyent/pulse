@@ -452,7 +452,7 @@ struct WindowRow: View {
                 let fill = alert ? Color.red : tint.opacity(dim ? 0.5 : 1)
                 if let groove = skin.groove {
                     GrooveBar(groove: groove, value: value,
-                              colour: alert ? skin.alert : dim ? tint.mix(with: groove.secondBarGround.color, by: 0.5) : tint)
+                              colour: alert ? skin.alert : dim ? tint.pulseMix(with: groove.secondBarGround.color, by: 0.5) : tint)
                         .accessibilityRepresentation { ProgressView(value: value, total: 100) }   // as Classic's bar reads
                 } else if glass != nil {
                     // The native progress bar drops the provider's colour when the panel is inactive.
@@ -583,6 +583,7 @@ struct PetCard: View {
     @ObservedObject private var session = CodexPetSession.shared
     @FocusState private var composing: Bool
     @State private var following = true   // the transcript is at its bottom, so new text scrolls it
+    @State private var previousScrollOffset: CGFloat?
 
     /// Codex's replies with their inline Markdown (bold, italics, code, links); lists stay as written, and fenced
     /// code keeps its lines in a monospaced font.
@@ -746,44 +747,72 @@ struct PetCard: View {
 
     private var transcript: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    if session.canLoadEarlier {
-                        Button("Load earlier messages") { session.loadEarlier() }
-                            .buttonStyle(.borderless).font(.caption).foregroundStyle(.pulseSecondary)
-                    }
-                    if session.messages.isEmpty {
-                        Text(session.voiceState == .off ? "Type, or tap the waveform to talk. Same Codex sign-in, same threads."
-                             : session.voiceState == .connecting ? "Starting microphone…"
-                             : session.microphonePaused ? "Use the microphone button or shortcut to talk." : "Listening…")
-                            .font(.caption).foregroundStyle(.pulseSecondary)
-                    }
-                    ForEach(session.messages) { m in
-                        Bubble(message: m)
-                    }
-                    if session.waitingOnYou {
-                        Label("Waiting for your answer in the Codex prompt", systemImage: "hand.raised")
-                            .font(.caption).foregroundStyle(.pulseSecondary).id("thinking")
-                    } else if session.thinking, !(session.messages.last?.live ?? false) {
-                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Thinking…").font(.caption) }
-                            .foregroundStyle(.pulseSecondary).id("thinking")
-                    }
+            transcriptScrollView
+                .environment(\.openURL, OpenURLAction { openLink($0) })
+                .frame(maxHeight: 260)
+                .fixedSize(horizontal: false, vertical: true)   // grows with the transcript, scrolls past 260pt
+                .onChange(of: session.messages.last?.text) { _, _ in
+                    // Scrolled up to read, the reader stays put; what they send always shows.
+                    guard let last = session.messages.last, following || last.role == .user else { return }
+                    proxy.scrollTo(last.id, anchor: .bottom)
                 }
-                .foregroundStyle(Color.primary)
-            }
-            .environment(\.openURL, OpenURLAction { openLink($0) })
-            .frame(maxHeight: 260)
-            .fixedSize(horizontal: false, vertical: true)   // grows with the transcript, scrolls past 260pt
-            .modifier(FollowsBottom(following: $following))
-            .onChange(of: session.messages.last?.text) { _, _ in
-                // Scrolled up to read, the reader stays put; what they send always shows.
-                guard let last = session.messages.last, following || last.role == .user else { return }
-                proxy.scrollTo(last.id, anchor: .bottom)
-            }
-            .onAppear {   // reopening the card shows where the conversation is, not its oldest message
-                DispatchQueue.main.async { if let last = session.messages.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                .onAppear {   // reopening the card shows where the conversation is, not its oldest message
+                    DispatchQueue.main.async { if let last = session.messages.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                }
+        }
+    }
+
+    @ViewBuilder private var transcriptScrollView: some View {
+        if #available(macOS 15, *) {
+            ScrollView { transcriptMessages }
+                .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { old, new in
+                    following = transcriptFollows(following, oldOffset: old.contentOffset.y, offset: new.contentOffset.y,
+                                                  visible: new.containerSize.height, content: new.contentSize.height)
+                }
+        } else {
+            ScrollView {
+                transcriptMessages.onGeometryChange(for: TranscriptGeometry?.self) { proxy in
+                    proxy.bounds(of: .scrollView).map { TranscriptGeometry(viewport: $0, contentHeight: proxy.size.height) }
+                } action: { sample in
+                    guard let sample else { return }
+                    let offset = sample.viewport.minY
+                    following = transcriptFollows(following, oldOffset: previousScrollOffset ?? offset, offset: offset,
+                                                  visible: sample.viewport.height, content: sample.contentHeight)
+                    previousScrollOffset = offset
+                }
             }
         }
+    }
+
+    private struct TranscriptGeometry: Equatable {
+        let viewport: CGRect
+        let contentHeight: CGFloat
+    }
+
+    private var transcriptMessages: some View {
+        LazyVStack(alignment: .leading, spacing: 8) {
+            if session.canLoadEarlier {
+                Button("Load earlier messages") { session.loadEarlier() }
+                    .buttonStyle(.borderless).font(.caption).foregroundStyle(.pulseSecondary)
+            }
+            if session.messages.isEmpty {
+                Text(session.voiceState == .off ? "Type, or tap the waveform to talk. Same Codex sign-in, same threads."
+                     : session.voiceState == .connecting ? "Starting microphone…"
+                     : session.microphonePaused ? "Use the microphone button or shortcut to talk." : "Listening…")
+                    .font(.caption).foregroundStyle(.pulseSecondary)
+            }
+            ForEach(session.messages) { m in
+                Bubble(message: m)
+            }
+            if session.waitingOnYou {
+                Label("Waiting for your answer in the Codex prompt", systemImage: "hand.raised")
+                    .font(.caption).foregroundStyle(.pulseSecondary).id("thinking")
+            } else if session.thinking, !(session.messages.last?.live ?? false) {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Thinking…").font(.caption) }
+                    .foregroundStyle(.pulseSecondary).id("thinking")
+            }
+        }
+        .foregroundStyle(Color.primary)
     }
 
     private var voiceButton: some View {
@@ -881,18 +910,6 @@ struct PetCard: View {
         guard !session.draft.trimmingCharacters(in: .whitespaces).isEmpty, session.canSend else { return }
         session.send(session.draft)
         session.draft = ""
-    }
-}
-
-/// Keeps `following` up to date from the scroll view's geometry (the rule is `transcriptFollows`).
-private struct FollowsBottom: ViewModifier {
-    @Binding var following: Bool
-
-    func body(content: Content) -> some View {
-        content.onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { old, new in
-            following = transcriptFollows(following, oldOffset: old.contentOffset.y, offset: new.contentOffset.y,
-                                          visible: new.containerSize.height, content: new.contentSize.height)
-        }
     }
 }
 

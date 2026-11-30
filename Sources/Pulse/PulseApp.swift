@@ -15,8 +15,31 @@ extension Bundle {
         Bundle.main.resourceURL.flatMap { Bundle(url: $0.appendingPathComponent("Pulse_Pulse.bundle")) } ?? .module
 }
 
+@MainActor private final class LaunchDelegate: NSObject, NSApplicationDelegate {
+    private static let oldestTested = OperatingSystemVersion(majorVersion: 26, minorVersion: 7, patchVersion: 3)
+    private static let warningKey = "dismissedUnsupportedMacOSWarning"
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !ProcessInfo.processInfo.isOperatingSystemAtLeast(Self.oldestTested),
+              !UserDefaults.standard.bool(forKey: Self.warningKey) else { return }
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated {
+                let alert = NSAlert()
+                let version = Self.oldestTested
+                alert.messageText = "Unsupported macOS version"
+                alert.informativeText = "The oldest macOS version tested with this build is \(version.majorVersion).\(version.minorVersion).\(version.patchVersion). You can continue using Pulse."
+                alert.addButton(withTitle: "Continue")
+                NSApp.activate()
+                alert.runModal()
+                UserDefaults.standard.set(true, forKey: Self.warningKey)
+            }
+        }
+    }
+}
+
 @main
 struct PulseApp: App {
+    @NSApplicationDelegateAdaptor(LaunchDelegate.self) private var launchDelegate
     @StateObject private var state: AppState
     private let overlay: OverlayController
     private let batteryAlerts: BatteryAlerts
@@ -54,9 +77,7 @@ struct PulseApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarPopover(state: state)
-                .containerBackground(.clear, for: .window)
-                .pulsePresentation(state, hidesWindowShadow: true)
+            menuBarPopover.pulsePresentation(state, hidesWindowShadow: true)
         } label: {
             if let icon = Self.menuBarIcon {
                 Image(nsImage: icon)
@@ -67,13 +88,29 @@ struct PulseApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView(state: state)
-                .windowResizeBehavior(.enabled)
-                .containerBackground(for: .window) { SettingsBackground(state: state) }
-                .pulsePresentation(state)
+            settings.pulsePresentation(state)
         }
         .defaultSize(width: SettingsPane.sidebarWidth + 1 + SettingsPane.paneWidth, height: SettingsPane.initialHeight)
         .windowResizability(.contentMinSize)
+    }
+
+    @ViewBuilder private var menuBarPopover: some View {
+        let popover = MenuBarPopover(state: state)
+        if #available(macOS 15, *) {
+            popover.containerBackground(.clear, for: .window)
+        } else {
+            popover
+        }
+    }
+
+    @ViewBuilder private var settings: some View {
+        let settings = SettingsView(state: state)
+        if #available(macOS 15, *) {
+            settings.windowResizeBehavior(.enabled)
+                .containerBackground(for: .window) { SettingsBackground(state: state) }
+        } else {
+            settings.background { SettingsBackground(state: state) }
+        }
     }
 }
 

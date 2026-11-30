@@ -1,9 +1,11 @@
 #!/bin/zsh
 # Build Pulse.app into .build; `./package.sh --install` also puts it in /Applications.
-# Signing is ad-hoc unless CODE_SIGN_IDENTITY is set (an untracked .env in this folder may set it).
+# Local builds can set CODE_SIGN_IDENTITY. Release staging is ad-hoc until release.sh signs it.
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ -f .env ]] && source .env
+SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}"
+[[ -z "${PULSE_RELEASE:-}" ]] || SIGN_IDENTITY=-
 INSTALL=0
 FORCE=0
 ARGS=()
@@ -33,7 +35,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.5.0</string>
     <key>CFBundleVersion</key><string>14</string>
-    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>Live voice with the Codex pet uses your microphone.</string>
     <key>SUFeedURL</key><string>https://tommyent.github.io/pulse/appcast.xml</string>
@@ -55,12 +57,12 @@ cp -R "$BIN_DIR/Pulse_Pulse.bundle" "$APP/Contents/Resources/"
 cp Sources/Pulse/Resources/AppIcon.icns "$APP/Contents/Resources/"
 # Sparkle with its symlinks and permissions; its XPC services are for sandboxed apps, so they stay out
 rsync -a --exclude XPCServices "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/"
-codesign -f -s "${CODE_SIGN_IDENTITY:--}" "$APP/Contents/Frameworks/Sparkle.framework"   # resealed without them
+codesign -f -s "$SIGN_IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework"   # resealed without them
 
 ./scripts/stamp-sdk.sh "$APP/Contents/MacOS/Pulse"
 ./scripts/stamp-sdk.sh "$APP/Contents/Helpers/pulse"
-codesign -f -s "${CODE_SIGN_IDENTITY:--}" --identifier io.github.tommyent.pulse.cli "$APP/Contents/Helpers/pulse"
-codesign -f -s "${CODE_SIGN_IDENTITY:--}" "$APP"   # the identifier comes from Info.plist
+codesign -f -s "$SIGN_IDENTITY" --identifier io.github.tommyent.pulse.cli "$APP/Contents/Helpers/pulse"
+codesign -f -s "$SIGN_IDENTITY" "$APP"   # the identifier comes from Info.plist
 codesign --verify --deep --strict "$APP"
 
 # Preserve previous builds for rollback; the stage folder is gone once the bundle is in place.

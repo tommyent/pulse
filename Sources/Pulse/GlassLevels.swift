@@ -12,6 +12,7 @@ private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "glass
 enum GlassLevel: String, Codable, CaseIterable {
     case liquid, glass, frosted
     var name: String { rawValue.capitalized }
+    @available(macOS 26, *)
     var material: Glass { self == .liquid ? .clear : .regular }
     var frostOpacity: Double { self == .frosted ? 0.14 : 0 }
 }
@@ -203,27 +204,38 @@ struct WallpaperLayer<S: Shape>: View {
 
     var body: some View {
         let wash = usesWallpaperFinish ? 0 : reading?.wash ?? 0
-        Color.clear
-            .overlay {
-                if picture != nil, !reduceTransparency {
-                    // The window server switches the glass backdrop when the panel loses focus.
-                    // Put the wallpaper inside the glass too, with fixed native diffusion for regular glass.
-                    wallpaper
-                        .overlay {
-                            if level != .liquid {
-                                shape.fill(Material.thin.materialActiveAppearance(.active))
-                                    .environment(\.colorScheme, reading?.light == false ? .light : .dark)
-                            }
-                        }
-                        .opacity(0.92)
-                }
-            }
-            .glassEffect(level.material, in: shape)
-            .background { wallpaper }
+        finish
             // Keep the frost above the material so it doesn't depend on a key window's glass tint.
             .overlay { shape.fill(.white.opacity(level.frostOpacity)) }
             .overlay { shape.fill((reading?.light == false ? Color.white : .black).opacity(wash)) }
             .environment(\.appearsActive, true)
+    }
+
+    @ViewBuilder private var finish: some View {
+        if #available(macOS 26, *) {
+            Color.clear
+                .overlay {
+                    if picture != nil, !reduceTransparency {
+                        // The window server switches the glass backdrop when the panel loses focus.
+                        // Put the wallpaper inside the glass too, with fixed native diffusion for regular glass.
+                        wallpaper
+                            .overlay {
+                                if level != .liquid {
+                                    shape.fill(Material.thin.materialActiveAppearance(.active))
+                                        .environment(\.colorScheme, reading?.light == false ? .light : .dark)
+                                }
+                            }
+                            .opacity(0.92)
+                    }
+                }
+                .glassEffect(level.material, in: shape)
+                .background { wallpaper }
+        } else {
+            ZStack {
+                if !reduceTransparency { wallpaper }
+                if level != .liquid || picture == nil || reduceTransparency { shape.fill(.thinMaterial) }
+            }
+        }
     }
 
     @ViewBuilder private var wallpaper: some View {

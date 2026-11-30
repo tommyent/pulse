@@ -2,7 +2,7 @@ import Foundation
 import Security
 import WebKit
 import OSLog
-import Synchronization
+import os
 #if canImport(PulseCore)
 import PulseCore
 #endif
@@ -932,7 +932,7 @@ enum AntigravityAdapter {
     }
 
     /// Groups of runs that came back `survived`. No agy starts until every one is confirmed gone.
-    static let survivors = Mutex<Set<pid_t>>([])
+    static let survivors = OSAllocatedUnfairLock(initialState: Set<pid_t>())
 
     private static func survivorsGone() -> Bool {
         survivors.withLock { groups in
@@ -956,11 +956,17 @@ enum AntigravityAdapter {
         defer { posix_spawnattr_destroy(&attr) }
         var all = sigset_t(), none = sigset_t()
         sigfillset(&all); sigemptyset(&none)
+        let chdirResult: Int32
+        if #available(macOS 26, *) {
+            chdirResult = posix_spawn_file_actions_addchdir(&actions, dir.path)
+        } else {
+            chdirResult = posix_spawn_file_actions_addchdir_np(&actions, dir.path)
+        }
         let setup = [
             posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0),
             posix_spawn_file_actions_addopen(&actions, 1, out.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600),
             posix_spawn_file_actions_addopen(&actions, 2, err.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600),
-            posix_spawn_file_actions_addchdir(&actions, dir.path),
+            chdirResult,
             posix_spawnattr_setsigdefault(&attr, &all),   // Pulse's own ignored signals don't carry over
             posix_spawnattr_setsigmask(&attr, &none),
             posix_spawnattr_setpgroup(&attr, 0),

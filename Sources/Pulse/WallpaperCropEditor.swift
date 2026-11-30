@@ -104,11 +104,11 @@ struct WallpaperCropEditor: View {
         .accessibilityValue("\(Int((position.wrappedValue * 100).rounded())) percent")
     }
 
-    private func cropControl(size: CGSize) -> some View {
+    @ViewBuilder private func cropControl(size: CGSize) -> some View {
         let scale = size.width / source.width
         let rect = crop.applying(CGAffineTransform(scaleX: scale, y: scale))
         let outline = Capsule().path(in: rect)
-        return ZStack {
+        let control = ZStack {
             Path { path in
                 path.addRect(CGRect(origin: .zero, size: size))
                 path.addPath(outline)
@@ -118,7 +118,6 @@ struct WallpaperCropEditor: View {
             outline.stroke(.white, lineWidth: 2)
         }
         .contentShape(Rectangle())
-        .pointerStyle(grabOffset == nil ? .grabIdle : .grabActive)
         .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
             editingPicture = true
             if grabOffset == nil {
@@ -132,6 +131,11 @@ struct WallpaperCropEditor: View {
             }
             grabOffset = nil
         })
+        if #available(macOS 15, *) {
+            control.pointerStyle(grabOffset == nil ? .grabIdle : .grabActive)
+        } else {
+            control
+        }
     }
 
     private func move(to point: CGPoint, offset: CGSize, in size: CGSize) {

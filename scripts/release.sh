@@ -6,6 +6,7 @@
 # are several), a notarytool keychain profile (NOTARY_PROFILE, default "notary"), Sparkle's EdDSA key in the
 # login Keychain and the release notes in docs/releases/<version>.md.
 # scripts/site.sh then puts the appcast, the notes and the version on the gh-pages branch.
+# --dry-run builds and checks the local, ad-hoc-signed app without contacting Apple.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -f .env ]] && source .env
@@ -13,20 +14,42 @@ PROFILE="${NOTARY_PROFILE:-notary}"
 KEY_ACCOUNT=io.github.tommyent.pulse   # Sparkle's EdDSA key in the login Keychain, kept apart from other apps' keys
 SPARKLE_BIN=.build/artifacts/sparkle/Sparkle/bin
 fail() { print -u2 -- "release: $1"; exit 1 }
+DRY=0
+if [[ "${1:-}" == --dry-run ]]; then DRY=1; shift; fi
+(( $# == 0 )) || fail "usage: scripts/release.sh [--dry-run]"
 
 git diff --quiet HEAD -- || fail "commit the tracked changes first: a release is built from a commit"
 # Untracked files count too: SwiftPM compiles everything in Sources/Pulse, and the manifest would name a commit without them.
 [[ -z "$(git status --porcelain -- Sources Package.swift Package.resolved package.sh scripts)" ]] || fail "commit or remove the untracked build files first: a release is built from a commit"
-if [[ -z "${DEVELOPER_ID:-}" ]]; then
+if (( ! DRY )) && [[ -z "${DEVELOPER_ID:-}" ]]; then
     IDS=("${(@f)$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)"$/\1/p' | sort -u)}")
     (( ${#IDS} == 1 )) && [[ -n "${IDS[1]}" ]] || fail "set DEVELOPER_ID: expected one Developer ID Application identity"
     DEVELOPER_ID="${IDS[1]}"
 fi
-TEAM="${${DEVELOPER_ID##*\(}%\)}"
 
 ./scripts/check.sh
-PULSE_RELEASE=1 ./package.sh --only-use-versions-from-resolved-file   # no PulseCommit: a release is named by its version
-PLIST=.build/Pulse.app/Contents/Info.plist
+PULSE_RELEASE=1 ./package.sh --arch arm64 --only-use-versions-from-resolved-file
+BUNDLE=.build/Pulse.app
+PLIST="$BUNDLE/Contents/Info.plist"
+MINOS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
+SDK="$(xcrun --sdk macosx --show-sdk-version)"
+for binary in "$BUNDLE/Contents/MacOS/Pulse" "$BUNDLE/Contents/Helpers/pulse"; do
+    [[ "$(lipo -archs "$binary")" == arm64 ]] || fail "$binary is not arm64-only"
+    STAMP="$(xcrun vtool -show-build "$binary")"
+    print -r -- "$STAMP" | awk -v minos="$MINOS" -v sdk="$SDK" '
+        $1 == "minos" && $2 == minos { targets++ }
+        $1 == "sdk" && $2 == sdk { sdks++ }
+        END { exit targets != 1 || sdks != 1 }
+    ' || fail "$binary does not match LSMinimumSystemVersion $MINOS and SDK $SDK"
+    print -r -- "${binary:t}: arm64, minos $MINOS, SDK $SDK"
+done
+print -r -- "LSMinimumSystemVersion: $MINOS"
+if (( DRY )); then
+    print -r -- "dry run: $BUNDLE built and checked without contacting Apple"
+    exit 0
+fi
+
+TEAM="${${DEVELOPER_ID##*\(}%\)}"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
 NOTES="docs/releases/$VERSION.md"
@@ -36,7 +59,7 @@ NOTES="docs/releases/$VERSION.md"
     || fail "SUPublicEDKey in package.sh is not the public half of the Keychain's $KEY_ACCOUNT key"
 OUT="$(mktemp -d .build/release.XXXXXX)"
 APP="$OUT/Pulse.app"
-ditto .build/Pulse.app "$APP"
+ditto "$BUNDLE" "$APP"
 
 # Nested code first, inside-out and without --deep, as Sparkle's documentation signs it; then the app.
 FW="$APP/Contents/Frameworks/Sparkle.framework"

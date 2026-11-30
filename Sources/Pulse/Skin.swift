@@ -1,7 +1,18 @@
+import AppKit
 import SwiftUI
 #if canImport(PulseCore)
 import PulseCore
 #endif
+
+extension Color {
+    func pulseMix(with other: Color, by fraction: Double) -> Color {
+        if #available(macOS 15, *) { return mix(with: other, by: fraction) }
+        guard let base = NSColor(self).usingColorSpace(.extendedSRGB),
+              let added = NSColor(other).usingColorSpace(.extendedSRGB),
+              let mixed = base.blended(withFraction: fraction, of: added) else { return self }
+        return Color(nsColor: mixed)
+    }
+}
 
 extension AccountID {
     /// Display P3, not sRGB: the same hues as before, deep enough to hold their own next to
@@ -270,8 +281,8 @@ struct PulseSkin: Codable, Equatable {
             var inner: [SkinShadow]  // the puck's own shading
         }
 
-        var bubbleFace: Color { bubble?.color ?? face.color.mix(with: .white, by: 0.09) }
-        var discFloor: Color { discWell?.color ?? floor.color.mix(with: .white, by: 0.16) }
+        var bubbleFace: Color { bubble?.color ?? face.color.pulseMix(with: .white, by: 0.09) }
+        var discFloor: Color { discWell?.color ?? floor.color.pulseMix(with: .white, by: 0.16) }
 
         /// Groove's rings as in dark, on Fable's white slab: its gradient, grain, light and shadows, embossed text
         /// and raised icons. The slab's drop shadow is shortened as dark's is, to end inside the panel's 12 pt.
