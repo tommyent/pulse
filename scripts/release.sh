@@ -130,6 +130,7 @@ cp "$NOTES" "$OUT/updates/Pulse-$VERSION.md"
     --link "https://tommyent.github.io/pulse/" "$OUT/updates"
 APPCAST="$(<"$OUT/updates/appcast.xml")"
 for want in "<sparkle:version>$BUILD</sparkle:version>" "<sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>" \
+    "<sparkle:minimumSystemVersion>$MINOS</sparkle:minimumSystemVersion>" \
     "url=\"https://github.com/tommyent/pulse/releases/download/v$VERSION/Pulse-$VERSION.dmg\"" \
     "length=\"$(stat -f %z "$DMG")\"" "sparkle:edSignature=" \
     "<sparkle:releaseNotesLink>https://tommyent.github.io/pulse/notes/Pulse-$VERSION.md</sparkle:releaseNotesLink>"; do

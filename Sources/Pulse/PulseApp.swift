@@ -20,18 +20,19 @@ extension Bundle {
     private static let warningKey = "dismissedUnsupportedMacOSWarning"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let version = Self.oldestTested
+        let cutoff = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         guard !ProcessInfo.processInfo.isOperatingSystemAtLeast(Self.oldestTested),
-              !UserDefaults.standard.bool(forKey: Self.warningKey) else { return }
+              UserDefaults.standard.string(forKey: Self.warningKey) != cutoff else { return }
         RunLoop.main.perform(inModes: [.default]) {
             MainActor.assumeIsolated {
                 let alert = NSAlert()
-                let version = Self.oldestTested
                 alert.messageText = "Unsupported macOS version"
-                alert.informativeText = "The oldest macOS version tested with this build is \(version.majorVersion).\(version.minorVersion).\(version.patchVersion). You can continue using Pulse."
+                alert.informativeText = "The oldest macOS version tested with this build is \(cutoff). You can continue using Pulse."
                 alert.addButton(withTitle: "Continue")
-                NSApp.activate()
+                NSApp.activate(ignoringOtherApps: true)
                 alert.runModal()
-                UserDefaults.standard.set(true, forKey: Self.warningKey)
+                UserDefaults.standard.set(cutoff, forKey: Self.warningKey)
             }
         }
     }
