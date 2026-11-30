@@ -53,7 +53,7 @@ Coding agents can run `/Applications/Pulse.app/Contents/Helpers/pulse usage [--j
 2. Drag Pulse to Applications and open it.
 3. Sign in to the provider CLIs you use, or choose **Connect** for Claude and Grok. [Setup details](docs/getting-started.md).
 
-Built for Apple silicon. Tested on macOS 26.7.3. Releases are signed, notarized and update in the app.
+Built for Apple silicon. Tested on macOS 14.6.1 and 26.7.3. Releases are signed, notarized and update in the app.
 
 ## Docs
 

@@ -16,7 +16,7 @@ extension Bundle {
 }
 
 @MainActor private final class LaunchDelegate: NSObject, NSApplicationDelegate {
-    private static let oldestTested = OperatingSystemVersion(majorVersion: 26, minorVersion: 7, patchVersion: 3)
+    private static let oldestTested = OperatingSystemVersion(majorVersion: 14, minorVersion: 6, patchVersion: 1)
     private static let warningKey = "dismissedUnsupportedMacOSWarning"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
