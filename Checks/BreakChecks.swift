@@ -168,8 +168,12 @@ enum BreakChecks {
         // Test breaks leave no history due time and no snooze, even when a real break is about to come due.
         s = BreakSchedule(settings: on, now: t0)
         assert(s.begin(.long, now: at(1)) == .countdown(.long) && s.begin(.long, now: at(1)) == nil)
-        assert(s.tick(now: at(1.5), idle: 0, voiceActive: false) == .start(.long))
-        assert(s.tick(now: at(6.5), idle: 0, voiceActive: false) == .end(.long, .taken, due: nil))
+        assert(s.tick(now: at(1.5), idle: 30, voiceActive: false) == .start(.long))
+        assert(s.tick(now: at(6.5), idle: 330, voiceActive: false) == .end(.long, .taken, due: nil))
+        let afterPreview = at(6.5).addingTimeInterval(1)
+        let event = s.tick(now: afterPreview, idle: 331, voiceActive: false)
+        assert(event == nil, "A preview that times out gives no away credit, got \(String(describing: event))")
+        assert(s.nextMicro == at(20) && s.nextLong == at(60))
         assert(s.begin(.micro, now: at(18)) == .countdown(.micro) && s.startNow(at(18)) == .start(.micro))
         assert(s.backToWork(at(18.1)) == .end(.micro, .endedEarly, due: nil))
         assert(s.begin(.micro, now: at(19)) == .countdown(.micro) && s.startNow(at(19)) == .start(.micro))
@@ -180,6 +184,13 @@ enum BreakChecks {
         let realSnooze = s.snoozedUntil
         assert(s.begin(.micro, now: at(21)) == .countdown(.micro))
         assert(s.snooze(at(21.1)) == .end(.micro, .snoozed, due: nil) && s.snoozedUntil == realSnooze)
+        // A real snooze is still pending while a preview runs on an already idle Mac.
+        assert(s.begin(.micro, now: at(22)) == .countdown(.micro))
+        assert(s.tick(now: at(22.5), idle: 310, voiceActive: false) == .start(.micro))
+        let previewEnd = at(22.5).addingTimeInterval(on.microLength)
+        assert(s.tick(now: previewEnd, idle: 330, voiceActive: false) == .end(.micro, .taken, due: nil))
+        assert(s.tick(now: previewEnd.addingTimeInterval(1), idle: 331, voiceActive: false) == nil)
+        assert(s.nextMicro == at(20) && s.nextLong == at(60) && s.snoozedUntil == realSnooze)
         var hookOff = BreakSchedule(settings: off, now: t0)
         assert(hookOff.begin(.micro, now: at(1)) == nil)
 

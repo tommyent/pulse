@@ -422,8 +422,8 @@ struct BreakSchedule {
 
     private mutating func finish(_ kind: BreakKind, _ outcome: Outcome, now: Date) -> Event {
         let due = currentDue
+        if outcome == .taken || outcome == .endedEarly { lastBreakEnd = now }
         if let due {
-            if outcome == .taken || outcome == .endedEarly { lastBreakEnd = now }
             if kind == .long {
                 nextLong = Self.slot(after: due, every: settings.longEvery, past: now)
                 // the micro slot it took the place of, and any that passed during it
