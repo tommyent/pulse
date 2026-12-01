@@ -273,8 +273,9 @@ final class BreakController: ObservableObject {
         }
         defer { saveClocks() }
         guard let event else {
-            if previewsBackdrops && onScreen {
-                let next = BreakBackdrop.preview(elapsed: now.timeIntervalSince(breakStarted))
+            if previewsBackdrops && onScreen && !schedule.phase.isPaused {
+                let r = remaining(now)
+                let next = BreakBackdrop.preview(elapsed: r.total - r.left)
                 if backdrop != next { backdrop = next }
             }
             return publish()
