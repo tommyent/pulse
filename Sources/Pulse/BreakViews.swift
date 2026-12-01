@@ -166,7 +166,8 @@ struct BreakOverlayView: View {
                 }
                 VStack(spacing: 0) {
                     title(size: 50 * s, s).perch(.text)   // words the floating rings keep clear of
-                    clock(s, digits: 172 * s, bar: 368 * s, color: colors.bar, align: .center, ink: ink).perch(.text).padding(.top, 34 * s)
+                    clock(s, digits: 172 * s, bar: 368 * s, color: colors.bar, align: .center, ink: ink, showsProgress: backdrop != .eclipse)
+                        .perch(.text).padding(.top, 34 * s)
                     label(s, ink: ink).padding(.top, 20 * s)
                     ideaLine(s, width: 760 * s, font: 22 * s, top: 46 * s, bar: colors.bar, ink: ink)
                     buttons(s).padding(.top, 72 * s)
@@ -225,7 +226,8 @@ struct BreakOverlayView: View {
             .tracking(-size * 0.014)
     }
 
-    private func clock(_ s: CGFloat, digits: CGFloat, bar: CGFloat, color: UInt32, align: HorizontalAlignment, ink: BreakInk) -> some View {
+    private func clock(_ s: CGFloat, digits: CGFloat, bar: CGFloat, color: UInt32, align: HorizontalAlignment,
+                       ink: BreakInk, showsProgress: Bool = true) -> some View {
         let paused = controller.phase.isPaused
         return TimelineView(.periodic(from: .now, by: 0.5)) { context in
             let r = controller.remaining(context.date)
@@ -238,6 +240,7 @@ struct BreakOverlayView: View {
                     .tint(paused ? PulsePalette.secondary : Color(rgb: color))
                     .frame(width: bar)
                     .padding(.top, digits * 0.27)
+                    .opacity(showsProgress ? 1 : 0)
             }
             .fixedSize()
             .accessibilityElement(children: .ignore)
