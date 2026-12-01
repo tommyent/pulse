@@ -36,7 +36,7 @@ struct AgentsRing: View, Animatable {
     var size: CGFloat = 52
     var showCount = true
     var beside = false   // the number to the ring's right, not under it
-    var held = false     // a quiet rule is holding the sound and the alert
+    var held = false     // a quiet rule is holding the sound (`AgentHold.explained`)
 
     var body: some View {
         let layout = ringItemLayout(beside: beside)
@@ -144,7 +144,7 @@ struct AgentsCard: View {
     private struct Spot: Equatable { let id: String?, at: Int? }   // the keyboard's row and its place in the card
     let agents: [BreakAgent]
     var dismissed: [String: BreakAgent.Wait] = [:]
-    var hold: AgentHold? = nil   // the quiet rule holding the sound and the alert
+    var hold: AgentHold? = nil   // the quiet rule holding the sound (`AgentHold.explained`)
     var contexts: [String: AgentContext] = [:]   // idle agents' context, by block, where it could be read
     var selection: AgentCardSelection? = nil     // the keyboard's row, while the shortcut has the card open
     let show: (BreakAgent) -> Void
@@ -540,7 +540,7 @@ struct AgentSettingsSection: View {
                         Text("While the ring is on, Pulse reads pane labels and status lines through Rex. It never starts a Rex server. Orange means an agent is waiting, red means it failed, and a tick marks a recent finish.")
                         Text("While the card is open, Pulse also checks context usage for idle local agents. It uses the process start time and open files to find the agent’s session, then reads its token counts. This needs no extra permission.")
                         Text("When an agent needs you, a pop-up beside the ring lists it with what it waits on. Codex doesn’t tell Rex, so for a Codex agent on this Mac waiting on a question, Pulse reads the question from the agent’s session file the same way, when it can tell which one. It never reads a Codex approval’s reason or command.")
-                        Text("Use ↑ and ↓ to choose an agent, Return to show its pane in Rex, or Esc to close the card. Replies happen in Rex. Pulse sends no notifications and holds its pop-up, sound and alert while Rex is in front.")
+                        Text("Use ↑ and ↓ to choose an agent, Return to show its pane in Rex, or Esc to close the card. Replies happen in Rex. Pulse sends no notifications.")
                     }
                     .font(.callout).foregroundStyle(.pulseSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -583,12 +583,12 @@ struct AgentSettingsSection: View {
                 .accessibilityLabel("Hold the agents pop-up, sounds and alerts while breaks are paused")
                 Toggle(isOn: $settings.holdDuringCalls) {
                     Text("During calls")
-                    Text("While an app is using the microphone, and during a Pulse voice call")
+                    Text("Stays silent while an app is using the microphone, and during a Pulse voice call. The pop-up and the alert still show; the sound plays when the call ends")
                 }
-                .accessibilityLabel("Hold the agents pop-up, sounds and alerts during calls")
+                .accessibilityLabel("Hold the agents sound during calls")
                 Toggle("While the screen is locked", isOn: $settings.holdWhileLocked)
                     .accessibilityLabel("Hold the agents pop-up, sounds and alerts while the screen is locked")
-                Text("They always wait during a break on screen and while Rex is in front, too. The rail keeps counting. When the hold ends, the pop-up lists the agents still waiting. If the alert is on and a wait has passed its minutes, one alert covers them all; otherwise the sound you chose plays once.")
+                Text("They always wait during a break on screen, too. The rail keeps counting. When the hold ends, the pop-up lists the agents still waiting. If the alert is on and a wait has passed its minutes, one alert covers them all; otherwise the sound you chose plays once.")
                     .font(.caption).foregroundStyle(.pulseSecondary)
             }
         }

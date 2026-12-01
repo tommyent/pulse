@@ -8,9 +8,9 @@ struct AgentSettings: Codable, Equatable {
     var sound = ""           // a sound's name, as Battery's pickers list them; "" is None, because Rex has sounds of its own
     var waitAlert = true     // the centre-screen alert once an agent has waited `waitMinutes`
     var waitMinutes = 5
-    // the quiet rules: the sound and the alert wait
+    // the quiet rules: the pop-up, the sound and the alert wait
     var holdWhilePaused = true   // while breaks are paused from the cup,
-    var holdDuringCalls = true   // while an app uses the microphone or a Pulse voice call runs,
+    var holdDuringCalls = true   // (only the sound) while an app uses the microphone or a Pulse voice call runs,
     var holdWhileLocked = true   // and while the screen is locked or the Mac asleep
 
     static let waitChoices = [1, 2, 5, 10, 15, 30]
@@ -202,7 +202,7 @@ extension BreakAgent {
 
 /// The pop-up beside the agents ring: whoever needs you (waiting or failed), from the moment they do until they no
 /// longer do or the pop-up is closed for them. A wait or failure closed with the × or a click on its row stays closed;
-/// a new one opens it again. While a quiet rule holds it lists nobody, as the sound and the alert wait; the overlay
+/// a new one opens it again. While a quiet rule other than a call holds (`AgentHold.holdsAll`) it lists nobody; the overlay
 /// also hides it while a card is open, which lists the same agents. Everything it keeps for a wait (closed, read out,
 /// what a Codex agent asks, a line already worked out) is for that exact wait (`BreakAgent.Wait`), and goes with it.
 struct AgentPopup {
@@ -356,22 +356,26 @@ struct AgentCardSelection: Equatable {
     static func shortcutOpens(cardVisible: Bool, sideCard: String?) -> Bool { !(cardVisible && sideCard == "agents") }
 }
 
-/// A quiet rule that is holding the agents pop-up, Pulse's own sound and its alert right now.
+/// A quiet rule that is holding the agents pop-up, Pulse's own sound and its alert right now; a call, only the sound.
 enum AgentHold: Equatable {
-    case locked, onBreak, voiceCall, paused(until: Date), call, rexInFront
+    case locked, onBreak, voiceCall, paused(until: Date), call
 
-    /// The rule in force. Two hold always, with no switch: a break on screen, which covers the alert and makes Pulse
-    /// the app in front, and Rex in front, where you're already there and Rex shows its own marks. `microphone` is
+    /// The rule in force. A break on screen, which covers the alert and makes Pulse the app in front, holds always,
+    /// with no switch. The rules that hold everything go before a call, which holds only the sound. `microphone` is
     /// read only when no rule before it holds: reading it costs a couple of milliseconds.
     static func current(_ s: AgentSettings, now: Date, locked: Bool, onBreak: Bool, voiceCall: Bool, pausedUntil: Date?,
-                        rexInFront: Bool, microphone: () -> Bool) -> AgentHold? {
+                        microphone: () -> Bool) -> AgentHold? {
         if s.holdWhileLocked, locked { return .locked }
         if onBreak { return .onBreak }
-        if s.holdDuringCalls, voiceCall { return .voiceCall }
         if s.holdWhilePaused, let until = pausedUntil, until > now { return .paused(until: until) }
+        if s.holdDuringCalls, voiceCall { return .voiceCall }
         if s.holdDuringCalls, microphone() { return .call }
-        return rexInFront ? .rexInFront : nil
+        return nil
     }
+
+    /// Whether the rule holds the pop-up and the alert as well as the sound. A call holds only the sound, until it's
+    /// over: the pop-up lists who needs you and the alert comes on time, without its system sound.
+    var holdsAll: Bool { self != .call && self != .voiceCall }
 
     /// A break holds while it's on screen and for 3 s after it: Pulse was the app in front for it, and what was in
     /// front before (Rex, perhaps) needs a moment to come back.
@@ -379,33 +383,34 @@ enum AgentHold: Equatable {
         onScreen || now.timeIntervalSince(ended) < 3
     }
 
-    /// Whether the ring carries the bell with a stroke and the card says why: not for Rex in front, which is most of
-    /// the day, and not for a lock or a break, when the rail can't be seen.
-    var shown: Bool { self != .rexInFront && self != .locked && self != .onBreak }
+    /// Whether the ring carries the bell with a stroke and the card says why: not for a lock or a break, when the rail
+    /// can't be seen.
+    var shown: Bool { self != .locked && self != .onBreak }
 
-    /// The rule the ring and the card explain: one that is `shown`, whatever the sound and alert settings, since every
-    /// rule holds the pop-up.
-    static func explained(_ rule: AgentHold?) -> AgentHold? { rule?.shown == true ? rule : nil }
+    /// The rule the ring and the card explain: one that is `shown`. A pause, whatever the sound and alert settings,
+    /// since it holds the pop-up; a call only while a sound is chosen (`sound`), the one thing it holds.
+    static func explained(_ rule: AgentHold?, sound: Bool) -> AgentHold? {
+        guard let rule, rule.shown, rule.holdsAll || sound else { return nil }
+        return rule
+    }
 
     /// The card's last line while the rule holds. `time` writes the pause's end as a time of day.
     func line(_ time: (Date) -> String) -> String? {
         switch self {
         case let .paused(until): "The pop-up, sounds and alerts wait until breaks resume at \(time(until))"
-        case .call: "The pop-up, sounds and alerts wait for your call to end"
-        case .voiceCall: "The pop-up, sounds and alerts wait for your voice call to end"
-        case .locked, .onBreak, .rexInFront: nil
+        case .call: "The sound waits for your call to end"
+        case .voiceCall: "The sound waits for your voice call to end"
+        case .locked, .onBreak: nil
         }
     }
 
-    /// The alert's second line once the rule is over.
+    /// The alert's second line once the rule that held it is over. A call holds no alert.
     var after: String? {
         switch self {
         case .paused: "While breaks were paused"
-        case .call: "During your call"
-        case .voiceCall: "During your voice call"
         case .locked: "While the screen was locked"
         case .onBreak: "During your break"
-        case .rexInFront: nil
+        case .call, .voiceCall: nil
         }
     }
 }
@@ -413,12 +418,14 @@ enum AgentHold: Equatable {
 /// Decides when Pulse's own sound and centre-screen alert fire for agents that need you. The sound comes once as a
 /// wait begins. The alert comes once a wait it hasn't announced passes the chosen minutes, and then covers everyone
 /// who needs you, so each wait is announced once. While a quiet rule holds, neither fires; afterwards one alert (or,
-/// with the alert off, one sound) covers whoever still needs you.
+/// with the alert off, one sound) covers whoever still needs you. A call holds only the sound: the alert comes on
+/// time without its system sound, and the sound plays once the call is over.
 struct AgentNotifier {
     struct Result: Equatable {
         var sound = false   // play the chosen sound
         var alert = false   // show the alert, or leave the open one up
         var after: AgentHold?   // the rule that held this alert back
+        var quiet = false   // the alert without its system sound: a call is on
     }
 
     private var sounded: [String: BreakAgent.Wait] = [:]   // block → the wait whose sound has played or was held
@@ -442,20 +449,22 @@ struct AgentNotifier {
         }
         let wantsSound = !settings.sound.isEmpty && !fresh.isEmpty
         for agent in fresh { sounded[agent.id] = waits[agent.id] }
-        if let hold {
+        if wantsSound, hold != nil { owesSound = true }
+        if let hold, hold.holdsAll {
             if wantsSound || due { heldBack = hold }
-            if wantsSound { owesSound = true }
             return Result()
         }
+        let call = hold != nil
         var result = Result()
         if due {
             for agent in needing { alerted[agent.id] = waits[agent.id] }
-            result = Result(alert: true, after: heldBack)   // the alert has the system sound: no second one
-        } else if wantsSound || (owesSound && !settings.sound.isEmpty) {
+            // the alert has the system sound, so no second one; during a call, neither
+            result = Result(alert: true, after: heldBack, quiet: call)
+        } else if !call, wantsSound || (owesSound && !settings.sound.isEmpty) {
             result.sound = true
         }
         heldBack = nil
-        owesSound = false
+        if !call { owesSound = false }   // a call keeps the sound owed until it's over
         return result
     }
 }

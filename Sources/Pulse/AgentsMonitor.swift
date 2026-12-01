@@ -17,8 +17,8 @@ final class AgentsMonitor: ObservableObject {
     @Published private(set) var agents: [BreakAgent] = []
     /// The failures whose × was clicked, by block, each as that failure (`BreakAgent.Wait`).
     @Published private(set) var dismissed: [String: BreakAgent.Wait] = [:]
-    /// The quiet rule that is holding a sound or an alert back while someone needs you; nil for the rules that show
-    /// nothing (Rex in front, a locked screen).
+    /// The quiet rule the ring and the card explain while someone needs you (`AgentHold.explained`); nil for the rules
+    /// that show nothing (a locked screen, a break) and for a call with no sound chosen.
     @Published private(set) var hold: AgentHold?
     /// Whether Pulse found the `rex` command on this Mac. Stand-in agents count, so the ring can be tried without Rex.
     @Published private(set) var rexFound = false
@@ -29,7 +29,7 @@ final class AgentsMonitor: ObservableObject {
     /// Why the card's shortcut isn't working, for Settings: it's the voice shortcut's, or it couldn't be registered.
     @Published var shortcutNote: String?
     /// Who the pop-up beside the ring lists (`AgentPopup.rows`): empty while nobody needs you, while a quiet rule
-    /// holds, or once it was closed for everyone. The overlay hides it while a card is open.
+    /// other than a call holds, or once it was closed for everyone. The overlay hides it while a card is open.
     @Published private(set) var popup: [AgentBoard.Row] = []
     /// What each of them waits on, by block, as one line (`AgentPopup.line`).
     @Published private(set) var popupLines: [String: String] = [:]
@@ -71,12 +71,12 @@ final class AgentsMonitor: ObservableObject {
                 self?.update()
             }
             .store(in: &cancellables)
-        // The quiet rules hold the pop-up: it goes as one starts, not at the next tick, and comes back as it ends. Each
-        // is read after its own change (`receive(on:)`): Rex coming forward, a voice call, a break on screen or a pause
-        // from the cup (BreakController's changes), the screen locking or the Mac sleeping, and a call's microphone.
+        // The quiet rules hold the pop-up (a call, the sound): it goes as one starts, not at the next tick, and comes
+        // back as it ends, when a sound owed plays. Each is read after its own change (`receive(on:)`): a voice call, a
+        // break on screen or a pause from the cup (BreakController's changes), the screen locking or the Mac
+        // sleeping, and a call's microphone.
         let workspace = NSWorkspace.shared.notificationCenter, distributed = DistributedNotificationCenter.default()
         Publishers.MergeMany(
-            workspace.publisher(for: NSWorkspace.didActivateApplicationNotification).map { _ in () }.eraseToAnyPublisher(),
             workspace.publisher(for: NSWorkspace.willSleepNotification).map { _ in () }.eraseToAnyPublisher(),
             workspace.publisher(for: NSWorkspace.didWakeNotification).map { _ in () }.eraseToAnyPublisher(),
             distributed.publisher(for: .init("com.apple.screenIsLocked")).map { _ in () }.eraseToAnyPublisher(),
@@ -121,12 +121,12 @@ final class AgentsMonitor: ObservableObject {
         if fresh != board { board = fresh }
         let needing = fresh.needing
         let rule = needing.isEmpty ? nil : currentHold(now)
-        let holding = AgentHold.explained(rule)
+        let holding = AgentHold.explained(rule, sound: !settings.sound.isEmpty)
         if holding != hold { hold = holding }
         let result = notifier.step(needing, now: now, settings: settings, hold: rule)
         if result.sound { play(settings.sound) }
-        updateAlert(fire: result.alert, after: result.after)
-        updatePopup(fresh, held: rule != nil, now: now)
+        updateAlert(fire: result.alert, after: result.after, quiet: result.quiet)
+        updatePopup(fresh, held: rule?.holdsAll == true, now: now)
 
         let every: TimeInterval? = needing.isEmpty ? (fresh.justFinished ? 30 : nil) : 5
         guard every != timer?.timeInterval else { return }
@@ -144,7 +144,6 @@ final class AgentsMonitor: ObservableObject {
         return AgentHold.current(settings, now: now, locked: breaks.away,
                                  onBreak: AgentHold.breakHolds(onScreen: breaks.onScreen, ended: breaks.breakEnded, now: now),
                                  voiceCall: CodexPetSession.shared.voiceState != .off, pausedUntil: breaks.pausedUntil,
-                                 rexInFront: NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.rexApp,
                                  microphone: BreakController.microphoneInUse)
     }
 
@@ -157,10 +156,10 @@ final class AgentsMonitor: ObservableObject {
 
     // MARK: the alert
 
-    /// One alert for everyone who needs you, with the system sound once. While it's open (`AgentAlert`) it drops
-    /// clicked waits, follows new waits and updates (`AlertRefresh`), never plays a second sound, and closes once
-    /// nobody is left on it or nobody needs you.
-    private func updateAlert(fire: Bool, after: AgentHold?) {
+    /// One alert for everyone who needs you, with the system sound once, or none while a call is on (`quiet`). While
+    /// it's open (`AgentAlert`) it drops clicked waits, follows new waits and updates (`AlertRefresh`), never plays a
+    /// second sound, and closes once nobody is left on it or nobody needs you.
+    private func updateAlert(fire: Bool, after: AgentHold?, quiet: Bool) {
         guard let state else { return }
         switch alertState.update(board, fire: fire, after: after) {
         case .none:
@@ -175,8 +174,8 @@ final class AgentsMonitor: ObservableObject {
             panel?.close()
             panel = AlertPanel.show(view, announcing: AgentsAlertView.title(needing.count), state: state)
             if sound {
-                NSSound.beep()   // the alert sound chosen in System Settings → Sound
-                log.notice("agents alert: \(needing.count) need you\(after.map { ", held by \($0)" } ?? "", privacy: .public)")
+                if !quiet { NSSound.beep() }   // the alert sound chosen in System Settings → Sound
+                log.notice("agents alert: \(needing.count) need you\(after.map { ", held by \($0)" } ?? "", privacy: .public)\(quiet ? ", silent during a call" : "", privacy: .public)")
             }
         }
     }

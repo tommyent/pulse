@@ -1503,24 +1503,25 @@ enum AgentChecks {
 
     static func quietRules() {
         let s = AgentSettings(), until = at(90)
-        func hold(_ s: AgentSettings = s, locked: Bool = false, onBreak: Bool = false, voice: Bool = false, paused: Date? = nil, rex: Bool = false,
+        // Rex in front holds nothing: the app in front isn't one of the rules' inputs
+        func hold(_ s: AgentSettings = s, locked: Bool = false, onBreak: Bool = false, voice: Bool = false, paused: Date? = nil,
                   mic: Bool = false) -> AgentHold? {
-            AgentHold.current(s, now: at(0), locked: locked, onBreak: onBreak, voiceCall: voice, pausedUntil: paused, rexInFront: rex, microphone: { mic })
+            AgentHold.current(s, now: at(0), locked: locked, onBreak: onBreak, voiceCall: voice, pausedUntil: paused, microphone: { mic })
         }
         assert(hold() == nil)
-        assert(hold(locked: true, onBreak: true, voice: true, paused: until, rex: true, mic: true) == .locked)
-        assert(hold(onBreak: true, voice: true, paused: until, rex: true, mic: true) == .onBreak)
-        assert(hold(voice: true, paused: until, rex: true, mic: true) == .voiceCall)
-        assert(hold(paused: until, rex: true, mic: true) == .paused(until: until))
-        assert(hold(rex: true, mic: true) == .call && hold(rex: true) == .rexInFront)
+        assert(hold(locked: true, onBreak: true, voice: true, paused: until, mic: true) == .locked)
+        assert(hold(onBreak: true, voice: true, paused: until, mic: true) == .onBreak)
+        // a pause holds everything, so it goes before a call, which holds only the sound
+        assert(hold(voice: true, paused: until, mic: true) == .paused(until: until))
+        assert(hold(voice: true, mic: true) == .voiceCall && hold(mic: true) == .call)
         assert(hold(paused: at(-1)) == nil, "a pause that has run out holds nothing")
-        // each switch turns its own rule off; a break on screen and Rex in front have none
+        assert(hold(paused: at(-1), mic: true) == .call)
+        // each switch turns its own rule off; a break on screen has none
         var off = s; off.holdWhileLocked = false; off.holdDuringCalls = false; off.holdWhilePaused = false
-        assert(hold(off, locked: true, voice: true, paused: until, mic: true) == nil && hold(off, rex: true) == .rexInFront)
-        assert(hold(off, locked: true, onBreak: true, rex: true) == .onBreak)
-        // a break makes Pulse the app in front, so Rex no longer is: the break holds in its place, and for 3 s after
-        // it, until the app that was in front is back
-        assert(hold(onBreak: true, rex: false) == .onBreak)
+        assert(hold(off, locked: true, voice: true, paused: until, mic: true) == nil)
+        assert(hold(off, locked: true, onBreak: true) == .onBreak)
+        // a break holds while it's on screen, and for 3 s after it, until the app that was in front is back
+        assert(hold(onBreak: true) == .onBreak)
         assert(AgentHold.breakHolds(onScreen: true, ended: .distantPast, now: at(0)))
         assert(AgentHold.breakHolds(onScreen: false, ended: at(0), now: at(0.04)) && !AgentHold.breakHolds(onScreen: false, ended: at(0), now: at(0.06)))
         assert(!AgentHold.breakHolds(onScreen: false, ended: .distantPast, now: at(0)))
@@ -1528,28 +1529,39 @@ enum AgentChecks {
         assert(hold(calls, voice: true, mic: true) == nil && hold(calls, locked: true) == .locked)
         // the microphone is only read when no rule before it holds
         var reads = 0
-        _ = AgentHold.current(s, now: at(0), locked: true, onBreak: false, voiceCall: false, pausedUntil: nil, rexInFront: false, microphone: { reads += 1; return true })
-        _ = AgentHold.current(s, now: at(0), locked: false, onBreak: false, voiceCall: false, pausedUntil: until, rexInFront: false, microphone: { reads += 1; return true })
-        _ = AgentHold.current(s, now: at(0), locked: false, onBreak: true, voiceCall: false, pausedUntil: nil, rexInFront: false, microphone: { reads += 1; return true })
-        _ = AgentHold.current(calls, now: at(0), locked: false, onBreak: false, voiceCall: false, pausedUntil: nil, rexInFront: false, microphone: { reads += 1; return true })
+        _ = AgentHold.current(s, now: at(0), locked: true, onBreak: false, voiceCall: false, pausedUntil: nil, microphone: { reads += 1; return true })
+        _ = AgentHold.current(s, now: at(0), locked: false, onBreak: false, voiceCall: false, pausedUntil: until, microphone: { reads += 1; return true })
+        _ = AgentHold.current(s, now: at(0), locked: false, onBreak: true, voiceCall: false, pausedUntil: nil, microphone: { reads += 1; return true })
+        _ = AgentHold.current(s, now: at(0), locked: false, onBreak: false, voiceCall: true, pausedUntil: nil, microphone: { reads += 1; return true })
+        _ = AgentHold.current(calls, now: at(0), locked: false, onBreak: false, voiceCall: false, pausedUntil: nil, microphone: { reads += 1; return true })
         assert(reads == 0)
+
+        // a call holds only the sound: the pop-up lists them as usual; the other rules hold it, the sound and the alert
+        assert(!AgentHold.call.holdsAll && !AgentHold.voiceCall.holdsAll)
+        assert(AgentHold.locked.holdsAll && AgentHold.onBreak.holdsAll && AgentHold.paused(until: until).holdsAll)
+        var p = AgentPopup()
+        let board = AgentBoard([waiting("a", since: 0), failed("x", since: 1)], now: at(6))
+        assert(p.rows(board, held: AgentHold.call.holdsAll).map(\.id) == ["a", "x"] && p.rows(board, held: AgentHold.voiceCall.holdsAll).count == 2)
+        assert(p.rows(board, held: AgentHold.paused(until: until).holdsAll).isEmpty && p.rows(board, held: AgentHold.locked.holdsAll).isEmpty)
 
         // what the card and the later alert say; the ring's bell shows for the three rules with a line
         let time: (Date) -> String = { _ in "3:30 PM" }
         assert(AgentHold.paused(until: until).line(time) == "The pop-up, sounds and alerts wait until breaks resume at 3:30 PM")
-        assert(AgentHold.call.line(time) == "The pop-up, sounds and alerts wait for your call to end")
-        assert(AgentHold.voiceCall.line(time) == "The pop-up, sounds and alerts wait for your voice call to end")
-        assert(AgentHold.locked.line(time) == nil && AgentHold.rexInFront.line(time) == nil && AgentHold.onBreak.line(time) == nil)
+        assert(AgentHold.call.line(time) == "The sound waits for your call to end")
+        assert(AgentHold.voiceCall.line(time) == "The sound waits for your voice call to end")
+        assert(AgentHold.locked.line(time) == nil && AgentHold.onBreak.line(time) == nil)
         assert(!AgentHold.onBreak.shown && AgentHold.onBreak.after == "During your break")
-        assert(AgentHold.paused(until: until).shown && AgentHold.call.shown && AgentHold.voiceCall.shown && !AgentHold.locked.shown && !AgentHold.rexInFront.shown)
+        assert(AgentHold.paused(until: until).shown && AgentHold.call.shown && AgentHold.voiceCall.shown && !AgentHold.locked.shown)
         assert(AgentHold.locked.after == "While the screen was locked" && AgentHold.paused(until: until).after == "While breaks were paused")
-        // the ring and the card explain a call or a pause whatever the sound and alert settings (the review's point 8):
-        // the rule holds the pop-up even with no sound chosen and the alert off; before, the explanation needed one
-        assert(AgentHold.explained(.call) == .call && AgentHold.explained(.voiceCall) == .voiceCall)
-        assert(AgentHold.explained(.paused(until: until)) == .paused(until: until))
-        assert(AgentHold.explained(.rexInFront) == nil && AgentHold.explained(.locked) == nil && AgentHold.explained(.onBreak) == nil)
-        assert(AgentHold.explained(nil) == nil)
-        assert(AgentHold.rexInFront.after == nil)
+        // a call held neither the pop-up nor the alert: the alert has no line for it
+        assert(AgentHold.call.after == nil && AgentHold.voiceCall.after == nil)
+        // the ring and the card explain a pause whatever the sound and alert settings (the review's point 8), as it
+        // holds the pop-up; a call only while a sound is chosen, the one thing it holds (its alert just comes silent)
+        assert(AgentHold.explained(.paused(until: until), sound: false) == .paused(until: until))
+        assert(AgentHold.explained(.call, sound: true) == .call && AgentHold.explained(.voiceCall, sound: true) == .voiceCall)
+        assert(AgentHold.explained(.call, sound: false) == nil && AgentHold.explained(.voiceCall, sound: false) == nil)
+        assert(AgentHold.explained(.locked, sound: true) == nil && AgentHold.explained(.onBreak, sound: true) == nil)
+        assert(AgentHold.explained(nil, sound: true) == nil)
     }
 
     static func notifier() {
@@ -1585,33 +1597,26 @@ enum AgentChecks {
         assert(n.step(three, now: at(86), settings: s, hold: nil) == R(), "one alert, not one for each")
         // answered during the hold: nothing afterwards
         n = AgentNotifier()
-        assert(n.step([a], now: at(6), settings: s, hold: .call) == R())
-        assert(n.step([], now: at(7), settings: s, hold: .call) == R() && n.step([], now: at(8), settings: s, hold: nil) == R())
+        assert(n.step([a], now: at(6), settings: s, hold: .locked) == R())
+        assert(n.step([], now: at(7), settings: s, hold: .locked) == R() && n.step([], now: at(8), settings: s, hold: nil) == R())
         assert(n.step([b], now: at(9), settings: s, hold: nil) == R(alert: true), "a later wait isn't blamed on the old hold")
-        // a locked screen and Rex in front hold it too
+        // a locked screen holds it too
         n = AgentNotifier()
         assert(n.step([a], now: at(6), settings: s, hold: .locked) == R())
-        assert(n.step([a], now: at(7), settings: s, hold: .rexInFront) == R())
-        assert(n.step([a], now: at(8), settings: s, hold: nil) == R(alert: true, after: .rexInFront))
-        // a break on screen: someone is past the limit and held by Rex in front; a break starts, which puts Pulse in
-        // front; nothing fires or counts as announced during it; one alert once it's over
+        assert(n.step([a], now: at(7), settings: s, hold: .locked) == R())
+        assert(n.step([a], now: at(8), settings: s, hold: nil) == R(alert: true, after: .locked))
+        // a break on screen: nothing fires or counts as announced during it; one alert once it's over
         var loudly = s; loudly.sound = "Glass"
         for settings in [s, loudly] {
             n = AgentNotifier()
-            assert(n.step([a], now: at(6), settings: settings, hold: .rexInFront) == R())
             assert(n.step([a], now: at(7), settings: settings, hold: .onBreak) == R())
             assert(n.step([a, b], now: at(9), settings: settings, hold: .onBreak) == R(), "nor for one who starts waiting during it")
             assert(n.step([a, b], now: at(12), settings: settings, hold: nil) == R(alert: true, after: .onBreak))
             assert(n.step([a, b], now: at(13), settings: settings, hold: nil) == R(), "once")
         }
-        // back in Rex after the break: still held, and the alert comes on leaving Rex
-        n = AgentNotifier()
-        assert(n.step([a], now: at(6), settings: s, hold: .rexInFront) == R() && n.step([a], now: at(7), settings: s, hold: .onBreak) == R())
-        assert(n.step([a], now: at(12), settings: s, hold: .rexInFront) == R())
-        assert(n.step([a], now: at(20), settings: s, hold: nil) == R(alert: true, after: .rexInFront))
         // a wait that hasn't reached 5 minutes when the hold ends still waits its 5 minutes
         n = AgentNotifier()
-        assert(n.step([a], now: at(2), settings: s, hold: .call) == R() && n.step([a], now: at(3), settings: s, hold: nil) == R())
+        assert(n.step([a], now: at(2), settings: s, hold: .locked) == R() && n.step([a], now: at(3), settings: s, hold: nil) == R())
         assert(n.step([a], now: at(5), settings: s, hold: nil) == R(alert: true))
 
         // the alert switched off, or a longer wait chosen
@@ -1630,17 +1635,48 @@ enum AgentChecks {
         assert(n.step([a, b], now: at(5), settings: loud, hold: nil) == R(alert: true), "the alert has the system sound: no second one")
         // held, the sound waits: one afterwards for everyone, or none when the alert comes instead
         n = AgentNotifier()
-        assert(n.step([a], now: at(0), settings: loud, hold: .voiceCall) == R())
-        assert(n.step([a, b], now: at(3), settings: loud, hold: .voiceCall) == R())
+        assert(n.step([a], now: at(0), settings: loud, hold: pause) == R())
+        assert(n.step([a, b], now: at(3), settings: loud, hold: pause) == R())
         assert(n.step([a, b], now: at(4), settings: loud, hold: nil) == R(sound: true))
         assert(n.step([a, b], now: at(4.5), settings: loud, hold: nil) == R())
         n = AgentNotifier()
-        assert(n.step([a], now: at(0), settings: loud, hold: .call) == R())
-        assert(n.step([a], now: at(6), settings: loud, hold: nil) == R(alert: true, after: .call))
+        assert(n.step([a], now: at(0), settings: loud, hold: .locked) == R())
+        assert(n.step([a], now: at(6), settings: loud, hold: nil) == R(alert: true, after: .locked))
         assert(n.step([a], now: at(7), settings: loud, hold: nil) == R())
         // with no sound chosen, a held wait owes none
         n = AgentNotifier()
-        assert(n.step([a], now: at(0), settings: noAlert, hold: .call) == R() && n.step([a], now: at(1), settings: noAlert, hold: nil) == R())
+        assert(n.step([a], now: at(0), settings: noAlert, hold: .locked) == R() && n.step([a], now: at(1), settings: noAlert, hold: nil) == R())
+
+        // a call (the microphone in use, or a Pulse voice call) holds only the sound: the alert comes on time without
+        // its system sound, and the sound chosen plays once the call is over
+        for call in [AgentHold.call, .voiceCall] {
+            n = AgentNotifier()
+            assert(n.step([a], now: at(0), settings: loud, hold: call) == R(), "the sound waits")
+            assert(n.step([a, b], now: at(3), settings: loud, hold: call) == R())
+            assert(n.step([a, b], now: at(5), settings: loud, hold: call) == R(alert: true, quiet: true), "the alert on time, silent")
+            assert(n.step([a, b], now: at(6), settings: loud, hold: call) == R())
+            assert(n.step([a, b], now: at(7), settings: loud, hold: nil) == R(sound: true), "the sound once the call is over")
+            assert(n.step([a, b], now: at(8), settings: loud, hold: nil) == R(), "once")
+        }
+        // with no sound chosen the alert still comes, silent, and nothing is owed
+        n = AgentNotifier()
+        assert(n.step([a], now: at(5), settings: s, hold: .call) == R(alert: true, quiet: true) && n.step([a], now: at(6), settings: s, hold: nil) == R())
+        // a call that ends as the alert falls due: the alert, with its system sound, stands for the sound owed
+        n = AgentNotifier()
+        assert(n.step([a], now: at(0), settings: loud, hold: .call) == R() && n.step([a], now: at(5), settings: loud, hold: nil) == R(alert: true))
+        assert(n.step([a], now: at(6), settings: loud, hold: nil) == R())
+        // a pause that held the alert ends during a call: the alert comes then, silent, and says the pause held it
+        n = AgentNotifier()
+        assert(n.step([a], now: at(6), settings: s, hold: pause) == R())
+        assert(n.step([a], now: at(7), settings: s, hold: .call) == R(alert: true, after: pause, quiet: true))
+        // a call that turns into a pause: the sound still waits, now with the pop-up and the alert, until the pause ends
+        n = AgentNotifier()
+        assert(n.step([a], now: at(0), settings: loud, hold: .call) == R() && n.step([a], now: at(5), settings: loud, hold: pause) == R())
+        assert(n.step([a], now: at(6), settings: loud, hold: nil) == R(alert: true, after: pause))
+        // answered during a call: nothing owed
+        n = AgentNotifier()
+        assert(n.step([a], now: at(0), settings: loud, hold: .call) == R() && n.step([], now: at(1), settings: loud, hold: .call) == R())
+        assert(n.step([], now: at(2), settings: loud, hold: nil) == R())
     }
 
     /// An idle agent's context, from made-up session data in a scratch home folder.

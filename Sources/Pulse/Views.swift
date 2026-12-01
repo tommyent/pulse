@@ -1142,7 +1142,7 @@ struct OverlayView: View {
                         .accessibilityHidden(true)
                 }
                 .accessibilityLabel("Agents")
-                .accessibilityValue(board.spoken + (agents.hold != nil ? "; the pop-up, sounds and alerts are waiting" : ""))
+                .accessibilityValue(board.spoken + (agents.hold.map { $0.holdsAll ? "; the pop-up, sounds and alerts are waiting" : "; the sound is waiting" } ?? ""))
                 .accessibilityHint("Shows the agents open in Rex")
             }
             ForEach(state.enabledAccounts) { id in
