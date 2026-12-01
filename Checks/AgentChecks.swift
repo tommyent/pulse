@@ -789,6 +789,8 @@ enum AgentChecks {
         assert(viewChanged == "session:s1")
         assert(RexAgents.viewChangedSession(fromEvent: sessionEvent("block_closed", #"{"block_id":"b9"}"#)) == nil)
         assert(RexAgents.viewChangedSession(fromEvent: json(#"{"type":"hosts_changed"}"#)) == nil)
+        assert(RexAgents.viewChangedSession(fromEvent: json(#"{"type":"session_event","payload":{"session_id":"-invalid","event":{"type":"session_view_changed"}}}"#)) == nil)
+        assert(RexAgents.update(fromEvent: sessionEvent("block_closed", #"{"block_id":"-invalid"}"#)) == nil)
 
         // a wait that is reported again (a new line, a snapshot read again) keeps the time it began
         let first = waiting("b", since: 0, kind: .permission)
@@ -819,7 +821,7 @@ enum AgentChecks {
         assert(RexAgents.remoteApp(fromList: three, label: "Desk Mac") == "client:b", "among several network apps: the one with this Mac's label")
         assert(RexAgents.remoteApp(fromList: three, label: "Unknown") == nil, "several network apps and no way to tell: none is asked")
         assert(RexAgents.localApp(fromList: there)?.id == "client:studio-own" && RexAgents.localApp(fromList: three)?.label == "Studio Mac")
-        let noApp = json(#"{"clients":[{"client_id":"client:cli","info":{"kind":"cli"},"principal":{"transport":"unix"}}]}"#)
+        let noApp = json(#"{"clients":[{"client_id":"client:cli","info":{"kind":"cli"},"principal":{"transport":"unix"}},{"client_id":"-invalid","info":{"kind":"app"},"principal":{"transport":"unix"}}]}"#)
         assert(RexAgents.localApp(fromList: noApp) == nil && RexAgents.remoteApp(fromList: noApp, label: "Desk Mac") == nil)
         assert(RexAgents.localApp(fromList: json("not json")) == nil && RexAgents.remoteApp(fromList: json("not json"), label: "x") == nil)
         // a stream that keeps ending is started again more and more slowly, up to once a minute
@@ -1022,10 +1024,10 @@ enum AgentChecks {
         try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rex.path)
         try! Data(#"{"clients":[{"client_id":"client:studio-app","info":{"kind":"app","label":"Studio Mac"},"principal":{"transport":"tailscale"}},{"client_id":"client:desk-app","info":{"kind":"app","label":"Desk Mac"},"principal":{"transport":"unix"}}]}"#.utf8).write(to: dir.appending(path: "here.json"))
         try! Data(#"{"clients":[{"client_id":"client:studio-own","info":{"kind":"app","label":"Studio Mac"},"principal":{"transport":"unix"}},{"client_id":"client:desk-visiting","info":{"kind":"app","label":"Desk Mac"},"principal":{"transport":"tailscale"}}]}"#.utf8).write(to: dir.appending(path: "there.json"))
-        try! Data(#"{"blocks":[{"block_id":"block:b1","label":"pane","flavor":"com.superlogical.terminal.shell","window_id":"window:w2"},{"block_id":"block:b4","label":"detached","flavor":"com.superlogical.terminal.shell"},{"block_id":"block:b5","label":"closing","flavor":"com.superlogical.terminal.shell","window_id":"window:w2"}]}"#.utf8).write(to: dir.appending(path: "s1.json"))
+        try! Data(#"{"blocks":[{"block_id":"block:b1","label":"pane","flavor":"com.superlogical.terminal.shell","window_id":"window:w2"},{"block_id":"block:b4","label":"detached","flavor":"com.superlogical.terminal.shell"},{"block_id":"block:b5","label":"closing","flavor":"com.superlogical.terminal.shell","window_id":"window:w2"},{"block_id":"-invalid-block","flavor":"com.superlogical.terminal.shell"}]}"#.utf8).write(to: dir.appending(path: "s1.json"))
         try! Data(#"{"blocks":[{"block_id":"block:b3","label":"moved","flavor":"com.superlogical.terminal.shell","window_id":"window:w3"}]}"#.utf8).write(to: dir.appending(path: "s3.json"))
         try! Data(#"{"blocks":[{"block_id":"block:b2","label":"far","flavor":"com.superlogical.terminal.shell","window_id":"window:w9"}]}"#.utf8).write(to: dir.appending(path: "studio-s2.json"))
-        try! Data(#"{"sessions":[{"session_id":"session:s1"},{"session_id":"session:s3"}]}"#.utf8).write(to: dir.appending(path: "sessions.json"))
+        try! Data(#"{"sessions":[{"session_id":"session:s1"},{"session_id":"session:s3"},{"session_id":"-invalid-session"}]}"#.utf8).write(to: dir.appending(path: "sessions.json"))
         func calls() -> [String] {
             defer { try? fm.removeItem(at: log) }
             return ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n")
@@ -1080,6 +1082,9 @@ enum AgentChecks {
         var unplaced = near; unplaced.session = ""
         RexAgents.show(unplaced, rex: rex, thisMac: "Unknown")
         assert(calls().isEmpty, "a stand-in agent has no pane to show")
+        let (_, places) = RexAgents.snapshot(rex, "")!
+        assert(places["block:b1"] != nil && places["-invalid-block"] == nil)
+        assert(!calls().contains { $0.contains("-invalid") }, "invalid session and block IDs must not reach the CLI")
     }
 
     /// The card groups its rows by Mac once agents are on more than one: this Mac first, then each host by its label,

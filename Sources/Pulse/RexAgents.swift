@@ -474,7 +474,7 @@ final class RexAgents: ObservableObject {
         guard let list = run(rex, ["api", "call", "session.list"], on: server),
               let sessions = (try? JSONSerialization.jsonObject(with: list) as? [String: Any])?["sessions"] as? [[String: Any]]
         else { return nil }
-        return sessions.compactMap { $0["session_id"] as? String }
+        return sessions.compactMap { argumentID($0["session_id"]) }
     }
 
     /// One session's terminal panes from `rex block ls -s <session> --json`. nil when the call failed or didn't parse.
@@ -484,7 +484,7 @@ final class RexAgents: ObservableObject {
         else { return nil }
         var out: [String: Place] = [:]
         for block in blocks {
-            guard let id = block["block_id"] as? String,
+            guard let id = argumentID(block["block_id"]),
                   (block["flavor"] as? String)?.hasPrefix("com.superlogical.terminal") == true else { continue }
             out[id] = Place(label: block["label"] as? String ?? "", session: session, window: block["window_id"] as? String ?? "")
         }
@@ -537,7 +537,7 @@ final class RexAgents: ObservableObject {
     /// session and tab. The app does that only with its Remote Control setting on. The caller then brings Rex to the
     /// front. `current` is asked before each request: once it says no (a newer click), nothing more is sent.
     nonisolated static func show(_ agent: BreakAgent, rex: URL, thisMac: String, current: () -> Bool = { true }) {
-        guard !agent.session.isEmpty, current() else { return }
+        guard argumentID(agent.session) != nil, argumentID(agent.id) != nil, !agent.host.hasPrefix("-"), current() else { return }
         guard let fresh = resolve(agent, rex: rex, current: current), current() else { return }
         guard run(rex, ["block", "focus", "-s", fresh.session, fresh.id], on: agent.host) != nil, current() else { return }
         let here = run(rex, ["client", "ls", "--json"]).flatMap(localApp(fromList:))
@@ -565,7 +565,7 @@ final class RexAgents: ObservableObject {
         let clients = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["clients"] as? [[String: Any]] ?? []
         return clients.compactMap { client in
             guard let info = client["info"] as? [String: Any], info["kind"] as? String == "app",
-                  let id = client["client_id"] as? String else { return nil }
+                  let id = argumentID(client["client_id"]) else { return nil }
             return (id, info["label"] as? String ?? "", (client["principal"] as? [String: Any])?["transport"] as? String == "unix")
         }
     }
@@ -616,10 +616,15 @@ final class RexAgents: ObservableObject {
 
     // MARK: parsing (the checks cover these)
 
+    nonisolated private static func argumentID(_ value: Any?) -> String? {
+        guard let id = value as? String, !id.isEmpty, !id.hasPrefix("-") else { return nil }
+        return id
+    }
+
     /// `rex hosts list --json`: the other Rex servers this Mac connects to, by the label `-S` takes.
     nonisolated static func hosts(fromList data: Data) -> [String] {
         let hosts = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["hosts"] as? [[String: Any]] ?? []
-        return hosts.compactMap { ($0["host"] as? [String: Any])?["label"] as? String }.filter { !$0.isEmpty }
+        return hosts.compactMap { argumentID(($0["host"] as? [String: Any])?["label"]) }
     }
 
     /// `program_status`'s reply: its root record, the one without an id.
@@ -684,7 +689,7 @@ final class RexAgents: ObservableObject {
         guard let top = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               top["type"] as? String == "session_event",
               let session = top["payload"] as? [String: Any],
-              let id = session["session_id"] as? String, !id.isEmpty,
+              let id = argumentID(session["session_id"]),
               let event = session["event"] as? [String: Any],
               event["type"] as? String == "session_view_changed"
         else { return nil }
@@ -699,14 +704,16 @@ final class RexAgents: ObservableObject {
               let session = top["payload"] as? [String: Any],
               let event = session["event"] as? [String: Any],
               let blockEvent = event["payload"] as? [String: Any],
-              let block = blockEvent["block_id"] as? String else { return nil }
+              let block = argumentID(blockEvent["block_id"]) else { return nil }
+        let sessionID = session["session_id"] as? String ?? ""
+        guard !sessionID.hasPrefix("-") else { return nil }
         if event["type"] as? String == "block_closed" { return (block, nil) }
         guard event["type"] as? String == "block_event", let payload = blockEvent["payload"] as? [String: Any] else { return nil }
         switch blockEvent["name"] as? String {
         case "program_status_changed":
             guard (payload["id"] as? String ?? "").isEmpty, let record = payload["record"] as? [String: Any] else { return nil }
             var agent = agent(fromRecord: record, block: block, live: true)
-            agent?.session = session["session_id"] as? String ?? ""
+            agent?.session = sessionID
             return (block, agent)
         case "program_status_removed":
             guard (payload["ids"] as? [String])?.contains("") ?? true else { return nil }

@@ -839,6 +839,7 @@ enum BreakChecks {
         // the other Macs' Rex servers, as `rex hosts list --json` gives them
         assert(RexAgents.hosts(fromList: json(#"{"home":{"label":"","endpoint":"unix:///x/server.sock","this_machine":true,"reached":true},"hosts":[{"host":{"id":"host:01a15f25-c30c-719a-b220-65bca927b363","label":"studio","endpoints":["https://studio.example.ts.net"],"added_from":"MacBook-Air.local","updated_at":"2026-10-21T15:47:52.716941Z"},"from":"home","held":false},{"host":{"label":""}}],"warnings":[]}"#)) == ["studio"])
         assert(RexAgents.hosts(fromList: json(#"{"hosts":[]}"#)).isEmpty && RexAgents.hosts(fromList: json("not json")).isEmpty)
+        assert(RexAgents.hosts(fromList: json(#"{"hosts":[{"host":{"label":"-invalid"}},{"host":{"label":"studio"}}]}"#)) == ["studio"])
 
         let fake = RexAgents.simulated("claude-code working, claude-code blocked,codex, grok idle, nope working")
         assert(fake.map(\.app) == [.claude, .claude, .codex, .grok] && fake.map(\.blocked) == [false, true, false, false])
