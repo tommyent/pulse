@@ -156,12 +156,17 @@ private struct BreakBackdropPlate: View, Equatable {
     var body: some View {
         Canvas { context, size in
             var g = context
-            g.scaleBy(x: size.width / 1440, y: size.height / 900)
+            let sx = size.width / 1440, sy = size.height / 900
+            g.scaleBy(x: sx, y: sy)
             let screen = Path(CGRect(x: 0, y: 0, width: 1440, height: 900))
             g.fill(screen, with: .linearGradient(base, startPoint: .zero,
                                                  endPoint: CGPoint(x: backdrop == .dusk || backdrop == .afterTheFerry ? 0 : 1440, y: 900)))
             switch backdrop {
-            case .afterTheFerry: ferry(g)
+            case .afterTheFerry:
+                ferry(g)
+                let radius = 45 * min(sx, sy)
+                let moon = CGRect(x: 1157 * sx - radius, y: 408 * sy - radius, width: 2 * radius, height: 2 * radius)
+                context.fill(Path(ellipseIn: moon), with: .color(ink.shade(0.44, on: 0xE8DCD3)))
             case .ribbonCable: ribbon(g)
             case .listeningRoom: weave(g)
             case .threeFolds, .nightHerbarium:
@@ -201,8 +206,6 @@ private struct BreakBackdropPlate: View, Equatable {
         let water = Path(CGRect(x: 0, y: waterLevel, width: 1440, height: 355))
         g.fill(water, with: .linearGradient(Gradient(colors: [ink.shade(0.25), ink.shade(0.14), ink.shade(0.05)]),
                                             startPoint: CGPoint(x: 0, y: waterLevel), endPoint: CGPoint(x: 0, y: 900)))
-        g.fill(Path(ellipseIn: CGRect(x: 1112, y: 363, width: 90, height: 90)),
-               with: .color(ink.shade(0.44, on: 0xE8DCD3)))
         func ridge(from x0: Double, to x1: Double, heights: [Double], tone: Double) {
             let points: [(Double, Double)] = heights.enumerated().map { i, y in
                 (x0 + (x1 - x0) * Double(i) / Double(heights.count - 1), waterLevel + y)
