@@ -3,9 +3,9 @@
   Pulse
 </h1>
 
-<p align="center">Floating usage rings for Claude, Codex, Grok and Antigravity, plus an agents ring for Rex, a Codex pet, battery status and break reminders.</p>
+<p align="center">Floating usage rings for Claude, Codex, Grok and Antigravity, plus a ring for your Rex agents, a Codex pet, battery status and break reminders.</p>
 
-<p align="center">Use your provider sign-ins. No Pulse account, AI API keys or backend.</p>
+<p align="center">Uses your own provider sign-ins. No Pulse account, AI API keys or backend.</p>
 
 <p align="center">
   <a href="https://github.com/tommyent/pulse/releases/latest"><strong>Download</strong></a> ·
@@ -27,13 +27,13 @@ Click a picture to see it full size.
     <td width="33%" valign="top"><a href="docs/screenshots/battery-card.png"><img src="docs/screenshots/thumbs/battery-card.jpg" width="100%" alt="Battery card with charge, power draw and health"></a><br><b>Battery card</b> and low-charge alerts</td>
   </tr>
   <tr>
-    <td valign="top"><a href="docs/screenshots/agents-card.png"><img src="docs/screenshots/thumbs/agents-card.jpg" width="100%" alt="Agents card beside the rail with sample agents grouped by Mac"></a><br><b>Agents ring</b> tracks <a href="https://www.superlogical.com/rex">Rex</a> agents across Macs. Click the ring or press ⌥⌘K for the card.</td>
-    <td valign="top"><a href="docs/screenshots/agents-popup.png"><img src="docs/screenshots/thumbs/agents-popup.jpg" width="100%" alt="Pop-up beside the agents ring with sample approvals and a question"></a><br><b>Agent pop-up</b> shows when an agent waits or fails. Click a row to open its pane in Rex.</td>
-    <td valign="top"><a href="docs/screenshots/theme-glacier.webp"><img src="docs/screenshots/thumbs/theme-glacier.jpg" width="100%" alt="Glacier theme with an ice-blue usage card and rail"></a><br><b>Themes</b> include Groove. Use Copy Agent Prompt to make your own JSON theme.</td>
+    <td valign="top"><a href="docs/screenshots/agents-card.png"><img src="docs/screenshots/thumbs/agents-card.jpg" width="100%" alt="Agents card beside the rail with sample agents grouped by Mac"></a><br><b>Agents ring</b> tracks <a href="https://www.superlogical.com/rex">Rex</a> agents across Macs. It's off by default. Turn it on in Settings → Agents, then click the ring or press ⌥⌘K for the card.</td>
+    <td valign="top"><a href="docs/screenshots/agents-popup.png"><img src="docs/screenshots/thumbs/agents-popup.jpg" width="100%" alt="Pop-up beside the agents ring with sample approvals and a question"></a><br><b>Agent pop-up</b> opens when an agent waits or fails. Click a row to see that pane in Rex.</td>
+    <td valign="top"><a href="docs/screenshots/theme-glacier.webp"><img src="docs/screenshots/thumbs/theme-glacier.jpg" width="100%" alt="Glacier theme with an ice-blue usage card and rail"></a><br><b>Themes</b> include Classic, Groove and ten more, such as Glacier. Use Copy Agent Prompt, then paste the line into your coding agent to have it make a JSON theme.</td>
   </tr>
   <tr>
     <td valign="top"><a href="docs/screenshots/break-countdown.png"><img src="docs/screenshots/thumbs/break-countdown.jpg" width="100%" alt="A break countdown beside the rail"></a><br><b>Break countdown</b> before each reminder</td>
-    <td valign="top"><a href="docs/screenshots/break-agents.png"><img src="docs/screenshots/thumbs/break-agents.jpg" width="100%" alt="Break screen with stand-in Claude Code, Codex, Antigravity and Grok agents"></a><br><b>Break screen</b> with ideas and an option to show the Codex pet and your Rex agents</td>
+    <td valign="top"><a href="docs/screenshots/break-agents.png"><img src="docs/screenshots/thumbs/break-agents.jpg" width="100%" alt="Break screen with stand-in Claude Code, Codex, Antigravity and Grok agents"></a><br><b>Break screen</b> with ideas, the Codex pet and your Rex agents</td>
     <td valign="top"><a href="docs/screenshots/break-history.png"><img src="docs/screenshots/thumbs/break-history.jpg" width="100%" alt="Break history with daily and weekly totals"></a><br><b>Break history</b> tracks breaks and time away</td>
   </tr>
 </table>
@@ -42,7 +42,7 @@ Click a picture to see it full size.
 
 ### For coding agents
 
-The bundled `pulse usage` command reads Pulse's saved usage, forecasts and sign-in health without making network calls. It works with or without Rex. Copy the instructions below with your app's exact path from **Settings → Agents → Usage command**.
+The bundled `pulse usage` command prints Pulse's saved usage, forecasts and sign-in health without making network calls, with or without Rex. Add these lines to your agent's `CLAUDE.md` or `AGENTS.md`. Copy them from **Settings → Agents → Usage command** to get your app's exact path.
 
 ```markdown
 - Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.
