@@ -831,9 +831,11 @@ enum AntigravityAdapter {
                 guard let id = b["id"] as? String, b["disabled"] as? Bool != true else { return nil }
                 let window = b["window"] as? String
                 let label = window == "5h" ? "5-hour" : window == "weekly" ? "weekly" : b["name"] as? String ?? id
+                // agy uses a date near the Unix epoch when a bucket has no reset time.
+                let reset = (b["reset_time"] as? String).flatMap(parseISO)
                 return UsageWindow(id: isPool ? id : "weekly_model_\(id)", label: "\(pool) · \(label)",
                                    percentUsed: (b["remaining_fraction"] as? Double).map { (((1 - $0) * 100) * 10_000).rounded() / 10_000 },   // 1 - 0.8 lands just under 20, which would show as 19
-                                   resetsAt: (b["reset_time"] as? String).flatMap(parseISO), pool: isPool ? pool : nil)
+                                   resetsAt: reset.flatMap { $0.timeIntervalSinceReferenceDate >= 0 ? $0 : nil }, pool: isPool ? pool : nil)
             }
             if !isPool {
                 caps += windows.map { (name, $0) }

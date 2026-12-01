@@ -64,7 +64,7 @@ enum SecurityChecks {
         for (v, ok) in [("1.2.9\n", true), ("1.1.11", true), ("agy 2.0.0", true), ("1.1.10", false), ("0.9.99", false), ("", false)] {
             assert(AntigravityAdapter.supportsUsageReport(v) == ok, "agy version \(v)")
         }
-        func report(_ gemini: Double, _ thirdParty: Double, argon: Double? = nil) -> [String: Any] {
+        func report(_ gemini: Double, _ thirdParty: Double, argon: Double? = nil, thirdPartyReset: String? = nil) -> [String: Any] {
             let cap = argon.map { """
             ,{"name":"Gemini 4 Argon","buckets":[
               {"id":"gemini-argon-wtu-weekly","name":"Gemini 4 Argon Weekly Limit","window":"weekly","remaining_fraction":\($0),"reset_time":"2026-09-26T00:44:58Z"}]}
@@ -75,8 +75,8 @@ enum SecurityChecks {
               {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":\(gemini),"reset_time":"2026-09-25T11:01:14Z"},
               {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"2026-09-24T00:46:21Z"}]},
              {"name":"Claude and GPT models","buckets":[
-              {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"2026-09-30T19:46:21Z"},
-              {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":\(thirdParty),"reset_time":"2026-09-24T00:46:21Z"}]}\(cap)]}}}
+              {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"\(thirdPartyReset ?? "2026-09-30T19:46:21Z")"},
+              {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":\(thirdParty),"reset_time":"\(thirdPartyReset ?? "2026-09-24T00:46:21Z")"}]}\(cap)]}}}
             """
             return try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
         }
@@ -84,6 +84,10 @@ enum SecurityChecks {
         assert(ag.map(\.id) == ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"], "\(ag.map(\.id))")
         assert(ag[1].label == "Gemini · weekly" && ag[1].percentUsed == 25 && ag[1].resetsAt != nil)
         assert(ag[2].label == "Claude and GPT · 5-hour" && ag[2].percentUsed == 0)
+        let idle = AntigravityAdapter.windows(from: report(0.75, 1, thirdPartyReset: "1970-01-01T00:00:00Z"))
+        assert(idle.map(\.id) == ag.map(\.id) && idle.map(\.percentUsed) == ag.map(\.percentUsed))
+        assert(idle.prefix(2).map(\.resetsAt) == ag.prefix(2).map(\.resetsAt))
+        assert(idle.suffix(2).allSatisfy { $0.percentUsed == 0 && $0.resetsAt == nil })
         for used in 1...99 {   // agy's fractions are 32-bit floats written as doubles: whole percents must not show one too few
             let fraction = Double(Float(100 - used) / 100)
             let shown = AntigravityAdapter.windows(from: report(fraction, 1)).first { $0.id == "gemini-weekly" }?.percentUsed
