@@ -1544,7 +1544,7 @@ enum AgentChecks {
         assert(p.rows(board, held: AgentHold.call.holdsAll).map(\.id) == ["a", "x"] && p.rows(board, held: AgentHold.voiceCall.holdsAll).count == 2)
         assert(p.rows(board, held: AgentHold.paused(until: until).holdsAll).isEmpty && p.rows(board, held: AgentHold.locked.holdsAll).isEmpty)
 
-        // what the card and the later alert say; the ring's bell shows for the three rules with a line
+        // what the card and the later alert say; the ring's bell shows for the rules with a line (a call only with a sound chosen, below)
         let time: (Date) -> String = { _ in "3:30 PM" }
         assert(AgentHold.paused(until: until).line(time) == "The pop-up, sounds and alerts wait until breaks resume at 3:30 PM")
         assert(AgentHold.call.line(time) == "The sound waits for your call to end")
@@ -1677,6 +1677,18 @@ enum AgentChecks {
         n = AgentNotifier()
         assert(n.step([a], now: at(0), settings: loud, hold: .call) == R() && n.step([], now: at(1), settings: loud, hold: .call) == R())
         assert(n.step([], now: at(2), settings: loud, hold: nil) == R())
+        // a sound held back belongs to its wait (the review's finding 1): a sounded before the hold, b starts and is
+        // answered during it while a still waits; afterwards nothing plays, as b's wait is gone and a's has sounded
+        for hold in [AgentHold.call, pause] {
+            n = AgentNotifier()
+            assert(n.step([a], now: at(0), settings: loud, hold: nil) == R(sound: true))
+            assert(n.step([a, b], now: at(1), settings: loud, hold: hold) == R() && n.step([a], now: at(2), settings: loud, hold: hold) == R())
+            assert(n.step([a], now: at(3), settings: loud, hold: nil) == R(), "no second sound for a")
+        }
+        // and one that is still waiting when the hold ends gets its sound, once
+        n = AgentNotifier()
+        assert(n.step([a], now: at(0), settings: loud, hold: nil) == R(sound: true) && n.step([a, b], now: at(1), settings: loud, hold: .call) == R())
+        assert(n.step([a, b], now: at(2), settings: loud, hold: nil) == R(sound: true) && n.step([a, b], now: at(3), settings: loud, hold: nil) == R())
     }
 
     /// An idle agent's context, from made-up session data in a scratch home folder.

@@ -36,7 +36,7 @@ struct AgentsRing: View, Animatable {
     var size: CGFloat = 52
     var showCount = true
     var beside = false   // the number to the ring's right, not under it
-    var held = false     // a quiet rule is holding the sound (`AgentHold.explained`)
+    var held = false     // a quiet rule the ring explains is holding something back (`AgentHold.explained`)
 
     var body: some View {
         let layout = ringItemLayout(beside: beside)
@@ -144,7 +144,7 @@ struct AgentsCard: View {
     private struct Spot: Equatable { let id: String?, at: Int? }   // the keyboard's row and its place in the card
     let agents: [BreakAgent]
     var dismissed: [String: BreakAgent.Wait] = [:]
-    var hold: AgentHold? = nil   // the quiet rule holding the sound (`AgentHold.explained`)
+    var hold: AgentHold? = nil   // the quiet rule the card explains (`AgentHold.explained`)
     var contexts: [String: AgentContext] = [:]   // idle agents' context, by block, where it could be read
     var selection: AgentCardSelection? = nil     // the keyboard's row, while the shortcut has the card open
     let show: (BreakAgent) -> Void
@@ -585,10 +585,10 @@ struct AgentSettingsSection: View {
                     Text("During calls")
                     Text("Stays silent while an app is using the microphone, and during a Pulse voice call. The pop-up and the alert still show; the sound plays when the call ends")
                 }
-                .accessibilityLabel("Hold the agents sound during calls")
+                .accessibilityLabel("Stay silent for agents during calls")
                 Toggle("While the screen is locked", isOn: $settings.holdWhileLocked)
                     .accessibilityLabel("Hold the agents pop-up, sounds and alerts while the screen is locked")
-                Text("They always wait during a break on screen, too. The rail keeps counting. When the hold ends, the pop-up lists the agents still waiting. If the alert is on and a wait has passed its minutes, one alert covers them all; otherwise the sound you chose plays once.")
+                Text("The pop-up, sounds and alerts always wait during a break on screen, too. The rail keeps counting. When a pause, lock or break ends, the pop-up lists the agents still waiting. If the alert is on and a wait has passed its minutes, one alert covers them all; otherwise the sound you chose plays once.")
                     .font(.caption).foregroundStyle(.pulseSecondary)
             }
         }

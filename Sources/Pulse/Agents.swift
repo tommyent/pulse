@@ -431,7 +431,7 @@ struct AgentNotifier {
     private var sounded: [String: BreakAgent.Wait] = [:]   // block → the wait whose sound has played or was held
     private var alerted: [String: BreakAgent.Wait] = [:]   // block → the wait an alert has covered
     private var heldBack: AgentHold?                       // the rule that last held a sound or an alert
-    private var owesSound = false
+    private var owedSound: [String: BreakAgent.Wait] = [:] // block → the wait whose sound a hold kept back
 
     /// `needing`: the agents that need you now (`AgentBoard.needing`). Call it when they change and every few seconds
     /// while there are any. A wait's minutes count from the best start known for it, so one whose start becomes known
@@ -441,7 +441,8 @@ struct AgentNotifier {
         // an agent that was answered, or ran and waits again, starts over
         sounded = sounded.filter { waits[$0.key] == $0.value }
         alerted = alerted.filter { waits[$0.key] == $0.value }
-        if needing.isEmpty { heldBack = nil; owesSound = false; return Result() }
+        owedSound = owedSound.filter { waits[$0.key] == $0.value }
+        if needing.isEmpty { heldBack = nil; return Result() }
 
         let fresh = needing.filter { sounded[$0.id] == nil }
         let due = settings.waitAlert && needing.contains {
@@ -449,7 +450,7 @@ struct AgentNotifier {
         }
         let wantsSound = !settings.sound.isEmpty && !fresh.isEmpty
         for agent in fresh { sounded[agent.id] = waits[agent.id] }
-        if wantsSound, hold != nil { owesSound = true }
+        if wantsSound, hold != nil { for agent in fresh { owedSound[agent.id] = waits[agent.id] } }
         if let hold, hold.holdsAll {
             if wantsSound || due { heldBack = hold }
             return Result()
@@ -460,11 +461,11 @@ struct AgentNotifier {
             for agent in needing { alerted[agent.id] = waits[agent.id] }
             // the alert has the system sound, so no second one; during a call, neither
             result = Result(alert: true, after: heldBack, quiet: call)
-        } else if !call, wantsSound || (owesSound && !settings.sound.isEmpty) {
+        } else if !call, wantsSound || (!owedSound.isEmpty && !settings.sound.isEmpty) {
             result.sound = true
         }
         heldBack = nil
-        if !call { owesSound = false }   // a call keeps the sound owed until it's over
+        if !call { owedSound = [:] }   // a call keeps the sound owed until it's over
         return result
     }
 }
