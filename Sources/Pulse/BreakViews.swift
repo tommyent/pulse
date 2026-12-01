@@ -120,7 +120,6 @@ private extension UnitPoint {
 struct BreakOverlayView: View {
     @ObservedObject var controller: BreakController
     let size: CGSize
-    let backdrop: BreakBackdrop
     var agents = false   // this screen shows the agents (the main one)
     var holidayScreen = false   // a holiday's video plays here (the main screen)
     var showPet = true
@@ -133,6 +132,7 @@ struct BreakOverlayView: View {
 
     var body: some View {
         let s = min(1.3, max(0.7, size.width / 1440))   // the mockup's sizes, scaled to this screen
+        let backdrop = controller.backdrop
         let holiday = holidayScreen ? controller.holiday : nil
         let colors = holiday.map { (glow: $0.glow, bar: $0.bar) } ?? BreakColor.pair(controller.settings.color)
         // With a glass finish, the break screen uses Pulse's own dark picture and ink suited to it.

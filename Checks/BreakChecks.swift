@@ -689,6 +689,14 @@ enum BreakChecks {
             last = next
         }
         assert(seen.count == 7 && seen == Set(BreakBackdrop.allCases))
+
+        let order: [BreakBackdrop] = [.dusk, .eclipse, .ribbonCable, .afterTheFerry, .threeFolds, .listeningRoom, .nightHerbarium, .dusk, .eclipse]
+        for (index, expected) in order.enumerated() {
+            let start = Double(index * 5)
+            assert(BreakBackdrop.preview(elapsed: start) == expected)
+            assert(BreakBackdrop.preview(elapsed: start + 4.99) == expected)
+        }
+        assert(BreakBackdrop.preview(elapsed: -1) == .dusk)
     }
 
     static func settingsDecoding() {

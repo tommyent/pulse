@@ -9,8 +9,8 @@ import os
 private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "breaks")
 
 extension UserDefaults {
-    /// Starts a countdown at once, for testing: `defaults write io.github.tommyent.pulse simulatedBreak long` (or `micro`). Breaks
-    /// must be on in Settings. Pulse clears it once used, so each write is one countdown.
+    /// Starts a countdown for testing: `defaults write io.github.tommyent.pulse simulatedBreak long` (or `micro`).
+    /// Use `backdrops` to cycle the backdrops during a simulated long break. Breaks must be on. Pulse consumes each write once.
     @objc dynamic var simulatedBreak: String? { string(forKey: "simulatedBreak") }
     /// Shows this text as every break's idea, for testing and screenshots: `defaults write io.github.tommyent.pulse simulatedIdea "…"`.
     var simulatedIdea: String? { string(forKey: "simulatedIdea") }
@@ -30,6 +30,7 @@ final class BreakController: ObservableObject {
     /// Published only when it changes: the rail redraws for the countdown, not every second.
     @Published private(set) var phase = BreakSchedule.Phase.working
     @Published private(set) var idea = Idea.hidden
+    @Published private(set) var backdrop = BreakBackdrop.dusk
     @Published private(set) var history = BreakHistory()
     /// The holiday dressing this break's main screen, and its player once the video has loaded (or its still, with
     /// Reduce Motion on).
@@ -54,6 +55,7 @@ final class BreakController: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var observers: [NSObjectProtocol] = []
     private var simulation: NSKeyValueObservation?
+    private var previewsBackdrops = false
     private var awayIdle = false     // no input has counted as time away; "back" is logged when input returns
     private var held: String?        // why a due break is waiting (a voice call, a locked screen), logged as it changes
     private var lastCall = Date.distantPast   // a call counts as input: on one, you're at the Mac, not away
@@ -220,9 +222,14 @@ final class BreakController: ObservableObject {
     }
 
     private func simulate() {
-        guard let name = UserDefaults.standard.simulatedBreak, let kind = BreakKind(rawValue: name), schedule.settings.enabled else { return }
+        guard let name = UserDefaults.standard.simulatedBreak, schedule.settings.enabled else { return }
+        let preview = name == "backdrops"
+        guard let kind = preview ? .long : BreakKind(rawValue: name) else { return }
         UserDefaults.standard.removeObject(forKey: "simulatedBreak")   // one countdown per write, not one at every launch
-        if let e = schedule.begin(kind, now: .now) { handle(e, why: "simulatedBreak") }
+        if let e = schedule.begin(kind, now: .now) {
+            previewsBackdrops = preview
+            handle(e, why: "simulatedBreak")
+        }
         updateClock()
     }
 
@@ -265,7 +272,13 @@ final class BreakController: ObservableObject {
             awayIdle = false
         }
         defer { saveClocks() }
-        guard let event else { return publish() }
+        guard let event else {
+            if previewsBackdrops && onScreen {
+                let next = BreakBackdrop.preview(elapsed: now.timeIntervalSince(breakStarted))
+                if backdrop != next { backdrop = next }
+            }
+            return publish()
+        }
         let why = switch (event, previous) {
         case (.start, _): "the countdown ran out"
         case (.end(_, .taken, _), _): "finished"
@@ -295,6 +308,7 @@ final class BreakController: ObservableObject {
             placePill()
             showOverlay(k)
         case let .end(k, outcome, due):
+            previewsBackdrops = false
             if let outcome {
                 record(k, due: due, outcome)
                 log.notice("break ended: \(k.rawValue, privacy: .public) \(outcome.label, privacy: .public) (\(why, privacy: .public)); \(nextLine, privacy: .public)")
@@ -421,8 +435,8 @@ final class BreakController: ObservableObject {
         rex.want(agents, for: "break")
         let petOnRight = state.dock != .left
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let backdrop = pickBackdrop()
-        holiday = s.holidays ? BreakHoliday.on(.now, simulated: UserDefaults.standard.simulatedHoliday) : nil
+        backdrop = pickBackdrop()
+        holiday = s.holidays && !previewsBackdrops ? BreakHoliday.on(.now, simulated: UserDefaults.standard.simulatedHoliday) : nil
         if let holiday { startHoliday(holiday, still: reduceMotion) }
         for screen in NSScreen.screens {
             let panel = BreakPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -433,7 +447,7 @@ final class BreakController: ObservableObject {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             panel.isReleasedWhenClosed = false
             panel.contentView = OverlayHostingView(rootView: BreakOverlayView(
-                controller: self, size: screen.frame.size, backdrop: backdrop,
+                controller: self, size: screen.frame.size,
                 agents: agents && screen == main, holidayScreen: screen == main, showPet: state.showsPet,
                 petOnRight: petOnRight).pulsePresentation(state))
             panel.setFrame(screen.frame, display: false)
@@ -455,6 +469,7 @@ final class BreakController: ObservableObject {
     }
 
     private func pickBackdrop() -> BreakBackdrop {
+        if previewsBackdrops { return .preview(elapsed: 0) }
         let defaults = UserDefaults.standard
         let last = defaults.string(forKey: "lastBreakBackdrop").flatMap(BreakBackdrop.init(rawValue:))
         var rng = SystemRandomNumberGenerator()

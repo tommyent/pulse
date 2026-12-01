@@ -26,6 +26,11 @@ enum BreakBackdrop: String, CaseIterable {
     static func pick(after last: Self?, using rng: inout some RandomNumberGenerator) -> Self {
         allCases.filter { $0 != last }.randomElement(using: &rng)!
     }
+
+    static func preview(elapsed: TimeInterval) -> Self {
+        let backdrops = allCases
+        return backdrops[Int(max(0, elapsed) / 5) % backdrops.count]
+    }
 }
 
 /// What counts as a break taken without one on screen. `idle`: the screen locked, the Mac asleep, or 5 minutes with
