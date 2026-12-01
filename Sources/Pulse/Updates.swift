@@ -10,6 +10,8 @@ final class Updates: NSObject, SPUStandardUserDriverDelegate {
     private(set) lazy var controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil,
                                                                     userDriverDelegate: self)
 
+    func checkForUpdates() { controller.checkForUpdates(nil) }
+
     var supportsGentleScheduledUpdateReminders: Bool { true }
 
     func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
@@ -27,18 +29,23 @@ final class Updates: NSObject, SPUStandardUserDriverDelegate {
     }
 }
 
-/// What this build is: "Pulse 0.5.0 (10)" at the foot of Settings and in the standard About panel. Builds that aren't
-/// releases carry their commit in Info.plist (`PulseCommit`, written by package.sh), shown after the build number,
-/// so two test builds of one version can be told apart.
+/// Version and build details for About Pulse and the Settings footer. Test builds carry their commit in Info.plist
+/// (`PulseCommit`, written by package.sh), so two test builds of one version can be told apart.
 enum AboutPulse {
     static func build(_ info: [String: Any]) -> String {
         let build = info["CFBundleVersion"] as? String ?? "?"
         return (info["PulseCommit"] as? String).map { "\(build), \($0)" } ?? build
     }
 
-    static func line(_ info: [String: Any] = Bundle.main.infoDictionary ?? [:]) -> String {
+    static func line(_ info: [String: Any] = Bundle.main.infoDictionary ?? [:], includeBuild: Bool = true) -> String {
         guard let version = info["CFBundleShortVersionString"] as? String else { return "Pulse (development build)" }
-        return "Pulse \(version) (\(build(info)))"
+        let name = "Pulse \(version)"
+        return includeBuild ? "\(name) (\(build(info)))" : name
+    }
+
+    static func bugReport(_ info: [String: Any] = Bundle.main.infoDictionary ?? [:],
+                          macOS: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
+        "\(line(info)), macOS \(macOS.majorVersion).\(macOS.minorVersion).\(macOS.patchVersion)"
     }
 
     @MainActor static func show() {

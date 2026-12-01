@@ -1416,7 +1416,7 @@ struct MenuBarPopover: View {
                         AboutPulse.show()
                         dismiss()
                     }
-                    Button("Check for Updates…") { Updates.shared.controller.checkForUpdates(nil) }
+                    Button("Check for Updates…", action: Updates.shared.checkForUpdates)
                         .disabled(!canCheckForUpdates)
                     Divider()
                     Button("Quit Pulse") { NSApp.terminate(nil) }
@@ -1494,32 +1494,54 @@ private struct SettingsWindowReader: NSViewRepresentable {
     @Published var testPush = ""
 }
 
-/// Settings › Appearance's Copy Agent Prompt. After a copy it is green and reads "✓ Copied" for `shown`, and VoiceOver
-/// says "Copied". The longer label stays underneath, hidden, so the button keeps its width and nothing beside it moves.
+/// Copy confirmation used by the agent prompt and the version footer.
 struct CopyPromptButton: View {
     static let shown: Duration = .seconds(2)
     /// Dark enough for the button's white label, at about 5:1 (on the system green it would be about 2.2:1).
     static let green = Color(.sRGB, red: 0.10, green: 0.50, blue: 0.20)
     static func label(copied: Bool) -> String { copied ? "✓ Copied" : "Copy Agent Prompt" }
 
-    let copied: Bool
-    let action: () -> Void
+    private let name: String
+    private let icon: String?
+    private let action: () -> Void
+    @State private var copied: Bool
+    @State private var copies = 0
+
+    init(copied: Bool = false, name: String = "Copy Agent Prompt", icon: String? = nil, action: @escaping () -> Void) {
+        _copied = State(initialValue: copied)
+        self.name = name
+        self.icon = icon
+        self.action = action
+    }
 
     var body: some View {
         let button = Button {
             action()
+            copied = true
+            copies += 1
             AccessibilityNotification.Announcement("Copied").post()
         } label: {
             ZStack {
-                Text(Self.label(copied: false)).hidden()
-                Text(Self.label(copied: copied))
+                if icon == nil { Text(name).hidden() }
+                if copied { Text(Self.label(copied: true)) }
+                else if let icon { Image(systemName: icon) }
+                else { Text(name) }
             }
         }
-        .accessibilityLabel(copied ? "Copied" : Self.label(copied: false))
-        if copied {
-            button.buttonStyle(Copied())
-        } else {
-            button
+        .accessibilityLabel(copied ? "Copied" : name)
+        Group {
+            if copied {
+                button.buttonStyle(Copied())
+            } else {
+                button
+            }
+        }
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            do {
+                try await Task.sleep(for: Self.shown)
+                copied = false
+            } catch {}
         }
     }
 
@@ -1545,7 +1567,8 @@ struct SettingsView: View {
     /// A sidebar of panes with Launch at login under it, the chosen pane beside it. Only the layout is grouped: every
     /// value is saved where it always was.
     var body: some View {
-        SettingsLayout(selection: $state.settingsTab, footer: AnyView(launchAtLogin)) {
+        SettingsLayout(selection: $state.settingsTab, footer: AnyView(launchAtLogin),
+                       versionFooter: AnyView(SettingsVersionFooter())) {
             pane(state.settingsTab)
         }
         .background(SettingsWindowReader())
@@ -1738,20 +1761,51 @@ struct SettingsDisclosure<Details: View>: View {
 struct SettingsLayout<Pane: View>: View {
     @Binding var selection: SettingsPane
     var footer = AnyView(EmptyView())   // under the sidebar's list (Launch at login)
+    var versionFooter = AnyView(EmptyView())
     @ViewBuilder var pane: Pane
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 SettingsSidebar(selection: $selection, footer: footer)
-                Text(AboutPulse.line()).font(.caption).foregroundStyle(.pulseSecondary)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 20).padding(.bottom, 12)
+                versionFooter
             }
             Divider()
             pane.frame(minWidth: SettingsPane.paneWidth, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minHeight: SettingsPane.minHeight)
+    }
+}
+
+private struct SettingsVersionFooter: View {
+    @State private var canCheckForUpdates = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(AboutPulse.line(includeBuild: false)).font(.caption)
+                    if let commit = Bundle.main.object(forInfoDictionaryKey: "PulseCommit") as? String {
+                        Text(commit).font(.caption2).monospaced()
+                    }
+                }
+                .foregroundStyle(.pulseSecondary)
+                .textSelection(.enabled)
+                CopyPromptButton(name: "Copy version for a bug report", icon: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(AboutPulse.bugReport(), forType: .string)
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Copy version for a bug report")
+            }
+            Button("Check for Updates…", action: Updates.shared.checkForUpdates)
+                .controlSize(.small)
+                .accessibilityLabel("Check for Updates…")
+                .disabled(!canCheckForUpdates)
+        }
+        .padding(.horizontal, 20).padding(.bottom, 12)
+        .onReceive(Updates.shared.controller.updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
     }
 }
 

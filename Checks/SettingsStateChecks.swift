@@ -18,6 +18,14 @@ enum SettingsStateChecks {
         assert(AboutPulse.line(test) == "Pulse 0.5.0 (10, 3d439a4)", AboutPulse.line(test))
         assert(AboutPulse.build(test) == "10, 3d439a4", "a test build's About panel shows its commit")
         assert(AboutPulse.line([:]) == "Pulse (development build)", AboutPulse.line([:]))
+        let macOS = OperatingSystemVersion(majorVersion: 26, minorVersion: 7, patchVersion: 3)
+        assert(AboutPulse.line(release, includeBuild: false) == "Pulse 0.5.0")
+        assert(AboutPulse.bugReport(release, macOS: macOS) == "Pulse 0.5.0 (10), macOS 26.7.3")
+        assert(AboutPulse.bugReport(test, macOS: macOS) == "Pulse 0.5.0 (10, 3d439a4), macOS 26.7.3")
+        if CommandLine.arguments.contains("--version-only") {
+            print("Version checks passed: Settings line, About, and version copied for a bug report")
+            return
+        }
 
         // a state.json written before breaks existed: every value it holds survives, and breaks get their defaults
         let legacy = Data("""

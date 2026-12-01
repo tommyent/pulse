@@ -344,8 +344,6 @@ private struct ThemeManagement: View {
     @Environment(\.dismiss) private var dismiss
     @State private var agentName = ""
     @State private var promptCopied = false
-    @State private var justCopied = false   // the button's "✓ Copied", for CopyPromptButton.shown
-    @State private var copies = 0           // each copy restarts that time
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -400,21 +398,12 @@ private struct ThemeManagement: View {
                             .frame(width: 140)
                             .accessibilityLabel("Name for the agent's theme")
                             .onChange(of: agentName) { promptCopied = false }
-                        CopyPromptButton(copied: justCopied) {
+                        CopyPromptButton {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(ThemeStore.agentPrompt(folder: themes.folder, name: agentName), forType: .string)
                             promptCopied = true
-                            justCopied = true
-                            copies += 1
                         }
                         .help("Copies a line for a coding agent: read the guide in the Themes folder and save a theme there")
-                        .task(id: copies) {
-                            guard copies > 0 else { return }
-                            do {
-                                try await Task.sleep(for: CopyPromptButton.shown)
-                                justCopied = false
-                            } catch {}   // a newer copy started its own time
-                        }
                     }
                     if promptCopied { Text("Paste the prompt into your coding agent.").font(.caption).foregroundStyle(.secondary) }
                 }
