@@ -451,6 +451,9 @@ final class BreakController: ObservableObject {
             panel.level = .screenSaver   // above the rings, alerts and full-screen apps
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             panel.isReleasedWhenClosed = false
+            // Default panel animation runs a ~275 ms per-display close animation that retains closed panels past the
+            // closing event; a display finishing later can be left trapped in NSApp.run's outer autorelease pool.
+            panel.animationBehavior = .none
             panel.contentView = OverlayHostingView(rootView: BreakOverlayView(
                 controller: self, size: screen.frame.size,
                 agents: agents && screen == main, holidayScreen: screen == main, showPet: state.showsPet,
@@ -553,6 +556,12 @@ final class BreakController: ObservableObject {
         panels = []
         breakEnded = .now
         closing.forEach { $0.close() }
+        // Wake NSApp.run so its outer autorelease pool drains even when a timer, sleep or lock ended the break
+        // without another event reaching Pulse.
+        if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
+                                         timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(wake, atStart: false)
+        }
         // The keyboard goes back to the app that had it, by name: deactivating alone left Pulse in front (pulse-2o0), as
         // it did for the cards. Nothing to do when another app took it during the break, or Pulse had it before.
         let lender = keyboardLender
