@@ -302,6 +302,7 @@ final class RexAgents: ObservableObject {
         let p = Process()
         p.executableURL = rex
         p.arguments = ["--autostart=false"] + Self.target(server) + ["events", "--all", "--json"]
+        p.environment = Self.childEnvironment()
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
@@ -587,11 +588,20 @@ final class RexAgents: ObservableObject {
 
     nonisolated private static func target(_ server: String) -> [String] { server.isEmpty ? [] : ["-S", server] }
 
+    nonisolated private static func childEnvironment() -> [String: String] {
+        let allowed = Set(["HOME", "PATH", "TMPDIR", "LANG", "USER", "LOGNAME",
+                           "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+                           "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+                           "REX_SERVER", "REX_HOME", "REX_RUNTIME_DIR"])
+        return ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) || $0.key.hasPrefix("LC_") }
+    }
+
     /// One short `rex` call to `server`: its output, or nil on failure or after 5 s.
     nonisolated private static func run(_ rex: URL, _ args: [String], on server: String = "") -> Data? {
         let p = Process()
         p.executableURL = rex
         p.arguments = ["--autostart=false", "--timeout", "3s"] + target(server) + args
+        p.environment = childEnvironment()
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice

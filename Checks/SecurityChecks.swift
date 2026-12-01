@@ -284,6 +284,12 @@ enum SecurityChecks {
         func pids(_ run: AntigravityAdapter.Run?) -> [pid_t] {
             String(decoding: run?.out ?? Data(), as: UTF8.self).split(separator: "\n").compactMap { pid_t($0) }
         }
+        setenv("PULSE_AGY_TEST_SECRET", "private", 1)
+        setenv("LC_PULSE_AGY_TEST", "locale", 1)
+        let child = agyRun(#"printf '%s\n' "${HOME:+home}" "$LC_PULSE_AGY_TEST" "${PULSE_AGY_TEST_SECRET-absent}""#)
+        unsetenv("PULSE_AGY_TEST_SECRET")
+        unsetenv("LC_PULSE_AGY_TEST")
+        assert(child.map { String(decoding: $0.out, as: UTF8.self) } == "home\nlocale\nabsent\n")
         func gone(_ pid: pid_t) -> Bool { kill(pid, 0) != 0 && errno == ESRCH }
         let hung = agyRun("echo 'dial tcp: lookup example.com: i/o timeout' > agy.log; exec sleep 30")
         assert(hung?.killed == true && hung?.survived == false && hung.map(AntigravityAdapter.cause) == .network,

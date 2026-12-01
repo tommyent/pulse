@@ -996,9 +996,16 @@ enum AgentChecks {
         try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: dir) }
         let rex = dir.appending(path: "rex"), log = dir.appending(path: "calls.log")
+        setenv("PULSE_REX_TEST_SECRET", "private", 1)
+        setenv("LC_PULSE_REX_TEST", "locale", 1)
+        defer {
+            unsetenv("PULSE_REX_TEST_SECRET")
+            unsetenv("LC_PULSE_REX_TEST")
+        }
         try! Data(#"""
         #!/bin/sh
         here="$(dirname "$0")"
+        [ "${PULSE_REX_TEST_SECRET-absent}" = absent ] && [ "$LC_PULSE_REX_TEST" = locale ] || exit 1
         echo "$*" >> "$here/calls.log"
         case "$*" in
             *"-S studio client ls"*) cat "$here/there.json" ;;

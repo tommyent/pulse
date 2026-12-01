@@ -947,8 +947,8 @@ enum AntigravityAdapter {
     }
 
     /// posix_spawn rather than Process: Process can't give the child a process group of its own, and agy's
-    /// descendants must be killable with it. Only stdin, stdout and stderr are inherited. If any part of that can't
-    /// be set up, nothing starts.
+    /// descendants must be killable with it. The child gets only stdin, stdout and stderr and an allowlisted
+    /// environment. If that can't be set up, nothing starts.
     static func spawnInOwnGroup(_ exe: URL, _ args: [String], in dir: URL, out: URL, err: URL) -> pid_t? {
         var actions: posix_spawn_file_actions_t?
         var attr: posix_spawnattr_t?
@@ -978,8 +978,15 @@ enum AntigravityAdapter {
         guard setup.allSatisfy({ $0 == 0 }) else { return nil }
         let argv = ([exe.path] + args).map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
+        let allowed = Set(["HOME", "PATH", "TMPDIR", "LANG", "USER", "LOGNAME",
+                           "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+                           "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"])
+        let envp = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) || $0.key.hasPrefix("LC_") }
+            .map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { envp.forEach { free($0) } }
+        guard envp.dropLast().allSatisfy({ $0 != nil }) else { return nil }
         var pid: pid_t = 0
-        return posix_spawn(&pid, exe.path, &actions, &attr, argv, environ) == 0 ? pid : nil
+        return posix_spawn(&pid, exe.path, &actions, &attr, argv, envp) == 0 ? pid : nil
     }
 
     /// A run's log: all of it up to `limit`, else its first and last halves of that, not complete. A sign-in line
