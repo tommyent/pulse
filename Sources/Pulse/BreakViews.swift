@@ -862,11 +862,8 @@ struct BreakSettingsSection: View {
             }
             .accessibilityLabel("Party mode")
             .disabled(!settings.showAgents)
-            Toggle(isOn: $settings.holidays) {
-                Text("Holiday surprises")
-                Text("A short film behind the countdown on Thanksgiving; in Party mode, holiday hats the weeks of Halloween and Thanksgiving and in December")
-            }
-            .accessibilityLabel("Holiday surprises")
+            Toggle("Holiday surprises", isOn: $settings.holidays)
+                .accessibilityLabel("Holiday surprises")
         }
         Section("Ideas") {
             Toggle(isOn: $settings.ideas) {
