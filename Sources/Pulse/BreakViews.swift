@@ -225,9 +225,13 @@ struct BreakOverlayView: View {
                     .tracking(-digits * 0.029)
                     .foregroundStyle(paused ? Color(white: 0.55) : ink.primary)
                 if showsProgress {
-                    ProgressView(value: max(0, min(1, r.left / r.total)))
-                        .tint(paused ? PulsePalette.secondary : Color(rgb: color))
+                    // Draw the fill separately because the native bar drops its tint in non-key panels.
+                    ProgressView(value: 0)
                         .frame(width: bar)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(paused ? PulsePalette.secondary : Color(rgb: color))
+                                .frame(width: bar * max(0, min(1, r.left / r.total)), height: 8)
+                        }
                         .padding(.top, digits * 0.27)
                 }
             }
