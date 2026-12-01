@@ -384,11 +384,19 @@ enum SettingsStateChecks {
         _ = NSApplication.shared
         // the layout itself fills whatever the window is, down to the minimum, so the pane can scroll
         let layout = NSHostingController(rootView: SettingsLayout(selection: .constant(.agents)) { Form { Text("pane") }.formStyle(.grouped) })
-        for room in [600.0, 420] {
+        for room in [600.0, 420, SettingsPane.minHeight] {
             assert(layout.sizeThatFits(in: CGSize(width: SettingsPane.sidebarWidth + 1 + SettingsPane.paneWidth, height: room)).height == room)
         }
-        // the sidebar's list with Launch at login under it fits in the shortest window
-        let sidebar = NSHostingController(rootView: SettingsSidebar(selection: .constant(.appearance), footer: AnyView(Toggle("Launch at login", isOn: .constant(true)).toggleStyle(.checkbox).padding(.horizontal, 10))))
+        // The whole sidebar fits even with a test build's commit and a pending Login Items approval.
+        let login = VStack(alignment: .leading, spacing: 6) {
+            Toggle("Launch at login", isOn: .constant(true)).toggleStyle(.checkbox)
+            Button("Allow Pulse in Login Items…") {}.controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        let version = SettingsVersionFooter(info: ["CFBundleShortVersionString": "0.6.0", "PulseCommit": "a8dfd99-dirty"],
+                                            canCheckForUpdates: true)
+        let sidebar = NSHostingController(rootView: SettingsSidebar(selection: .constant(.appearance),
+                                                                    footer: AnyView(login), versionFooter: AnyView(version)))
         let needs = sidebar.sizeThatFits(in: CGSize(width: SettingsPane.sidebarWidth, height: 0)).height
         assert(needs <= SettingsPane.minHeight, "the sidebar needs \(needs) pt, more than the shortest window")
 

@@ -1563,16 +1563,18 @@ struct SettingsView: View {
     @ObservedObject private var agents = AgentsMonitor.shared
     // owned by macOS, not state.json, so a change in System Settings → Login Items shows here too
     @State private var loginItem = SMAppService.mainApp.status
+    @State private var canCheckForUpdates = false
 
     /// A sidebar of panes with Launch at login under it, the chosen pane beside it. Only the layout is grouped: every
     /// value is saved where it always was.
     var body: some View {
         SettingsLayout(selection: $state.settingsTab, footer: AnyView(launchAtLogin),
-                       versionFooter: AnyView(SettingsVersionFooter())) {
+                       versionFooter: AnyView(SettingsVersionFooter(canCheckForUpdates: canCheckForUpdates))) {
             pane(state.settingsTab)
         }
         .background(SettingsWindowReader())
         .navigationTitle(state.settingsTab.title)
+        .onReceive(Updates.shared.controller.updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
         .onAppear {
             loginItem = SMAppService.mainApp.status
             agents.findRex()   // a Rex installed since launch
@@ -1766,10 +1768,7 @@ struct SettingsLayout<Pane: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsSidebar(selection: $selection, footer: footer)
-                versionFooter
-            }
+            SettingsSidebar(selection: $selection, footer: footer, versionFooter: versionFooter)
             Divider()
             pane.frame(minWidth: SettingsPane.paneWidth, maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1777,15 +1776,16 @@ struct SettingsLayout<Pane: View>: View {
     }
 }
 
-private struct SettingsVersionFooter: View {
-    @State private var canCheckForUpdates = false
+struct SettingsVersionFooter: View {
+    var info = Bundle.main.infoDictionary ?? [:]
+    let canCheckForUpdates: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(AboutPulse.line(includeBuild: false)).font(.caption)
-                    if let commit = Bundle.main.object(forInfoDictionaryKey: "PulseCommit") as? String {
+                    Text(AboutPulse.line(info, includeBuild: false)).font(.caption)
+                    if let commit = info["PulseCommit"] as? String {
                         Text(commit).font(.caption2).monospaced()
                     }
                 }
@@ -1793,7 +1793,7 @@ private struct SettingsVersionFooter: View {
                 .textSelection(.enabled)
                 CopyPromptButton(name: "Copy version for a bug report", icon: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(AboutPulse.bugReport(), forType: .string)
+                    NSPasteboard.general.setString(AboutPulse.bugReport(info), forType: .string)
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
@@ -1806,7 +1806,6 @@ private struct SettingsVersionFooter: View {
         }
         .padding(.horizontal, 14).padding(.bottom, 12)
         .frame(width: SettingsPane.sidebarWidth, alignment: .leading)
-        .onReceive(Updates.shared.controller.updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
     }
 }
 
@@ -1830,8 +1829,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     static let sidebarWidth: CGFloat = 190
     static let paneWidth: CGFloat = 460
-    /// The shortest Settings gets: the sidebar's list and Launch at login under it still fit.
-    static let minHeight: CGFloat = 320
+    /// The shortest Settings gets: the list, Login Items controls and version footer still fit.
+    static let minHeight: CGFloat = 376
 
     static let initialHeight: CGFloat = 600
 }
@@ -1840,17 +1839,22 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 struct SettingsSidebar: View {
     @Binding var selection: SettingsPane
     var footer = AnyView(EmptyView())
+    var versionFooter = AnyView(EmptyView())
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsChoiceList(items: SettingsPane.allCases, selection: $selection, title: \.title) { pane in
-                Label(pane.title, systemImage: pane.symbol)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsChoiceList(items: SettingsPane.allCases, selection: $selection, title: \.title) { pane in
+                    Label(pane.title, systemImage: pane.symbol)
+                }
+                .accessibilityLabel("Settings panes")
+                Divider().padding(.horizontal, 10)
+                footer
+                Spacer(minLength: 0)
             }
-            .accessibilityLabel("Settings panes")
-            Divider().padding(.horizontal, 10)
-            footer
-            Spacer(minLength: 0)
+            .padding(.vertical, 10)
+            versionFooter
         }
-        .padding(.vertical, 10)
         .frame(width: SettingsPane.sidebarWidth)
     }
 }
