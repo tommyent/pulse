@@ -225,7 +225,7 @@ struct BreakOverlayView: View {
                     .tracking(-digits * 0.029)
                     .foregroundStyle(paused ? Color(white: 0.55) : ink.primary)
                 if showsProgress {
-                    Capsule().fill(.white.opacity(0.1))
+                    Capsule().fill(.white.opacity(0.08))
                         .frame(width: bar, height: 8)
                         .overlay(alignment: .leading) {
                             Capsule().fill(paused ? PulsePalette.secondary : Color(rgb: color))
