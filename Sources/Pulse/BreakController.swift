@@ -307,7 +307,7 @@ final class BreakController: ObservableObject {
             let length = Int(schedule.settings.length(k))
             log.notice("break started: \(k.rawValue, privacy: .public) for \(length) s (\(why, privacy: .public))")
             placePill()
-            autoreleasepool { showOverlay(k) }
+            showOverlay(k)
         case let .end(k, outcome, due):
             previewsBackdrops = false
             if let outcome {
@@ -317,8 +317,7 @@ final class BreakController: ObservableObject {
                 log.notice("break interrupted: \(k.rawValue, privacy: .public) (\(why, privacy: .public)), still due")
             }
             placePill()
-            // Timer and lock callbacks can run while AppKit is waiting for its next event.
-            autoreleasepool { hideOverlay() }
+            hideOverlay()
             idea = .hidden
         case let .away(counted):
             for k in [BreakKind.micro, .long] { if let due = counted[k] { record(k, due: due, .away) } }
@@ -553,8 +552,6 @@ final class BreakController: ObservableObject {
         let closing = panels
         panels = []
         breakEnded = .now
-        // Detach the SwiftUI views so AppKit's previous key views don't keep the closed panels alive.
-        closing.forEach { $0.contentView = nil }
         // Close the key panel last so AppKit doesn't make another break panel key on the way out.
         let key = closing.first(where: \.isKeyWindow)
         for panel in closing where panel !== key { panel.close() }
