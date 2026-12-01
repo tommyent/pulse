@@ -2,7 +2,7 @@
 
 ## Before you install
 
-- Built for Apple silicon. Tested on macOS 14.6.1, 26.7.3 and 27.2.1.
+- macOS 14.0 or later. Apple silicon.
 - **Build:** built with Xcode 27.2 (Swift 6.4.2). The Command Line Tools alone can't build it: they lack the SwiftUI macro plugin. Sparkle, for in-app updates, is the only third-party package; SwiftPM fetches it.
 - **Codex:** a signed-in Codex CLI (`codex login`). Voice needs a CLI package containing `codex-voice-host` (tested with 0.160.0), microphone permission, and an account that supports the CLI's experimental realtime protocol.
 - **Claude and Grok:** sign in through their CLIs, or use **Connect**, which shows on the account's card, in the menu bar popover and in **Settings → Accounts** while the CLI isn't signed in. Grok CLI support reads Grok Build's `~/.grok/auth.json`.
