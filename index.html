@@ -223,7 +223,7 @@ kbd { font: 600 .92em Geist; padding: .05em .4em; border-radius: 6px; background
 .closing { padding: 20vh calc(130px + 4vw) 16vh 7vw; }
 .closing h2 { font-size: clamp(2.8rem, 6vw, 5rem); max-width: 12ch; }
 .closing .meta { margin-top: 1.4rem; color: var(--muted); max-width: 52ch; }
-.closing .meta code { font: 500 .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(255,255,255,.08); padding: .1em .4em; border-radius: 6px; }
+.closing .meta code, .feature code { font: 500 .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(255,255,255,.08); padding: .1em .4em; border-radius: 6px; }
 footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(255,255,255,.08); color: var(--faint); font-size: .92rem; display: flex; flex-wrap: wrap; gap: .6rem 2rem; justify-content: space-between; }
 
 /* ---------- phones: the rail docks to the bottom edge, collapsed, as Pulse lays out at the bottom ---------- */
@@ -259,7 +259,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
 <header class="menubar">
   <nav aria-label="Sections">
     <a class="brand" href="#top"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2 12h4.2l1.6-3.8 2.4 9.6 2.2-12.4L15.2 16 17 12h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Pulse</a>
-    <a href="#themes">Themes</a><a href="#rings">Rings</a><a href="#pet">Pet</a><a href="#breaks">Breaks</a>
+    <a href="#themes">Themes</a><a href="#rings">Rings</a><a href="#pet">Pet</a><a href="#agents">Agents</a><a href="#breaks">Breaks</a>
   </nav>
   <div class="end"><a href="https://github.com/tommyent/pulse">Source</a><a class="get" href="#get">Download</a></div>
 </header>
@@ -368,6 +368,36 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
   </div>
 </section>
 
+<section class="band" id="agents">
+  <div class="feature">
+    <div>
+      <h2>Know when an agent needs you.</h2>
+      <p>With <a href="https://www.superlogical.com/rex">Rex</a>, Superlogical's terminal, a ring under the pet follows the Claude Code, Codex, Antigravity and Grok agents open on this Mac and the Macs Rex connects to. It turns orange while one waits for you and red when one fails. Turn it on under Settings → Agents.</p>
+      <ul>
+        <li><strong>A pop-up the moment one waits.</strong> As soon as an agent waits or fails, a small bubble opens beside the ring with how long, and what it waits on: the command it wants to run, or its question. Click a row to see that pane in Rex.</li>
+        <li><strong>Grouped by Mac.</strong> Click the ring, or press <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>K</kbd> in any app, for the card. With agents on more than one Mac, each Mac's are under its own heading, and the longest wait is selected wherever it is.</li>
+        <li><strong>Quiet when it should be.</strong> The pop-up, and a sound or alert if you choose them, wait while breaks are paused, during calls and while the screen is locked.</li>
+        <li><strong><code>pulse usage</code> for your agents.</strong> A command inside Pulse prints what the cards show, with <code>--json</code> for scripts, and makes no network calls. Copy its line from Settings → Agents into <code>CLAUDE.md</code> or <code>AGENTS.md</code> and your agents can read your limits, resets and forecasts. It works without Rex too.</li>
+      </ul>
+    </div>
+    <div>
+      <img class="shot shot-logo" src="assets/agents-card.png" width="898" height="1512" loading="lazy" alt="The agents card with sample agents beside the open rail: under This Mac, api-server asks permission for 6 minutes, checkout-flow for 3 with npm run test:e2e, docs-site asks a question, and search-index is working; under studio, ios-build failed 12 minutes ago and data-pipeline is working; landing-page has been idle 40 minutes">
+      <img class="shot shot-nologo" src="assets/agents-card-nologo.png" width="898" height="1512" loading="lazy" alt="The agents card with sample agents beside the open rail, grouped under This Mac and studio: three waiting for you, one working, one failed, one working and one idle">
+    </div>
+  </div>
+  <div class="views">
+    <figure>
+      <img class="shot-logo" src="assets/agents-popup.png" width="738" height="692" loading="lazy" alt="The pop-up beside the rail: api-server waiting for approval 6 minutes, checkout-flow 3 minutes with npm run test:e2e, docs-site asking Should the changelog link to each release?, and 1 more needs you">
+      <img class="shot-nologo" src="assets/agents-popup-nologo.png" width="738" height="692" loading="lazy" alt="The pop-up beside the rail: three agents waiting for you with what each waits on, and 1 more needs you">
+      <figcaption>The pop-up, as soon as an agent waits</figcaption>
+    </figure>
+    <figure>
+      <img class="shot" src="assets/usage-command.png" width="940" height="1036" loading="lazy" alt="Usage command in Settings → Agents: the lines to add to CLAUDE.md or AGENTS.md, a Copy button, and example pulse usage output for Claude and Antigravity">
+      <figcaption>Settings → Agents: the line for your agents, and what the command prints</figcaption>
+    </figure>
+  </div>
+</section>
+
 <section class="break" id="breaks" aria-labelledby="breaks-h">
   <h2 id="breaks-h">Time for a break.</h2>
   <div class="screen">
@@ -391,6 +421,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
   <dl>
     <div><dt>Battery alerts you can't miss.</dt><dd>The last ring is the battery. At the low and critical levels Pulse shows an alert in the middle of the screen until you dismiss it or plug in. Click the ring to see what the Mac is drawing, the battery's Maximum Capacity and its cycle count.</dd></div>
     <div><dt>Your own sign-ins.</dt><dd>No API keys, no accounts with Pulse, and no backend of its own. Usage requests go straight to each provider.</dd></div>
+    <div><dt>On macOS 14 and 15 too.</dt><dd>Pulse is built for Apple silicon Macs on macOS 14 Sonoma and 15 Sequoia as well as 26 and 27. Liquid Glass shows on 26 and 27; on 14 and 15 the glass finishes take a frosted look.</dd></div>
     <div><dt>Signed and notarized.</dt><dd>Built with a Developer ID and checked by Apple. Free, with the source on GitHub under the MIT licence.</dd></div>
   </dl>
 </section>
