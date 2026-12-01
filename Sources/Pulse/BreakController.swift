@@ -307,7 +307,7 @@ final class BreakController: ObservableObject {
             let length = Int(schedule.settings.length(k))
             log.notice("break started: \(k.rawValue, privacy: .public) for \(length) s (\(why, privacy: .public))")
             placePill()
-            autoreleasepool { showOverlay(k) }
+            showOverlay(k)
         case let .end(k, outcome, due):
             previewsBackdrops = false
             if let outcome {
@@ -317,8 +317,7 @@ final class BreakController: ObservableObject {
                 log.notice("break interrupted: \(k.rawValue, privacy: .public) (\(why, privacy: .public)), still due")
             }
             placePill()
-            // Timer and lock callbacks can run while AppKit is waiting for its next event.
-            autoreleasepool { hideOverlay() }
+            hideOverlay()
             idea = .hidden
         case let .away(counted):
             for k in [BreakKind.micro, .long] { if let due = counted[k] { record(k, due: due, .away) } }
@@ -452,6 +451,9 @@ final class BreakController: ObservableObject {
             panel.level = .screenSaver   // above the rings, alerts and full-screen apps
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             panel.isReleasedWhenClosed = false
+            // Default panel animation runs a ~275 ms per-display close animation that retains closed panels past the
+            // closing event; a display finishing later can be left trapped in NSApp.run's outer autorelease pool.
+            panel.animationBehavior = .none
             panel.contentView = OverlayHostingView(rootView: BreakOverlayView(
                 controller: self, size: screen.frame.size,
                 agents: agents && screen == main, holidayScreen: screen == main, showPet: state.showsPet,
@@ -553,12 +555,13 @@ final class BreakController: ObservableObject {
         let closing = panels
         panels = []
         breakEnded = .now
-        // Detach the SwiftUI views so AppKit's previous key views don't keep the closed panels alive.
-        closing.forEach { $0.contentView = nil }
-        // Close the key panel last so AppKit doesn't make another break panel key on the way out.
-        let key = closing.first(where: \.isKeyWindow)
-        for panel in closing where panel !== key { panel.close() }
-        key?.close()
+        closing.forEach { $0.close() }
+        // Wake NSApp.run so its outer autorelease pool drains even when a timer, sleep or lock ended the break
+        // without another event reaching Pulse.
+        if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
+                                         timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(wake, atStart: false)
+        }
         // The keyboard goes back to the app that had it, by name: deactivating alone left Pulse in front (pulse-2o0), as
         // it did for the cards. Nothing to do when another app took it during the break, or Pulse had it before.
         let lender = keyboardLender
