@@ -13,9 +13,10 @@ enum BreakChecks {
         holidays()
         tricks()
         colours()
+        backdrops()
         settingsDecoding()
         rex()
-        print("Break checks passed: due-based schedule, countdown, pause, snooze, voice hold, both away modes, locks, restore, history, sounds, ideas, holidays, tricks, sleepers, flights, ladders, colours, settings and Rex parsing")
+        print("Break checks passed: due-based schedule, countdown, pause, snooze, voice hold, both away modes, locks, restore, history, sounds, ideas, holidays, tricks, sleepers, flights, ladders, colours, backdrop picker, settings and Rex parsing")
     }
 
     static func schedule() {
@@ -670,6 +671,24 @@ enum BreakChecks {
         assert(BreakColor.pair("#000000") == (0x000000, 0x595959))
         assert(BreakColor.pair("nonsense").glow == 0x6E52CF && BreakSettings().color == "violet")
         assert(BreakColor.mix(0xFFFFFF, white: 0.5) == 0xFFFFFF && BreakColor.mix(0x000000, white: 1) == 0xFFFFFF)
+    }
+
+    static func backdrops() {
+        struct Seeded: RandomNumberGenerator {
+            var seed: UInt64 = 1
+            mutating func next() -> UInt64 {
+                seed = seed &* 6364136223846793005 &+ 1
+                return seed
+            }
+        }
+        var rng = Seeded(), last: BreakBackdrop?, seen: Set<BreakBackdrop> = []
+        for _ in 0..<256 {
+            let next = BreakBackdrop.pick(after: last, using: &rng)
+            assert(next != last)
+            seen.insert(next)
+            last = next
+        }
+        assert(seen.count == 7 && seen == Set(BreakBackdrop.allCases))
     }
 
     static func settingsDecoding() {

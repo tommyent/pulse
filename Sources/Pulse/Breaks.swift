@@ -20,6 +20,14 @@ extension KeyedDecodingContainer {
 
 enum BreakKind: String, Codable { case micro, long }
 
+enum BreakBackdrop: String, CaseIterable {
+    case dusk, eclipse, ribbonCable, afterTheFerry, threeFolds, listeningRoom, nightHerbarium
+
+    static func pick(after last: Self?, using rng: inout some RandomNumberGenerator) -> Self {
+        allCases.filter { $0 != last }.randomElement(using: &rng)!
+    }
+}
+
 /// What counts as a break taken without one on screen. `idle`: the screen locked, the Mac asleep, or 5 minutes with
 /// no input. `fixed`: only locked or asleep, for people who watch the screen without touching it.
 enum BreakAwayMode: String, Codable, CaseIterable { case idle, fixed }
