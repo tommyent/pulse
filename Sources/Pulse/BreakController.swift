@@ -16,6 +16,8 @@ extension UserDefaults {
     var simulatedIdea: String? { string(forKey: "simulatedIdea") }
     /// Dresses every break as this holiday, for testing on any day: `defaults write io.github.tommyent.pulse simulatedHoliday thanksgiving`.
     var simulatedHoliday: String? { string(forKey: "simulatedHoliday") }
+    /// Pins the scene for testing, using its BreakBackdrop raw value.
+    var simulatedBreakBackdrop: BreakBackdrop? { string(forKey: "simulatedBreakBackdrop").flatMap(BreakBackdrop.init(rawValue:)) }
 }
 
 /// Runs the break schedule: a one-second clock while breaks are on, the countdown beside the rail, the overlay on
@@ -421,6 +423,7 @@ final class BreakController: ObservableObject {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         holiday = s.holidays ? BreakHoliday.on(.now, simulated: UserDefaults.standard.simulatedHoliday) : nil
         if let holiday { startHoliday(holiday, still: reduceMotion) }
+        let backdrop: BreakBackdrop? = holiday == nil ? pickBackdrop() : nil
         for screen in NSScreen.screens {
             let panel = BreakPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isOpaque = false
@@ -430,7 +433,7 @@ final class BreakController: ObservableObject {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             panel.isReleasedWhenClosed = false
             panel.contentView = OverlayHostingView(rootView: BreakOverlayView(
-                controller: self, size: screen.frame.size,
+                controller: self, size: screen.frame.size, backdrop: backdrop,
                 agents: agents && screen == main, holidayScreen: screen == main, showPet: state.showsPet,
                 petOnRight: petOnRight).pulsePresentation(state))
             panel.setFrame(screen.frame, display: false)
@@ -449,6 +452,15 @@ final class BreakController: ObservableObject {
                 .priority: NSAccessibilityPriorityLevel.high.rawValue,
             ])
         }
+    }
+
+    private func pickBackdrop() -> BreakBackdrop {
+        let defaults = UserDefaults.standard
+        let last = defaults.string(forKey: "lastBreakBackdrop").flatMap(BreakBackdrop.init(rawValue:))
+        var rng = SystemRandomNumberGenerator()
+        let chosen = defaults.simulatedBreakBackdrop ?? BreakBackdrop.pick(after: last, using: &rng)
+        defaults.set(chosen.rawValue, forKey: "lastBreakBackdrop")
+        return chosen
     }
 
     /// Loads the holiday's video, then loops it from where the time left should start (a short break plays the

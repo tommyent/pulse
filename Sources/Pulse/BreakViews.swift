@@ -120,6 +120,7 @@ private extension UnitPoint {
 struct BreakOverlayView: View {
     @ObservedObject var controller: BreakController
     let size: CGSize
+    let backdrop: BreakBackdrop?
     var agents = false   // this screen shows the agents (the main one)
     var holidayScreen = false   // a holiday's video plays here (the main screen)
     var showPet = true
@@ -137,7 +138,7 @@ struct BreakOverlayView: View {
         let breakGlass = glass.map { GlassSetting(level: $0.level, wallpaper: "pulse", light: false) }
         let picture = breakGlass.flatMap(Wallpaper.picture)
         let reading = picture.flatMap { WallpaperReader.read($0, size: size) }
-        let ink = inks(film: false, reading: reading)
+        let ink = inks(film: false, reading: backdrop == nil ? reading : nil)
         ZStack {
             if let breakGlass {
                 WallpaperLayer(level: breakGlass.level, picture: picture?.image, reading: reading, shape: Rectangle())
@@ -157,7 +158,12 @@ struct BreakOverlayView: View {
                 BreakGlow(rgb: colors.glow, size: size, plain: false)
                 band(s, bar: colors.bar)
             } else {
-                BreakGlow(rgb: colors.glow, size: size)
+                if let backdrop {
+                    BreakBackdropView(backdrop: backdrop, colors: colors, scale: s, glass: breakGlass != nil,
+                                      paused: controller.phase.isPaused, remaining: controller.remaining)
+                } else {
+                    BreakGlow(rgb: colors.glow, size: size)
+                }
                 VStack(spacing: 0) {
                     title(size: 50 * s, s).perch(.text)   // words the floating rings keep clear of
                     clock(s, digits: 172 * s, bar: 368 * s, color: colors.bar, align: .center, ink: ink).perch(.text).padding(.top, 34 * s)
@@ -166,7 +172,7 @@ struct BreakOverlayView: View {
                     buttons(s).padding(.top, 72 * s)
                 }
                 .foregroundStyle(ink.primary)
-                .environment(\.colorScheme, reading?.light == false ? .light : .dark)   // the buttons too
+                .environment(\.colorScheme, backdrop == nil && reading?.light == false ? .light : .dark)
             }
             if agents {
                 BreakAgentsLayer(rex: controller.rex, size: size, start: controller.breakStarted,
