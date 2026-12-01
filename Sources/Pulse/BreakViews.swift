@@ -120,7 +120,7 @@ private extension UnitPoint {
 struct BreakOverlayView: View {
     @ObservedObject var controller: BreakController
     let size: CGSize
-    let backdrop: BreakBackdrop?
+    let backdrop: BreakBackdrop
     var agents = false   // this screen shows the agents (the main one)
     var holidayScreen = false   // a holiday's video plays here (the main screen)
     var showPet = true
@@ -129,6 +129,7 @@ struct BreakOverlayView: View {
     @Environment(\.pulseSkin) private var skin
     @Environment(\.glassSetting) private var glass
     @State private var perches: [BreakPerch] = []   // where the agents can jump up, in this view's points
+    private let ink = BreakInk(primary: .white, secondary: PulsePalette.secondary, idea: Color(white: 0.92))
 
     var body: some View {
         let s = min(1.3, max(0.7, size.width / 1440))   // the mockup's sizes, scaled to this screen
@@ -138,7 +139,6 @@ struct BreakOverlayView: View {
         let breakGlass = glass.map { GlassSetting(level: $0.level, wallpaper: "pulse", light: false) }
         let picture = breakGlass.flatMap(Wallpaper.picture)
         let reading = picture.flatMap { WallpaperReader.read($0, size: size) }
-        let ink = inks(film: false, reading: backdrop == nil ? reading : nil)
         ZStack {
             if let breakGlass {
                 WallpaperLayer(level: breakGlass.level, picture: picture?.image, reading: reading, shape: Rectangle())
@@ -155,15 +155,11 @@ struct BreakOverlayView: View {
                 LinearGradient(stops: [.init(color: Color(white: 0.02).opacity(0.88), location: 0),
                                        .init(color: Color(white: 0.02).opacity(0.55), location: 0.28),
                                        .init(color: .clear, location: 0.5)], startPoint: .bottom, endPoint: .top)
-                BreakGlow(rgb: colors.glow, size: size, plain: false)
+                BreakGlow(rgb: colors.glow, size: size)
                 band(s, bar: colors.bar)
             } else {
-                if let backdrop {
-                    BreakBackdropView(backdrop: backdrop, colors: colors, scale: s, glass: breakGlass != nil,
-                                      paused: controller.phase.isPaused, remaining: controller.remaining)
-                } else {
-                    BreakGlow(rgb: colors.glow, size: size)
-                }
+                BreakBackdropView(backdrop: backdrop, colors: colors, scale: s, glass: breakGlass != nil,
+                                  paused: controller.phase.isPaused, remaining: controller.remaining)
                 VStack(spacing: 0) {
                     title(size: 50 * s, s).perch(.text)   // words the floating rings keep clear of
                     clock(s, digits: 172 * s, bar: 368 * s, color: colors.bar, align: .center, ink: ink, showsProgress: backdrop != .eclipse)
@@ -173,7 +169,7 @@ struct BreakOverlayView: View {
                     buttons(s).padding(.top, 72 * s)
                 }
                 .foregroundStyle(ink.primary)
-                .environment(\.colorScheme, backdrop == nil && reading?.light == false ? .light : .dark)
+                .environment(\.colorScheme, .dark)
             }
             if agents {
                 BreakAgentsLayer(rex: controller.rex, size: size, start: controller.breakStarted,
@@ -192,7 +188,6 @@ struct BreakOverlayView: View {
     /// On a holiday the countdown, the idea and the buttons share a band along the bottom, so the video's story
     /// plays uncovered above it. The band sits above the pets' floor.
     private func band(_ s: CGFloat, bar: UInt32) -> some View {
-        let ink = inks(film: true, reading: nil)
         return VStack(spacing: 0) {
             Spacer(minLength: 0)
             HStack(alignment: .bottom, spacing: 28 * s) {
@@ -211,13 +206,6 @@ struct BreakOverlayView: View {
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.5), radius: 10 * s)
-    }
-
-    /// The words' colours: white on the dark screen and over a holiday's film; on a wallpaper, the ones its reading asks for.
-    private func inks(film: Bool, reading: WallpaperReading?) -> BreakInk {
-        guard !film, let reading else { return BreakInk(primary: .white, secondary: PulsePalette.secondary, idea: Color(white: 0.92)) }
-        let s = skin.reading(reading)
-        return BreakInk(primary: s.primary, secondary: s.secondary, idea: s.primary)
     }
 
     private func title(size: CGFloat, _ s: CGFloat) -> some View {
@@ -343,19 +331,14 @@ private struct HolidayVideo: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) { (view.layer as? AVPlayerLayer)?.player = player }
 }
 
-/// The dark screen with the colour glowing at its edges and softly behind the timer. Each glow is a band from just
-/// outside the screen to a little inside it, blurred inward, like an inset shadow.
+/// The glow at the edges of a holiday film. Each band blurs inward from just outside the screen.
 private struct BreakGlow: View {
     let rgb: UInt32
     let size: CGSize
-    var plain = true   // false over a holiday video: the edges only
 
     var body: some View {
         let u = size.width / 100, glow = Color(rgb: rgb)
         ZStack {
-            if plain {
-                RadialGradient(colors: [glow.opacity(0.24), .clear], center: UnitPoint(x: 0.5, y: 0.45), startRadius: 0, endRadius: 23 * u)
-            }
             band(glow.opacity(0.16), inset: 3 * u, blur: 20 * u)
             band(glow.opacity(0.48), inset: 1.2 * u, blur: 7 * u)
             band(glow.opacity(0.9), inset: 0.25 * u, blur: 1.6 * u)

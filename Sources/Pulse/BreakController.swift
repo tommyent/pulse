@@ -421,9 +421,9 @@ final class BreakController: ObservableObject {
         rex.want(agents, for: "break")
         let petOnRight = state.dock != .left
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let backdrop = pickBackdrop()
         holiday = s.holidays ? BreakHoliday.on(.now, simulated: UserDefaults.standard.simulatedHoliday) : nil
         if let holiday { startHoliday(holiday, still: reduceMotion) }
-        let backdrop: BreakBackdrop? = holiday == nil ? pickBackdrop() : nil
         for screen in NSScreen.screens {
             let panel = BreakPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isOpaque = false
