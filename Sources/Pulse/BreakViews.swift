@@ -236,11 +236,12 @@ struct BreakOverlayView: View {
                     .font(.system(size: digits, weight: .bold).monospacedDigit())
                     .tracking(-digits * 0.029)
                     .foregroundStyle(paused ? Color(white: 0.55) : ink.primary)
-                ProgressView(value: max(0, min(1, r.left / r.total)))
-                    .tint(paused ? PulsePalette.secondary : Color(rgb: color))
-                    .frame(width: bar)
-                    .padding(.top, digits * 0.27)
-                    .opacity(showsProgress ? 1 : 0)
+                if showsProgress {
+                    ProgressView(value: max(0, min(1, r.left / r.total)))
+                        .tint(paused ? PulsePalette.secondary : Color(rgb: color))
+                        .frame(width: bar)
+                        .padding(.top, digits * 0.27)
+                }
             }
             .fixedSize()
             .accessibilityElement(children: .ignore)
