@@ -194,8 +194,8 @@ struct BreakSchedule {
     enum Event: Equatable {
         case countdown(BreakKind)
         case start(BreakKind)
-        /// `outcome` nil: interrupted (a voice call, a locked screen) and still due, so it comes back.
-        case end(BreakKind, BreakSchedule.Outcome?, due: Date)
+        /// An interruption has no outcome. A simulated break has no scheduled due time to record.
+        case end(BreakKind, BreakSchedule.Outcome?, due: Date?)
         /// Time away counted as these breaks, each with the time it was due.
         case away([BreakKind: Date])
     }
@@ -213,8 +213,7 @@ struct BreakSchedule {
     /// The break cup's Pause: no breaks until then, through time away and a restart. The clocks keep running, so a
     /// break that came due meanwhile comes as the pause ends.
     private(set) var pausedUntil: Date?
-    private var currentDue: Date?                // when the break counting down or on screen was due
-    private var counts = true                     // false for a simulatedBreak, which leaves the clocks alone
+    private var currentDue: Date?                // scheduled due time, nil for a simulated break
     private var awayCounted: Set<BreakKind> = []  // what the current time away already counted, to report it once
     private var lastBreakEnd: Date?
 
@@ -272,7 +271,6 @@ struct BreakSchedule {
             guard !voiceActive, !locked, let kind = due(at: now) else { return nil }
             snoozedUntil = nil
             currentDue = kind == .long ? nextLong : nextMicro
-            counts = true
             phase = .countdown(kind, endsAt: now.addingTimeInterval(Self.countdown))
             return .countdown(kind)
         case let .countdown(kind, endsAt):
@@ -308,8 +306,7 @@ struct BreakSchedule {
     /// A countdown right now, whatever is due: the `simulatedBreak` test hook. It leaves the clocks as they are.
     mutating func begin(_ kind: BreakKind, now: Date) -> Event? {
         guard settings.enabled, phase == .working else { return nil }
-        currentDue = now
-        counts = false
+        currentDue = nil
         phase = .countdown(kind, endsAt: now.addingTimeInterval(Self.countdown))
         return .countdown(kind)
     }
@@ -339,9 +336,9 @@ struct BreakSchedule {
     /// The same break comes back in five minutes; the ones after it keep their grid.
     mutating func snooze(_ now: Date) -> Event? {
         guard let kind = activeKind else { return nil }
-        let due = currentDue ?? now
+        let due = currentDue
         phase = .working
-        snoozedUntil = now.addingTimeInterval(Self.snooze)
+        if due != nil { snoozedUntil = now.addingTimeInterval(Self.snooze) }
         currentDue = nil
         return .end(kind, .snoozed, due: due)
     }
@@ -412,7 +409,7 @@ struct BreakSchedule {
 
     private mutating func interrupt(_ outcome: Outcome?) -> Event? {
         guard let kind = activeKind else { return nil }
-        let due = currentDue ?? .distantPast
+        let due = currentDue
         phase = .working
         if outcome != nil { currentDue = nil }
         return .end(kind, outcome, due: due)
@@ -424,8 +421,8 @@ struct BreakSchedule {
     }
 
     private mutating func finish(_ kind: BreakKind, _ outcome: Outcome, now: Date) -> Event {
-        let due = currentDue ?? now
-        if counts {
+        let due = currentDue
+        if let due {
             if outcome == .taken || outcome == .endedEarly { lastBreakEnd = now }
             if kind == .long {
                 nextLong = Self.slot(after: due, every: settings.longEvery, past: now)
@@ -436,10 +433,9 @@ struct BreakSchedule {
             } else {
                 nextMicro = Self.slot(after: due, every: settings.microEvery, past: now)
             }
+            snoozedUntil = nil
         }
-        counts = true
         phase = .working
-        snoozedUntil = nil
         currentDue = nil
         return .end(kind, outcome, due: due)
     }

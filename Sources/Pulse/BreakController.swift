@@ -311,7 +311,7 @@ final class BreakController: ObservableObject {
         case let .end(k, outcome, due):
             previewsBackdrops = false
             if let outcome {
-                record(k, due: due, outcome)
+                if let due { record(k, due: due, outcome) }
                 log.notice("break ended: \(k.rawValue, privacy: .public) \(outcome.label, privacy: .public) (\(why, privacy: .public)); \(nextLine, privacy: .public)")
             } else {
                 log.notice("break interrupted: \(k.rawValue, privacy: .public) (\(why, privacy: .public)), still due")
@@ -345,7 +345,11 @@ final class BreakController: ObservableObject {
         if holidayLooper != nil { holidayPlayer?.play() }   // with Reduce Motion the still stays still
         log.notice("resumed")
     }
-    func snooze() { if let e = schedule.snooze(.now) { handle(e, why: "snoozed, back in \(Int(BreakSchedule.snooze)) s") } }
+    func snooze() {
+        guard let e = schedule.snooze(.now) else { return }
+        let why = if case .end(_, _, due: nil) = e { "Snooze" } else { "snoozed, back in \(Int(BreakSchedule.snooze)) s" }
+        handle(e, why: why)
+    }
     func backToWork() { if let e = schedule.backToWork(.now) { handle(e, why: "Back to Work") } }
     func skip(why: String = "Escape") { if let e = schedule.skip(.now) { handle(e, why: why) } }
     func reroll() { requestIdea(surprise: false) }

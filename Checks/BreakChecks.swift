@@ -165,12 +165,21 @@ enum BreakChecks {
         s.settings = ten
         assert(s.tick(now: at(1), idle: 0, voiceActive: false) == nil && next(s, 1).0 == at(11))
 
-        // the simulatedBreak hook leaves the clocks alone
+        // Test breaks leave no history due time and no snooze, even when a real break is about to come due.
         s = BreakSchedule(settings: on, now: t0)
         assert(s.begin(.long, now: at(1)) == .countdown(.long) && s.begin(.long, now: at(1)) == nil)
         assert(s.tick(now: at(1.5), idle: 0, voiceActive: false) == .start(.long))
-        assert(s.tick(now: at(6.5), idle: 0, voiceActive: false) == .end(.long, .taken, due: at(1)))
-        assert(next(s, 7) == (at(20), at(60)))
+        assert(s.tick(now: at(6.5), idle: 0, voiceActive: false) == .end(.long, .taken, due: nil))
+        assert(s.begin(.micro, now: at(18)) == .countdown(.micro) && s.startNow(at(18)) == .start(.micro))
+        assert(s.backToWork(at(18.1)) == .end(.micro, .endedEarly, due: nil))
+        assert(s.begin(.micro, now: at(19)) == .countdown(.micro) && s.startNow(at(19)) == .start(.micro))
+        assert(s.snooze(at(19.1)) == .end(.micro, .snoozed, due: nil))
+        assert(s.snoozedUntil == nil && next(s, 19.1) == (at(20), at(60)))
+        assert(s.tick(now: at(20), idle: 0, voiceActive: false) == .countdown(.micro))
+        assert(s.snooze(at(20.1)) == .end(.micro, .snoozed, due: at(20)))
+        let realSnooze = s.snoozedUntil
+        assert(s.begin(.micro, now: at(21)) == .countdown(.micro))
+        assert(s.snooze(at(21.1)) == .end(.micro, .snoozed, due: nil) && s.snoozedUntil == realSnooze)
         var hookOff = BreakSchedule(settings: off, now: t0)
         assert(hookOff.begin(.micro, now: at(1)) == nil)
 
