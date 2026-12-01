@@ -436,7 +436,7 @@ struct GrooveSlab<S: Shape>: View {
 }
 
 /// White specks of random strength, made once and tiled.
-private enum Grain {
+enum Grain {
     static let image: Image = {
         let side = 128
         var rng = SystemRandomNumberGenerator()
