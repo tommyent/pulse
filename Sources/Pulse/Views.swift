@@ -1804,7 +1804,8 @@ private struct SettingsVersionFooter: View {
                 .accessibilityLabel("Check for Updates…")
                 .disabled(!canCheckForUpdates)
         }
-        .padding(.horizontal, 20).padding(.bottom, 12)
+        .padding(.horizontal, 14).padding(.bottom, 12)
+        .frame(width: SettingsPane.sidebarWidth, alignment: .leading)
         .onReceive(Updates.shared.controller.updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
     }
 }
