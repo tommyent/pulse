@@ -998,15 +998,20 @@ enum AgentChecks {
         try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: dir) }
         let rex = dir.appending(path: "rex"), log = dir.appending(path: "calls.log")
+        let oldAuthSocket = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
+        setenv("SSH_AUTH_SOCK", dir.appending(path: "ssh-agent.sock").path, 1)
         setenv("PULSE_REX_TEST_SECRET", "private", 1)
         setenv("LC_PULSE_REX_TEST", "locale", 1)
         defer {
+            if let oldAuthSocket { setenv("SSH_AUTH_SOCK", oldAuthSocket, 1) }
+            else { unsetenv("SSH_AUTH_SOCK") }
             unsetenv("PULSE_REX_TEST_SECRET")
             unsetenv("LC_PULSE_REX_TEST")
         }
         try! Data(#"""
         #!/bin/sh
         here="$(dirname "$0")"
+        [ "$SSH_AUTH_SOCK" = "$here/ssh-agent.sock" ] || exit 1
         [ "${PULSE_REX_TEST_SECRET-absent}" = absent ] && [ "$LC_PULSE_REX_TEST" = locale ] || exit 1
         echo "$*" >> "$here/calls.log"
         case "$*" in
