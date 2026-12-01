@@ -552,7 +552,10 @@ final class BreakController: ObservableObject {
         let closing = panels
         panels = []
         breakEnded = .now
-        closing.forEach { $0.close() }
+        // Close the key panel last so AppKit doesn't make another break panel key on the way out.
+        let key = closing.first(where: \.isKeyWindow)
+        for panel in closing where panel !== key { panel.close() }
+        key?.close()
         // The keyboard goes back to the app that had it, by name: deactivating alone left Pulse in front (pulse-2o0), as
         // it did for the cards. Nothing to do when another app took it during the break, or Pulse had it before.
         let lender = keyboardLender
