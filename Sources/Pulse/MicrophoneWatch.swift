@@ -2,12 +2,13 @@ import CoreAudio
 import Foundation
 
 /// Tracks continuous microphone use per audio process, including before a break or agent needs the call rule.
+/// A list change retries missing process listeners, and an input change retries the list listener.
+/// The agents' five-second tick resamples input while a listener is missing.
 @MainActor
 final class MicrophoneWatch {
     static let shared = MicrophoneWatch()
     static let minimumDuration: TimeInterval = 10
-    /// CoreAudio, or a check's stand-in: the processes, and adding or removing a listener on one object (`listen`
-    /// gives back what `stop` needs, or nil when it couldn't be added).
+    /// Lists audio processes, checks whether each is an app recording input, and manages property listeners.
     struct Audio {
         var processes: () -> [AudioObjectID]
         var recordingApp: (AudioObjectID) -> Bool
@@ -45,6 +46,12 @@ final class MicrophoneWatch {
         return started.values.contains { now - $0 >= Self.minimumDuration }
     }
 
+    /// Any eligible app input at the last check before a break covers the screen.
+    func appRecording() -> Bool {
+        sample(audio.processes(), now: uptime())
+        return !started.isEmpty
+    }
+
     private func sample(_ processes: some Sequence<AudioObjectID>, now: TimeInterval) {
         var recording: [AudioObjectID: TimeInterval] = [:]
         for process in processes where audio.recordingApp(process) {
@@ -67,8 +74,8 @@ final class MicrophoneWatch {
     }
 
     private func inputChanged(_ process: AudioObjectID) {
-        // Queued stop/start notifications can both arrive after input is back on.
-        started[process] = audio.recordingApp(process) ? uptime() : nil
+        // A repeated notification during recording keeps the start time. An observed stop clears it.
+        started[process] = audio.recordingApp(process) ? started[process] ?? uptime() : nil
         if list == nil {   // the list still unheard: try it again, and catch up on processes that came meanwhile
             listenToList()
             follow()
@@ -104,7 +111,7 @@ extension MicrophoneWatch.Audio {
             return Array(processes.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
         },
         recordingApp: { process in
-            guard uint32(process, kAudioProcessPropertyIsRunningInput) == 1,
+            guard let running = uint32(process, kAudioProcessPropertyIsRunningInput), running != 0,
                   let rawPID = uint32(process, kAudioProcessPropertyPID), let pid = pid_t(exactly: rawPID), pid > 0
             else { return false }
             var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))   // PROC_PIDPATHINFO_MAXSIZE
@@ -134,6 +141,6 @@ extension MicrophoneWatch.Audio {
     static func isCallClient(path: String) -> Bool {
         // FaceTime and WebKit can delegate capture to a service outside the app bundle.
         if path == "/usr/libexec/avconferenced" || path.hasSuffix("/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU") { return true }
-        return path.contains(".app/Contents/") && !path.contains("/System/Library/")
+        return path.contains(".app/") && !path.contains("/System/Library/")
     }
 }

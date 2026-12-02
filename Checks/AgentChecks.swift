@@ -583,11 +583,31 @@ enum AgentChecks {
             assert(!calls.callActive(), "overlapping or repeated bursts cannot pool their time")
             now = 86
             assert(calls.callActive(), "the browser helper has now recorded continuously for ten seconds")
+            change(10, browser)
+            assert(calls.callActive(), "a repeated input notification keeps an ongoing call qualified")
             change(10, nil)
             assert(!calls.callActive(), "release on stop")
             assert(MicrophoneWatch.Audio.isCallClient(path: "/System/Applications/FaceTime.app/Contents/MacOS/FaceTime"))
             assert(MicrophoneWatch.Audio.isCallClient(path: "/usr/libexec/avconferenced"))
             assert(MicrophoneWatch.Audio.isCallClient(path: "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU"))
+            assert(!MicrophoneWatch.Audio.isCallClient(path: "/System/Library/CoreServices/Siri.app/Contents/MacOS/Siri"))
+            assert(MicrophoneWatch.Audio.isCallClient(path: "/Applications/Example.app/Wrapper/Example.app/Example"))
+
+            var settings = BreakSettings()
+            settings.enabled = true
+            settings.longEnabled = false
+            for lateCall in [true, false] {
+                let start = Date(timeIntervalSinceReferenceDate: now)
+                var schedule = BreakSchedule(settings: settings, now: start.addingTimeInterval(-settings.microEvery))
+                assert(schedule.tick(now: start, idle: 0, voiceActive: calls.callActive()) == .countdown(.micro))
+                now += 25
+                if lateCall { change(20, browser) }
+                assert(schedule.tick(now: start.addingTimeInterval(25), idle: 0, voiceActive: calls.callActive()) == nil)
+                now += 5
+                let event = schedule.tick(now: start.addingTimeInterval(30), idle: 0, voiceActive: calls.appRecording())
+                assert(event == (lateCall ? .end(.micro, nil, due: start) : .start(.micro)))
+                change(20, nil)
+            }
             let missed = Fake()
             missed.refused = [20]
             missed.inputs = [20: browser]

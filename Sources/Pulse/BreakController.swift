@@ -96,6 +96,7 @@ final class BreakController: ObservableObject {
 
     func attach(_ state: AppState) {
         self.state = state
+        _ = MicrophoneWatch.shared   // start timing input before the first break is due
         let now = Date()
         var loaded = BreakHistory(jsonLines: (try? Data(contentsOf: Self.historyURL)) ?? Data())
         if loaded.prune(now: now) { try? loaded.jsonLines.write(to: Self.historyURL, options: .atomic) }
@@ -254,9 +255,11 @@ final class BreakController: ObservableObject {
         var idle = schedule.idleSinceBreak(systemIdle, now: now)
         let voice = CodexPetSession.shared.voiceState != .off, locked = lockedAt != nil || sleptAt != nil
         let previous = schedule.phase, enabled = schedule.settings.enabled, due = schedule.due(at: now) != nil
+        let ending = if case let .countdown(_, endsAt) = previous { now >= endsAt } else { false }
         // ~2 ms a read, so only when a call would change something: a break due or counting down, or time away
         let call = !voice && enabled && schedule.settings.waitForCalls
-            && (due || previous.isCountdown || idle >= BreakSchedule.idleAway) && MicrophoneWatch.shared.callActive()
+            && (due || previous.isCountdown || idle >= BreakSchedule.idleAway)
+            && (ending ? MicrophoneWatch.shared.appRecording() : MicrophoneWatch.shared.callActive())
         if voice || call { lastCall = now }
         idle = min(idle, now.timeIntervalSince(lastCall))
         let waiting = enabled && previous == .working && due
