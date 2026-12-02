@@ -58,7 +58,7 @@ The bundled `pulse usage` command prints Pulse's saved usage, forecasts and sign
 2. Drag Pulse to Applications and open it.
 3. Sign in to the provider CLIs you use, or choose **Connect** for Claude and Grok. [Setup details](docs/getting-started.md).
 
-Built for Apple silicon. Tested on macOS 14.6.1, 26.7.3 and 27.2.1. Releases are signed, notarized and update in the app.
+macOS 14.0 or later. Apple silicon. Releases are signed, notarized and update in the app.
 
 ## Docs
 
