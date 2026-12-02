@@ -3,12 +3,14 @@ import Foundation
 
 /// Tracks continuous microphone use per audio process, including before a break or agent needs the call rule.
 /// A list change retries missing process listeners, and an input change retries the list listener.
-/// The agents' five-second tick resamples input while a listener is missing.
+/// Each caller resamples when deciding whether to hold. The break clock checks every second while a break is due,
+/// and the agents monitor checks every five seconds while an agent needs you.
 @MainActor
 final class MicrophoneWatch {
     static let shared = MicrophoneWatch()
     static let minimumDuration: TimeInterval = 10
     /// Lists audio processes, checks whether each is an app recording input, and manages property listeners.
+    /// `listen` gives back what `stop` needs, or nil when the listener couldn't be added.
     struct Audio {
         var processes: () -> [AudioObjectID]
         var recordingApp: (AudioObjectID) -> Bool

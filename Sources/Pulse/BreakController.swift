@@ -285,7 +285,10 @@ final class BreakController: ObservableObject {
         let why = switch (event, previous) {
         case (.start, _): "the countdown ran out"
         case (.end(_, .taken, _), _): "finished"
-        case (.end(_, nil, _), _): locked ? "the screen locked" : voice ? "a Pulse voice call started" : "a call started"
+        case (.end(_, nil, _), _) where locked: "the screen locked"
+        case (.end(_, nil, _), _) where voice: "a Pulse voice call started"
+        case (.end(_, nil, _), _) where ending: "an app was recording as the countdown ran out"
+        case (.end(_, nil, _), _): "a call started"
         case (.end(_, .skipped, _), _): "breaks turned off"
         case (.away, _): "no input for \(Int(idle)) s"
         default: ""
