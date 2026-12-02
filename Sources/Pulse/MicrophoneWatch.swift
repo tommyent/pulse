@@ -1,26 +1,26 @@
 import CoreAudio
 import Foundation
 
-/// Tells when an app may have started or stopped recording from a microphone: the property the call rule reads
-/// (`BreakController.microphoneInUse`), each audio process's `kAudioProcessPropertyIsRunningInput`, heard on every
-/// process, and the process list itself as processes come and go. A device running for output (music) doesn't change
-/// it, so input starting or stopping on a device that's already playing is still heard. Only whether a process
-/// records is heard, never what. A listener that can't be added is left out and tried again: a process's at the next
-/// list change, the list's own at the next input change it hears. The agents ring's 5-second tick covers what's
-/// missed meanwhile.
+/// Tracks continuous microphone use per audio process, including before a break or agent needs the call rule.
 @MainActor
 final class MicrophoneWatch {
+    static let shared = MicrophoneWatch()
+    static let minimumDuration: TimeInterval = 10
     /// CoreAudio, or a check's stand-in: the processes, and adding or removing a listener on one object (`listen`
     /// gives back what `stop` needs, or nil when it couldn't be added).
     struct Audio {
         var processes: () -> [AudioObjectID]
+        var recordingApp: (AudioObjectID) -> Bool
         var listen: (AudioObjectID, AudioObjectPropertySelector, @escaping () -> Void) -> AudioObjectPropertyListenerBlock?
         var stop: (AudioObjectID, AudioObjectPropertySelector, @escaping AudioObjectPropertyListenerBlock) -> Void
     }
 
     nonisolated static let system = AudioObjectID(kAudioObjectSystemObject)
     private let audio: Audio
-    private let changed: () -> Void
+    private let uptime: () -> TimeInterval
+    private var started: [AudioObjectID: TimeInterval] = [:]
+    private var lastSample: TimeInterval = 0
+    var changed: () -> Void
     private var listening: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]   // process → its input listener
     private var list: AudioObjectPropertyListenerBlock?
 
@@ -29,11 +29,31 @@ final class MicrophoneWatch {
     /// Whether the process list itself is heard.
     var hearsList: Bool { list != nil }
 
-    init(_ audio: Audio = .live, changed: @escaping () -> Void) {
+    init(_ audio: Audio = .live, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         changed: @escaping () -> Void = {}) {
         self.audio = audio
+        self.uptime = uptime
         self.changed = changed
         listenToList()
         follow()
+    }
+
+    /// Recheck at the point of use as well, in case a listener couldn't be installed.
+    func callActive() -> Bool {
+        let now = uptime()
+        sample(audio.processes(), now: now)
+        return started.values.contains { now - $0 >= Self.minimumDuration }
+    }
+
+    private func sample(_ processes: some Sequence<AudioObjectID>, now: TimeInterval) {
+        var recording: [AudioObjectID: TimeInterval] = [:]
+        for process in processes where audio.recordingApp(process) {
+            // Without a listener, samples a whole threshold apart could be two unrelated bursts.
+            let observed = listening[process] != nil || now - lastSample < Self.minimumDuration
+            recording[process] = observed ? started[process] ?? now : now
+        }
+        started = recording
+        lastSample = now
     }
 
     private func listenToList() {
@@ -46,7 +66,9 @@ final class MicrophoneWatch {
         changed()   // a recording app may have just quit
     }
 
-    private func inputChanged() {
+    private func inputChanged(_ process: AudioObjectID) {
+        // Queued stop/start notifications can both arrive after input is back on.
+        started[process] = audio.recordingApp(process) ? uptime() : nil
         if list == nil {   // the list still unheard: try it again, and catch up on processes that came meanwhile
             listenToList()
             follow()
@@ -62,8 +84,10 @@ final class MicrophoneWatch {
             listening[process] = nil
         }
         for process in now where listening[process] == nil {
-            listening[process] = audio.listen(process, kAudioProcessPropertyIsRunningInput) { [weak self] in self?.inputChanged() }
+            listening[process] = audio.listen(process, kAudioProcessPropertyIsRunningInput) { [weak self] in self?.inputChanged(process) }
+            if listening[process] != nil { started[process] = nil }
         }
+        sample(now, now: uptime())
     }
 }
 
@@ -79,6 +103,14 @@ extension MicrophoneWatch.Audio {
             guard AudioObjectGetPropertyData(MicrophoneWatch.system, &address, 0, nil, &size, &processes) == noErr else { return [] }
             return Array(processes.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
         },
+        recordingApp: { process in
+            guard uint32(process, kAudioProcessPropertyIsRunningInput) == 1,
+                  let rawPID = uint32(process, kAudioProcessPropertyPID), let pid = pid_t(exactly: rawPID), pid > 0
+            else { return false }
+            var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))   // PROC_PIDPATHINFO_MAXSIZE
+            guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+            return isCallClient(path: String(cString: path))
+        },
         listen: { object, selector, call in
             var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                                      mElement: kAudioObjectPropertyElementMain)
@@ -90,4 +122,18 @@ extension MicrophoneWatch.Audio {
                                                      mElement: kAudioObjectPropertyElementMain)
             _ = AudioObjectRemovePropertyListenerBlock(object, &address, .main, block)   // a process that's gone took it along
         })
+
+    private static func uint32(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
+    static func isCallClient(path: String) -> Bool {
+        // FaceTime and WebKit can delegate capture to a service outside the app bundle.
+        if path == "/usr/libexec/avconferenced" || path.hasSuffix("/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU") { return true }
+        return path.contains(".app/Contents/") && !path.contains("/System/Library/")
+    }
 }

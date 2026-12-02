@@ -1,7 +1,6 @@
 import AVFoundation
 import AppKit
 import Combine
-import CoreAudio
 import CoreGraphics
 import SwiftUI
 import os
@@ -257,7 +256,7 @@ final class BreakController: ObservableObject {
         let previous = schedule.phase, enabled = schedule.settings.enabled, due = schedule.due(at: now) != nil
         // ~2 ms a read, so only when a call would change something: a break due or counting down, or time away
         let call = !voice && enabled && schedule.settings.waitForCalls
-            && (due || previous.isCountdown || idle >= BreakSchedule.idleAway) && Self.microphoneInUse()
+            && (due || previous.isCountdown || idle >= BreakSchedule.idleAway) && MicrophoneWatch.shared.callActive()
         if voice || call { lastCall = now }
         idle = min(idle, now.timeIntervalSince(lastCall))
         let waiting = enabled && previous == .working && due
@@ -362,22 +361,6 @@ final class BreakController: ObservableObject {
         log.notice("\(seconds.map { "breaks paused for \(Int($0)) s" } ?? "breaks resumed", privacy: .public)")
         if let event { handle(event, why: "breaks paused") }
         else { saveClocks(force: true) }
-    }
-
-    /// Whether any app is recording from a microphone, as on a call. Reading it needs no microphone permission.
-    static func microphoneInUse() -> Bool {
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
-                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return false }
-        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return false }
-        address.mSelector = kAudioProcessPropertyIsRunningInput
-        return processes.contains { process in
-            var running: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
-            return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &running) == noErr && running != 0
-        }
     }
 
     /// Picks the break's idea from Pulse's list or the person's own. Reroll never brings back the one on screen.

@@ -800,7 +800,7 @@ struct BreakSettingsSection: View {
             }
             Toggle(isOn: $settings.waitForCalls) {
                 Text("Wait during calls")
-                Text("Hold a reminder while another app uses the microphone. Call time still counts toward your next break.")
+                Text("Hold a reminder once another app has used the microphone for 10 seconds straight. Call time still counts toward your next break.")
             }
             .accessibilityLabel("Wait during calls")
             Picker("Time away counts as a break", selection: $settings.awayMode) {

@@ -36,7 +36,6 @@ final class AgentsMonitor: ObservableObject {
 
     private var popupState = AgentPopup()
     private var readingAsks = false
-    private var microphone: MicrophoneWatch?
 
     private var contextReads = AgentContext.Reads()   // which idle agents have been looked up for their idle spell
     private var readingContexts = false
@@ -86,7 +85,7 @@ final class AgentsMonitor: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.holdMayHaveChanged() }
             .store(in: &cancellables)
-        microphone = MicrophoneWatch { [weak self] in self?.holdMayHaveChanged() }   // a call starting or ending
+        MicrophoneWatch.shared.changed = { [weak self] in self?.holdMayHaveChanged() }
         // a card closing shows the pop-up again: its reads and announcements start then, not at the next tick
         state.$cardVisible.combineLatest(state.$petVisible).dropFirst()
             .receive(on: RunLoop.main)
@@ -144,7 +143,7 @@ final class AgentsMonitor: ObservableObject {
         return AgentHold.current(settings, now: now, locked: breaks.away,
                                  onBreak: AgentHold.breakHolds(onScreen: breaks.onScreen, ended: breaks.breakEnded, now: now),
                                  voiceCall: CodexPetSession.shared.voiceState != .off, pausedUntil: breaks.pausedUntil,
-                                 microphone: BreakController.microphoneInUse)
+                                 microphone: MicrophoneWatch.shared.callActive)
     }
 
     private func play(_ name: String) {

@@ -583,7 +583,7 @@ struct AgentSettingsSection: View {
                 .accessibilityLabel("Hold the agents pop-up, sounds and alerts while breaks are paused")
                 Toggle(isOn: $settings.holdDuringCalls) {
                     Text("During calls")
-                    Text("Stays silent while an app is using the microphone, and during a Pulse voice call. The pop-up and the alert still show; the sound plays when the call ends")
+                    Text("Stays silent once an app has used the microphone for 10 seconds straight, or as soon as a Pulse voice call starts. The pop-up and the alert still show. The sound plays when the call ends.")
                 }
                 .accessibilityLabel("Stay silent for agents during calls")
                 Toggle("While the screen is locked", isOn: $settings.holdWhileLocked)

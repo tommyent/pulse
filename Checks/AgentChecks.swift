@@ -504,10 +504,12 @@ enum AgentChecks {
                 var listeners: [AudioObjectID: [AudioObjectPropertySelector: () -> Void]] = [:]
                 var refused: Set<AudioObjectID> = []
                 var stopped: [AudioObjectID] = []
+                var inputs: [AudioObjectID: String] = [:]
             }
             func audio(_ fake: Fake) -> MicrophoneWatch.Audio {
                 MicrophoneWatch.Audio(
                     processes: { fake.processes },
+                    recordingApp: { fake.inputs[$0].map { MicrophoneWatch.Audio.isCallClient(path: $0) } ?? false },
                     listen: { object, selector, call in
                         guard !fake.refused.contains(object) else { return nil }
                         fake.listeners[object, default: [:]][selector] = call
@@ -517,7 +519,7 @@ enum AgentChecks {
             }
             let fake = Fake()
             var heard = 0
-            let watch = MicrophoneWatch(audio(fake)) { heard += 1 }
+            let watch = MicrophoneWatch(audio(fake), changed: { heard += 1 })
             func notify(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) { fake.listeners[object]?[selector]?() }
             assert(watch.hearsList && watch.heard == [10, 20])
             // the call app starts its microphone while the music keeps playing on the same device, and stops it: the
@@ -545,7 +547,7 @@ enum AgentChecks {
             let late = Fake()
             late.refused = [MicrophoneWatch.system]
             var lateHeard = 0
-            let lateWatch = MicrophoneWatch(audio(late)) { lateHeard += 1 }
+            let lateWatch = MicrophoneWatch(audio(late), changed: { lateHeard += 1 })
             assert(!lateWatch.hearsList && lateWatch.heard == [10, 20])
             late.listeners[20]?[kAudioProcessPropertyIsRunningInput]?()
             assert(!lateWatch.hearsList && lateHeard == 1, "still refused")
@@ -553,6 +555,49 @@ enum AgentChecks {
             late.processes = [10, 20, 50]
             late.listeners[20]?[kAudioProcessPropertyIsRunningInput]?()
             assert(lateWatch.hearsList && lateWatch.heard == [10, 20, 50] && lateHeard == 2)
+
+            let speech = "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd"
+            let app = "/Applications/Dictation.app/Contents/MacOS/Dictation"
+            let browser = "/Applications/Browser.app/Contents/Frameworks/AudioHelper"
+            let input = Fake()
+            input.inputs = [10: speech]
+            var now: TimeInterval = 0
+            let calls = MicrophoneWatch(audio(input), uptime: { now })
+            now = 60
+            assert(!calls.callActive(), "a system service can keep input running throughout playback")
+            func change(_ id: AudioObjectID, _ path: String?) {
+                input.inputs[id] = path
+                input.listeners[id]?[kAudioProcessPropertyIsRunningInput]?()
+            }
+            change(20, app)
+            now = 69.5
+            assert(!calls.callActive(), "short dictation during playback")
+            change(20, nil)
+            now = 70
+            change(20, app)
+            now = 76
+            change(10, browser)
+            now = 79
+            change(20, nil)
+            now = 85.9
+            assert(!calls.callActive(), "overlapping or repeated bursts cannot pool their time")
+            now = 86
+            assert(calls.callActive(), "the browser helper has now recorded continuously for ten seconds")
+            change(10, nil)
+            assert(!calls.callActive(), "release on stop")
+            assert(MicrophoneWatch.Audio.isCallClient(path: "/System/Applications/FaceTime.app/Contents/MacOS/FaceTime"))
+            assert(MicrophoneWatch.Audio.isCallClient(path: "/usr/libexec/avconferenced"))
+            assert(MicrophoneWatch.Audio.isCallClient(path: "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU"))
+            let missed = Fake()
+            missed.refused = [20]
+            missed.inputs = [20: browser]
+            let polling = MicrophoneWatch(audio(missed), uptime: { now })
+            now += 60
+            assert(!polling.callActive(), "two isolated reads cannot establish a call after a listener failure")
+            now += 5
+            assert(!polling.callActive())
+            now += 5
+            assert(polling.callActive(), "regular checks still detect sustained input without the listener")
         }
     }
 
