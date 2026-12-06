@@ -46,7 +46,8 @@ fn divider(ui: &mut Ui) {
 }
 
 fn caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(12.0).color(ui.visuals().weak_text_color()));
+    let ink = Color32::from_gray(if ui.visuals().dark_mode { 188 } else { 96 });
+    ui.label(RichText::new(text).size(12.0).color(ink));
 }
 
 fn switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
@@ -88,12 +89,14 @@ fn switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
 fn toggle_row(ui: &mut Ui, label: &str, description: &str, value: &mut bool) -> bool {
     let mut changed = false;
     row(ui, if description.is_empty() { 32.0 } else { 44.0 }, |ui| {
-        ui.vertical(|ui| {
+        if description.is_empty() {
             ui.label(label);
-            if !description.is_empty() {
+        } else {
+            ui.vertical(|ui| {
+                ui.label(label);
                 caption(ui, description);
-            }
-        });
+            });
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| changed = switch(ui, label, value));
     });
     changed
@@ -131,6 +134,14 @@ impl Settings {
         egui::CentralPanel::default().frame(panel).show(ui, |ui| {
             ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            if ui.visuals().dark_mode {
+                let visuals = ui.visuals_mut();
+                visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(236);
+                visuals.widgets.inactive.weak_bg_fill = Color32::from_gray(71);
+                visuals.widgets.inactive.bg_fill = Color32::from_gray(71);
+                visuals.widgets.hovered.weak_bg_fill = Color32::from_gray(84);
+                visuals.widgets.hovered.bg_fill = Color32::from_gray(84);
+            }
             let content = egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                 self.controls(ui, service, dock, marks);
                 crate::scroll_to_keyboard_focus(ui);
@@ -195,12 +206,12 @@ impl Settings {
                         for name in pools.into_iter().skip(1) {
                             let mut show = prefs.shows_pool(id, name);
                             divider(ui);
-                            if toggle_row(
-                                ui,
-                                &format!("Separate ring for {name}"),
-                                &format!("Track this {} quota on its own.", id.display_name()),
-                                &mut show,
-                            ) {
+                            let label = format!("{name} as a separate ring");
+                            let changed = Frame::NONE
+                                .inner_margin(Margin { left: 44, ..Default::default() })
+                                .show(ui, |ui| toggle_row(ui, &label, "", &mut show))
+                                .inner;
+                            if changed {
                                 let key = format!("{}.{name}", id.key());
                                 prefs.hidden_pools.retain(|pool| pool != &key);
                                 if !show {
@@ -276,6 +287,7 @@ impl Settings {
                         let field = ui.add(
                             egui::TextEdit::singleline(&mut text)
                                 .font(egui::TextStyle::Monospace)
+                                .margin(Margin::symmetric(0, 4))
                                 .desired_width((ui.available_width() - 80.0).max(80.0)),
                         );
                         ui.ctx().accesskit_node_builder(field.id, |n| {
@@ -289,7 +301,7 @@ impl Settings {
                         }
                     });
                     row(ui, 28.0, |ui| {
-                        if ui.add(egui::Button::new("Copy agent instructions").frame_when_inactive(false)).clicked() {
+                        if ui.button("Copy agent instructions").clicked() {
                             self.copy(&format!("- Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.\n  Run {command} in PowerShell (add --json for data).\n  Ask the user how they want it used before acting on what it reports."));
                         }
                     });
@@ -378,7 +390,7 @@ mod tests {
             "Move Grok down",
             "Antigravity",
             "Move Antigravity up",
-            "Separate ring for Claude and GPT",
+            "Claude and GPT as a separate ring",
             "Show desktop rings",
             "Always on top",
             "Show remaining usage",
@@ -475,7 +487,7 @@ mod tests {
         };
         let tree = render(vec![]);
         let find = |label: &str| tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).unwrap().0;
-        let pool = find("Separate ring for Claude and GPT");
+        let pool = find("Claude and GPT as a separate ring");
         let switch = &tree.nodes.iter().find(|(id, _)| *id == pool).unwrap().1;
         assert_eq!(switch.role(), Role::Switch);
         assert_eq!(switch.toggled(), Some(egui::accesskit::Toggled::False));
