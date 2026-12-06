@@ -56,35 +56,37 @@ impl Alert {
             self.shown = Some(now);
             beep();
         }
-        egui::CentralPanel::default().show(ui, |ui| {
-            let heading = crate::heading(ui, "Usage limit alert");
-            let dismiss = self.dismiss_button(ui, "Dismiss", now);
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut announcement = Vec::new();
-                for ((id, _), window) in &self.entries {
-                    let percent = window.whole_percent(remaining).unwrap_or_default();
-                    let line = format!(
-                        "{} · {} · {}",
-                        id.display_name(),
-                        window.label,
-                        if remaining { format!("{percent}% left") } else { format!("{percent}% used") }
-                    );
-                    ui.strong(&line);
-                    announcement.push(line);
-                    if let Some(reset) = &window.reset_label {
-                        ui.label(reset);
-                        announcement.push(reset.clone());
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).corner_radius(crate::OVERLAY_RADIUS))
+            .show(ui, |ui| {
+                let heading = crate::heading(ui, "Usage limit alert");
+                let dismiss = self.dismiss_button(ui, "Dismiss", now);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut announcement = Vec::new();
+                    for ((id, _), window) in &self.entries {
+                        let percent = window.whole_percent(remaining).unwrap_or_default();
+                        let line = format!(
+                            "{} · {} · {}",
+                            id.display_name(),
+                            window.label,
+                            if remaining { format!("{percent}% left") } else { format!("{percent}% used") }
+                        );
+                        ui.strong(&line);
+                        announcement.push(line);
+                        if let Some(reset) = &window.reset_label {
+                            ui.label(reset);
+                            announcement.push(reset.clone());
+                        }
                     }
-                }
-                ui.ctx().accesskit_node_builder(heading, |node| {
-                    node.set_live(egui::accesskit::Live::Assertive);
-                    node.set_label(format!("Usage limit alert. {}", announcement.join(". ")));
+                    ui.ctx().accesskit_node_builder(heading, |node| {
+                        node.set_live(egui::accesskit::Live::Assertive);
+                        node.set_label(format!("Usage limit alert. {}", announcement.join(". ")));
+                    });
                 });
+                if dismiss {
+                    self.dismiss(ui.ctx());
+                }
             });
-            if dismiss {
-                self.dismiss(ui.ctx());
-            }
-        });
     }
 }
 

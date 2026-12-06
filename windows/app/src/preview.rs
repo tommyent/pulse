@@ -5,13 +5,25 @@ use std::{ffi::OsStr, io::BufRead};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preview {
     Settings,
+    Collapsed,
+    Expanded,
+    Card,
+    Alert,
 }
 
 impl Preview {
     fn parse(stub: Option<&OsStr>, state: Option<&OsStr>) -> Option<Self> {
         stub?;
-        match state?.to_str()? {
+        Self::named(state?.to_str()?)
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        match name {
             "settings" => Some(Self::Settings),
+            "rail-collapsed" => Some(Self::Collapsed),
+            "rail-expanded" => Some(Self::Expanded),
+            "card" => Some(Self::Card),
+            "alert" => Some(Self::Alert),
             _ => None,
         }
     }
@@ -21,9 +33,7 @@ impl Preview {
     }
 
     pub fn open(self, dispatch: Dispatch) {
-        match self {
-            Self::Settings => dispatch.send(Action::Settings),
-        }
+        dispatch.send(Action::PreviewState(Some(self)));
         // The capture terminal controls the fixture without sending input to the desktop.
         std::thread::spawn(move || {
             for command in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -32,10 +42,14 @@ impl Preview {
                     "dark" => dispatch.send(Action::PreviewTheme(ThemePreference::Dark)),
                     "done" => {
                         dispatch.send(Action::PreviewTheme(ThemePreference::System));
-                        dispatch.send(Action::CloseSettings);
+                        dispatch.send(Action::PreviewState(None));
                         break;
                     }
-                    _ => {}
+                    name => {
+                        if let Some(state) = Self::named(name) {
+                            dispatch.send(Action::PreviewState(Some(state)));
+                        }
+                    }
                 }
             }
         });

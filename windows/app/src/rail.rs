@@ -63,6 +63,7 @@ pub struct Rail {
     pub dock: Dock,
     pub save_error: Option<String>,
     pub marks: Marks,
+    preview: Option<crate::preview::Preview>,
     press: Option<Press>,
     glide: Option<(Pos2, f64)>,
     last_frame: Option<Rect>,
@@ -77,6 +78,7 @@ impl Rail {
             dock,
             save_error: None,
             marks: Marks::load(ctx),
+            preview: None,
             press: None,
             glide: None,
             last_frame: None,
@@ -101,6 +103,31 @@ impl Rail {
         self.press = None;
         self.glide = None;
         self.last_frame = None;
+    }
+
+    pub fn preview_expanded(&self) -> Option<bool> {
+        use crate::preview::Preview::*;
+        match self.preview {
+            Some(Card | Expanded) => Some(true),
+            Some(Collapsed) => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn set_preview(&mut self, state: Option<crate::preview::Preview>, report: &UsageReport) {
+        self.preview = state;
+        self.selected = if state == Some(crate::preview::Preview::Card) {
+            report.providers.iter().find_map(|p| {
+                Some(SelectedCard {
+                    provider: p.id,
+                    pool: p.rings.first()?.pool.clone(),
+                    #[cfg(windows)]
+                    dismiss: Default::default(),
+                })
+            })
+        } else {
+            None
+        };
     }
 
     pub fn show(&mut self, ui: &mut Ui, report: &UsageReport, screens: &[Rect]) -> Option<Action> {
@@ -137,8 +164,10 @@ impl Rail {
         } else {
             self.hover_since = None;
         }
-        let expanded = (!self.dock.tucked || peeking || self.selected.is_some())
-            && (hover || self.press.is_some() || self.selected.is_some());
+        let expanded = self.preview_expanded().unwrap_or(
+            (!self.dock.tucked || peeking || self.selected.is_some())
+                && (hover || self.press.is_some() || self.selected.is_some()),
+        );
         let global = pointer.map(|p| pixel(frame.min + (p - actual.min)));
         #[cfg(all(windows, not(test)))]
         let global = if pressed || down || released { crate::platform::cursor().or(global) } else { global };
@@ -182,7 +211,7 @@ impl Rail {
         let area_px = monitor_at(screens, self.dock.monitor.unwrap_or(fallback)).unwrap_or(home);
         let area = dock::logical_rect(area_px, scale);
         let vertical = self.dock.edge.vertical();
-        let tucked = self.dock.tucked && !peeking && self.selected.is_none();
+        let tucked = self.dock.tucked && !peeking && self.selected.is_none() && self.preview_expanded().is_none();
         let count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
         if count == 0 {
             self.selected = None;
@@ -224,7 +253,8 @@ impl Rail {
         }
         self.last_frame = Some(desired);
         let bounds = Rect::from_min_size(actual.min, size);
-        ui.painter().rect_filled(bounds, if tucked { 4 } else { 18 }, ui.visuals().panel_fill);
+        // The native resize arrives after this paint. Keep the corners inside the current window.
+        ui.painter().rect_filled(actual, crate::OVERLAY_RADIUS, ui.visuals().panel_fill);
         let mut index = 0;
         let mut card = None;
         let mut open_card = None;
@@ -342,7 +372,7 @@ impl Rail {
                 report.refreshing,
                 self.dock.topmost,
                 #[cfg(windows)]
-                &mut self.selected.as_mut()?.dismiss,
+                (self.preview != Some(crate::preview::Preview::Card)).then_some(&mut self.selected.as_mut()?.dismiss),
             );
             if close {
                 self.selected = None;
@@ -379,6 +409,27 @@ mod tests {
         assert!(press.velocity(1.0).x < -500.0);
         press.sample(1.3, pos2(72.0, 0.0));
         assert_eq!(press.velocity(1.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn hover_expansion_rounds_the_current_frame_while_waiting_for_the_resize() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        let collapsed = Rect::from_min_size(Pos2::ZERO, vec2(40.0, 178.0));
+        let mut rail = Rail::new(&ctx, None, Dock::default());
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let input = RawInput {
+            screen_rect: Some(collapsed),
+            events: vec![Event::PointerMoved(collapsed.center())],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            rail.show(ui, &report, &[screen]);
+        });
+        output.textures_delta.clear();
+        assert!(rail.last_frame.unwrap().width() > collapsed.width());
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
+            if rect.rect == collapsed && rect.corner_radius == egui::CornerRadius::same(crate::OVERLAY_RADIUS))));
     }
 
     #[test]

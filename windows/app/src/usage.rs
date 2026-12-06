@@ -208,7 +208,7 @@ pub fn card(
     marks: &ring::Marks,
     busy: bool,
     topmost: bool,
-    #[cfg(windows)] dismiss: &mut CardDismiss,
+    #[cfg(windows)] mut dismiss: Option<&mut CardDismiss>,
 ) -> (bool, bool) {
     let rail_scale = ctx.pixels_per_point();
     let available = placement.area_px.size() / rail_scale;
@@ -223,7 +223,8 @@ pub fn card(
         let card_scale = ui.ctx().pixels_per_point();
         let mut close = ui.ctx().input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
         #[cfg(windows)]
-        if let Some(cursor) = crate::platform::cursor()
+        if let Some(dismiss) = &mut dismiss
+            && let Some(cursor) = crate::platform::cursor()
             && let Some(frame) = ui.ctx().input(|i| i.viewport().inner_rect)
         {
             let outside = placement.pointer_outside(cursor, frame, card_scale, rail_scale);
@@ -233,21 +234,23 @@ pub fn card(
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         let mut refresh = false;
-        egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(12)).show(ui, |ui| {
-            let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false);
-            close |= dismissed;
-            refresh = refreshed;
-            let height = height.min(available.y);
-            let desired = vec2(size.x, height);
-            let origin = placement.origin(desired, rail_scale, card_scale);
-            let frame = ui.ctx().input(|i| i.viewport().inner_rect);
-            if frame.is_some_and(|f| (f.size() - desired).abs().max_elem() > 1.0) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
-            }
-            if frame.is_none_or(|f| f.min.distance(origin) > 1.0) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
-            }
-        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).corner_radius(crate::OVERLAY_RADIUS).inner_margin(12))
+            .show(ui, |ui| {
+                let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false);
+                close |= dismissed;
+                refresh = refreshed;
+                let height = height.min(available.y);
+                let desired = vec2(size.x, height);
+                let origin = placement.origin(desired, rail_scale, card_scale);
+                let frame = ui.ctx().input(|i| i.viewport().inner_rect);
+                if frame.is_some_and(|f| (f.size() - desired).abs().max_elem() > 1.0) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
+                }
+                if frame.is_none_or(|f| f.min.distance(origin) > 1.0) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
+                }
+            });
         (close, refresh)
     })
 }

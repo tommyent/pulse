@@ -21,11 +21,13 @@ use tray_icon::{
 };
 
 const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
+const OVERLAY_RADIUS: u8 = 8;
 
 fn overlay(title: &str) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title(title)
         .with_decorations(false)
+        .with_transparent(true)
         .with_taskbar(false)
         .with_resizable(false)
         .with_active(false)
@@ -69,6 +71,7 @@ enum Action {
     Settings,
     CloseSettings,
     PreviewTheme(egui::ThemePreference),
+    PreviewState(Option<preview::Preview>),
     Limit(pulse_core::ProviderId, Vec<pulse_core::Window>),
     Quit,
 }
@@ -359,6 +362,24 @@ impl eframe::App for Pulse {
                     ctx.set_theme(theme);
                     ctx.request_repaint_of(Id::from_hash_of("settings"));
                 }
+                Action::PreviewState(state) => {
+                    use preview::Preview;
+                    self.settings =
+                        (state == Some(Preview::Settings)).then(|| Arc::new(Mutex::new(settings::Settings::new())));
+                    self.rail.lock().unwrap().set_preview(state, &self.service.report(SystemTime::now()));
+                    let mut alert = self.alert.lock().unwrap();
+                    *alert = Default::default();
+                    if state == Some(Preview::Alert) {
+                        let fixture = StubService::new(Scenario::NearLimit, Duration::ZERO).report(SystemTime::now());
+                        if let Some(provider) =
+                            fixture.providers.into_iter().find(|p| p.id == pulse_core::ProviderId::Claude)
+                        {
+                            alert.merge(provider.id, provider.windows.into_iter().take(1).collect());
+                        }
+                    }
+                    ctx.request_repaint_of(rail::id());
+                    ctx.request_repaint();
+                }
                 Action::Limit(id, windows) => {
                     self.alert.lock().unwrap().merge(id, windows);
                     ctx.request_repaint_of(Id::from_hash_of("limit alert"));
@@ -437,7 +458,7 @@ impl eframe::App for Pulse {
             rail.save();
             ctx.request_repaint_of(rail::id());
         }
-        let visible = rail.dock.show && !report.providers.is_empty();
+        let visible = (rail.dock.show || rail.preview_expanded().is_some()) && !report.providers.is_empty();
         let topmost = rail.dock.topmost;
         if !visible {
             rail.hide();
