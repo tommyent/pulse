@@ -177,24 +177,7 @@ pub fn prefs_path() -> std::io::Result<PathBuf> {
 }
 
 pub fn save(path: &std::path::Path, dock: Dock) -> std::io::Result<()> {
-    std::fs::create_dir_all(path.parent().expect("settings directory"))?;
-    let temp = path.with_added_extension(format!("{}.tmp", std::process::id()));
-    let result = std::fs::write(&temp, dock.encode()).and_then(|()| {
-        let mut attempt = 0;
-        loop {
-            match std::fs::rename(&temp, path) {
-                Err(e) if cfg!(windows) && attempt < 10 && matches!(e.raw_os_error(), Some(5 | 32)) => {
-                    attempt += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(25));
-                }
-                result => return result,
-            }
-        }
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(temp);
-    }
-    result
+    pulse_core::storage::write_atomic(path, dock.encode().as_bytes())
 }
 
 pub fn monitor_at(screens: &[Rect], point: Pos2) -> Option<Rect> {
@@ -292,11 +275,13 @@ mod tests {
 
     #[test]
     fn a_failed_replacement_cleans_up_its_temporary_file() {
-        let path = std::env::current_exe().unwrap().with_extension(format!("{}.test-directory", std::process::id()));
+        let dir = std::env::current_exe().unwrap().with_extension(format!("{}.test-directory", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("rail.settings");
         std::fs::create_dir(&path).unwrap();
         assert!(save(&path, Dock::default()).is_err());
-        assert!(!path.with_added_extension(format!("{}.tmp", std::process::id())).exists());
         std::fs::remove_dir(path).unwrap();
+        std::fs::remove_dir(dir).unwrap(); // Fails if a temporary file was left behind.
     }
 
     #[test]
