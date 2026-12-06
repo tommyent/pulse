@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod accessibility;
 mod alert;
 mod dock;
 mod platform;
@@ -131,6 +133,8 @@ fn main() -> eframe::Result {
         "Pulse",
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            cc.egui_ctx.add_plugin(accessibility::SecondaryWindows::new(platform::WindowAccessibility));
             let (sender, events) = mpsc::channel();
             let dispatch = Dispatch { sender, ctx: cc.egui_ctx.clone() };
             let menu = Menu::with_items(&[

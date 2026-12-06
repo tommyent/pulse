@@ -66,7 +66,9 @@ pub use win::*;
 
 #[cfg(windows)]
 mod win {
+    mod accessibility;
     use super::*;
+    pub use accessibility::WindowAccessibility;
     use std::{
         ffi::c_void,
         os::windows::{ffi::OsStrExt, process::CommandExt},
@@ -190,36 +192,40 @@ mod win {
         unsafe { DefSubclassProc(hwnd, msg, w, l) }
     }
 
-    // winit's active flag affects the initial show. Keep clicks on an overlay from activating it later.
-    pub fn nonactivating(title: &str) {
+    fn window_named(title: &str) -> Option<Hwnd> {
+        let mut search: (Vec<u16>, Hwnd) = (title.encode_utf16().collect(), ptr::null_mut());
         unsafe extern "system" fn visit(hwnd: Hwnd, data: isize) -> i32 {
-            let title = unsafe { &*(data as *const Vec<u16>) };
+            let (title, found) = unsafe { &mut *(data as *mut (Vec<u16>, Hwnd)) };
             let mut name = [0u16; 64];
             let n = unsafe { GetWindowTextW(hwnd, name.as_mut_ptr(), name.len() as i32) };
             if &name[..n as usize] != title.as_slice() {
                 return 1;
             }
-            let style = unsafe { GetWindowLongW(hwnd, -20) };
-            let updated = super::overlay_style(style);
-            let mut data = 0;
-            let new_frame = unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) } == 0
-                && unsafe { SetWindowSubclass(hwnd, overlay_frame, 1, 0) } != 0;
-            let style_changed = updated != style && {
-                unsafe {
-                    SetWindowLongW(hwnd, -20, updated);
-                    GetWindowLongW(hwnd, -20) == updated
-                }
-            };
-            if new_frame || style_changed {
-                unsafe {
-                    SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37);
-                } // FRAMECHANGED without moving or activating
-            }
+            *found = hwnd;
             0
         }
-        let title: Vec<u16> = title.encode_utf16().collect();
-        unsafe {
-            EnumThreadWindows(GetCurrentThreadId(), visit, (&raw const title) as isize);
+        unsafe { EnumThreadWindows(GetCurrentThreadId(), visit, (&raw mut search) as isize) };
+        (!search.1.is_null()).then_some(search.1)
+    }
+
+    // winit's active flag affects the initial show. Keep clicks on an overlay from activating it later.
+    pub fn nonactivating(title: &str) {
+        let Some(hwnd) = window_named(title) else { return };
+        let style = unsafe { GetWindowLongW(hwnd, -20) };
+        let updated = super::overlay_style(style);
+        let mut data = 0;
+        let new_frame = unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) } == 0
+            && unsafe { SetWindowSubclass(hwnd, overlay_frame, 1, 0) } != 0;
+        let style_changed = updated != style && {
+            unsafe {
+                SetWindowLongW(hwnd, -20, updated);
+                GetWindowLongW(hwnd, -20) == updated
+            }
+        };
+        if new_frame || style_changed {
+            unsafe {
+                SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37);
+            } // FRAMECHANGED without moving or activating
         }
     }
 

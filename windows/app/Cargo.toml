@@ -12,6 +12,7 @@ tray-icon = { version = "0.28", default-features = false }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts"] }
 
 [target.'cfg(windows)'.dependencies]
+accesskit_windows = "=0.35.2"
 eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
 wgpu = { version = "30", default-features = false, features = ["dx12", "wgsl"] }
 
