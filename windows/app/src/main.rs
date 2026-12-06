@@ -416,12 +416,7 @@ impl eframe::App for Pulse {
                     }
                 }
                 Action::Limit(id, windows) => {
-                    let mut alert = self.alert.lock().unwrap();
-                    #[cfg(windows)]
-                    if !alert.is_open() {
-                        alert.announce_in_usage = platform::usage_foreground();
-                    }
-                    alert.merge(id, windows);
+                    self.alert.lock().unwrap().merge(id, windows);
                 }
                 Action::Quit => {
                     self.quitting = true;
@@ -464,7 +459,11 @@ impl eframe::App for Pulse {
         let before = rail.dock;
         egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(ui, |ui| {
             #[cfg(windows)]
-            self.alert.lock().unwrap().usage_live_region(ui, rail.dock.remaining);
+            {
+                let mut alert = self.alert.lock().unwrap();
+                alert.route_announcement(rail.dock.remaining, platform::usage_foreground);
+                alert.usage_live_region(ui, rail.dock.remaining);
+            }
             if let Some(refresh) = self.browser.selected_card(ui, &report, rail.dock.remaining, &rail.marks) {
                 if refresh {
                     self.service.refresh();
@@ -543,17 +542,7 @@ impl eframe::App for Pulse {
             let rail = self.rail.clone();
             let d = self.dispatch.clone();
             let areas = screens.clone();
-            let scale = ctx.pixels_per_point();
-            let center = ctx.input(|i| i.viewport().outer_rect.map_or(egui::Pos2::ZERO, |r| r.center()));
-            let mut builder = egui::ViewportBuilder::default()
-                .with_title("Pulse Settings")
-                .with_inner_size([settings::WIDTH, 680.0])
-                .with_min_inner_size([380.0, 240.0]);
-            if let Some(area) = dock::monitor_at(&areas, center * scale) {
-                let area = dock::logical_rect(area, scale);
-                let size = vec2(settings::WIDTH, 680.0_f32.min((area.height() - 48.0).max(240.0)));
-                builder = builder.with_inner_size(size).with_position(area.center() - (size + vec2(0.0, 48.0)) / 2.0);
-            }
+            let builder = settings.lock().unwrap().viewport(&ctx, &areas);
             ctx.show_viewport_deferred(Id::from_hash_of("settings"), builder, move |ui, _| {
                 if ui.ctx().input(|i| i.viewport().close_requested()) {
                     d.send(Action::CloseSettings);

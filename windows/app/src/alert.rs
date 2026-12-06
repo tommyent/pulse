@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 pub struct Alert {
     entries: BTreeMap<(ProviderId, String), Window>,
     shown: Option<Instant>,
-    pub announce_in_usage: bool,
+    announce_in_usage: bool,
+    routed_remaining: Option<bool>,
 }
 
 impl Alert {
@@ -17,7 +18,11 @@ impl Alert {
 
     pub fn merge(&mut self, id: ProviderId, windows: Vec<Window>) {
         for w in windows {
-            self.entries.insert((id, w.id.clone()), w);
+            let key = (id, w.id.clone());
+            if self.entries.get(&key) != Some(&w) {
+                self.entries.insert(key, w);
+                self.routed_remaining = None;
+            }
         }
     }
 
@@ -42,6 +47,14 @@ impl Alert {
             text.push_str(line.text());
         }
         text
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn route_announcement(&mut self, remaining: bool, usage_foreground: impl FnOnce() -> bool) {
+        if self.is_open() && self.routed_remaining != Some(remaining) {
+            self.announce_in_usage = usage_foreground();
+            self.routed_remaining = Some(remaining);
+        }
     }
 
     #[cfg(any(windows, test))]
@@ -87,6 +100,7 @@ impl Alert {
     fn dismiss(&mut self, ctx: &egui::Context) {
         self.entries.clear();
         self.shown = None;
+        self.routed_remaining = None;
         self.announce_in_usage = false;
         crate::wake_root(ctx);
     }
@@ -103,7 +117,10 @@ impl Alert {
 
     pub fn draw(&mut self, ui: &mut egui::Ui, remaining: bool) {
         #[cfg(windows)]
-        crate::platform::nonactivating("Pulse limit alert");
+        {
+            crate::platform::nonactivating("Pulse limit alert");
+            self.route_announcement(remaining, crate::platform::usage_foreground);
+        }
         self.draw_at(ui, remaining, Instant::now(), crate::platform::beep);
     }
 
@@ -221,10 +238,41 @@ mod tests {
             assert_eq!(first.prepare(&mut pass, visible), repaint);
             assert_eq!(crate::accessibility::first_announcement(&pass), live.then_some(message.as_str()));
         }
-        alert.announce_in_usage = true;
+        alert.route_announcement(false, || true);
         assert_eq!(crate::accessibility::first_announcement(&overlay(&mut alert)), None);
         let tree = root(&alert);
         assert_eq!(tree.nodes.iter().find(|(id, _)| *id == region).unwrap().1.label(), Some(message.as_str()));
+    }
+
+    #[test]
+    fn each_changed_announcement_uses_the_current_foreground_window() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let service = StubService::new(Scenario::NearLimit, Duration::ZERO);
+        let mut w = service.report(SystemTime::now()).providers[0].windows[0].clone();
+        let mut alert = Alert::default();
+        let check = |alert: &mut Alert, remaining, usage_foreground, expected_usage: bool| {
+            alert.route_announcement(remaining, || usage_foreground);
+            let mut usage = ctx.run_ui(Default::default(), |ui| alert.usage_live_region(ui, remaining));
+            let mut overlay = ctx.run_ui(Default::default(), |ui| alert.draw_at(ui, remaining, Instant::now(), || {}));
+            usage.textures_delta.clear();
+            overlay.textures_delta.clear();
+            let message = alert.announcement(remaining);
+            for (output, active) in [(usage, expected_usage), (overlay, !expected_usage)] {
+                let tree = output.platform_output.accesskit_update.unwrap();
+                assert_eq!(crate::accessibility::first_announcement(&tree), active.then_some(message.as_str()));
+            }
+        };
+        w.percent_used = Some(98.0);
+        alert.merge(ProviderId::Claude, vec![w.clone()]);
+        check(&mut alert, false, true, true);
+        check(&mut alert, false, false, true);
+        w.percent_used = Some(99.0);
+        alert.merge(ProviderId::Claude, vec![w.clone()]);
+        check(&mut alert, false, false, false);
+        alert.merge(ProviderId::Codex, vec![w]);
+        check(&mut alert, false, true, true);
+        check(&mut alert, true, false, false);
     }
 
     #[test]

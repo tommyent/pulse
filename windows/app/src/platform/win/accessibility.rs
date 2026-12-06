@@ -38,6 +38,7 @@ struct Window {
     initial: InitialTree,
     actions: mpsc::Receiver<ActionRequest>,
     announced_show: bool,
+    announced_alert: bool,
 }
 
 thread_local! {
@@ -78,6 +79,7 @@ impl crate::accessibility::Windows for WindowAccessibility {
                         },
                         actions,
                         announced_show: false,
+                        announced_alert: false,
                     },
                 );
             });
@@ -85,17 +87,19 @@ impl crate::accessibility::Windows for WindowAccessibility {
     }
 
     fn publish(&mut self, id: ViewportId, tree: TreeUpdate) {
-        let Some((events, first_show)) = WINDOWS.with_borrow_mut(|windows| {
+        let Some((events, hwnd, first_show, first_alert)) = WINDOWS.with_borrow_mut(|windows| {
             let window = windows.get_mut(&id)?;
             window.initial.visible = unsafe { IsWindowVisible(window.hwnd) } != 0;
-            let first_show = (!window.announced_show && window.initial.visible).then(|| {
-                window.announced_show = true;
-                (window.hwnd, crate::accessibility::first_announcement(&tree).is_some())
-            });
+            let first_show = !window.announced_show && window.initial.visible;
+            let first_alert = !window.announced_alert
+                && window.initial.visible
+                && crate::accessibility::first_announcement(&tree).is_some();
+            window.announced_show |= first_show;
+            window.announced_alert |= first_alert;
             // egui sends a complete tree each pass. Keep the latest for the first WM_GETOBJECT.
             window.initial.latest = Some(tree);
             let events = window.adapter.update_if_active(|| window.initial.request_initial_tree().unwrap());
-            Some((events, first_show))
+            Some((events, window.hwnd, first_show, first_alert))
         }) else {
             return;
         };
@@ -103,12 +107,12 @@ impl crate::accessibility::Windows for WindowAccessibility {
         if let Some(events) = events {
             events.raise();
         }
-        if let Some((hwnd, alert)) = first_show {
+        if first_show {
             unsafe { NotifyWinEvent(0x8002, hwnd, -4, 0) }; // EVENT_OBJECT_SHOW, OBJID_CLIENT
-            if alert {
-                unsafe { NotifyWinEvent(0x0002, hwnd, -4, 0) }; // EVENT_SYSTEM_ALERT, OBJID_CLIENT
-                notification::connect(hwnd);
-            }
+        }
+        if first_alert {
+            unsafe { NotifyWinEvent(0x0002, hwnd, -4, 0) }; // EVENT_SYSTEM_ALERT, OBJID_CLIENT
+            notification::connect(hwnd);
         }
     }
 }

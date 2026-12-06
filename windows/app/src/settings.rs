@@ -5,13 +5,14 @@ use eframe::egui::{
 use pulse_core::{ProviderId, UsageService};
 use std::time::SystemTime;
 
-pub const WIDTH: f32 = 480.0;
+const WIDTH: f32 = 480.0;
 
 pub struct Settings {
     #[cfg(windows)]
     login: bool,
     message: String,
     fitted_content: Option<f32>,
+    initial_viewport: std::cell::OnceCell<egui::ViewportBuilder>,
     focus_move: Option<(ProviderId, bool)>,
     copied_until: f64,
 }
@@ -139,9 +140,30 @@ impl Settings {
             login: crate::preview::Preview::requested().is_none() && platform::launch_enabled(),
             message: String::new(),
             fitted_content: None,
+            initial_viewport: Default::default(),
             focus_move: None,
             copied_until: 0.0,
         }
+    }
+
+    pub fn viewport(&self, ctx: &egui::Context, screens: &[egui::Rect]) -> egui::ViewportBuilder {
+        self.initial_viewport
+            .get_or_init(|| {
+                let mut builder = egui::ViewportBuilder::default()
+                    .with_title("Pulse Settings")
+                    .with_inner_size([WIDTH, 680.0])
+                    .with_min_inner_size([380.0, 240.0]);
+                let scale = ctx.pixels_per_point();
+                let center = ctx.input(|i| i.viewport().outer_rect.map_or(egui::Pos2::ZERO, |r| r.center()));
+                if let Some(area) = crate::dock::monitor_at(screens, center * scale) {
+                    let area = crate::dock::logical_rect(area, scale);
+                    let size = vec2(WIDTH, 680.0_f32.min((area.height() - 48.0).max(240.0)));
+                    builder =
+                        builder.with_inner_size(size).with_position(area.center() - (size + vec2(0.0, 48.0)) / 2.0);
+                }
+                builder
+            })
+            .clone()
     }
 
     pub fn draw(
@@ -305,7 +327,17 @@ impl Settings {
                             }
                         });
                     let open = egui::Popup::is_id_open(ui.ctx(), popup);
-                    if was_open && !open {
+                    if was_open
+                        && !open
+                        && ui.input(|i| {
+                            i.events.iter().any(|event| {
+                                matches!(
+                                    event,
+                                    egui::Event::Key { pressed: true, .. } | egui::Event::AccessKitActionRequest(_)
+                                )
+                            })
+                        })
+                    {
                         combo.response.request_focus();
                     }
                     ui.ctx().accesskit_node_builder(combo.response.id, |n| {
@@ -594,6 +626,7 @@ mod tests {
             message: String::new(),
             fitted_content: None,
             focus_move: None,
+            initial_viewport: Default::default(),
             copied_until: 0.0,
         };
         let mut dock = Dock::default();
@@ -711,6 +744,26 @@ mod tests {
             assert_eq!(focused(&tree), Some("App theme"));
             assert_eq!(tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1.is_expanded(), Some(false));
         }
+        render(vec![action(combo, egui::accesskit::Action::Expand)]);
+        let open = render(vec![]);
+        let switch =
+            open.nodes.iter().find(|(_, n)| n.label() == Some("Always on top") && n.role() == Role::Switch).unwrap();
+        let bounds = switch.1.bounds().unwrap();
+        let pos = pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
+        for pressed in [true, false] {
+            render(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        tree = render(vec![]);
+        assert_eq!(tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1.is_expanded(), Some(false));
+        assert_eq!(focused(&tree), Some("Always on top"));
         let version = &tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy version")).unwrap().1;
         let bottom = version.bounds().unwrap().y1 as f32;
         let height = settings.fitted_content.unwrap();
@@ -752,6 +805,30 @@ mod tests {
             assert_eq!(node.1.toggled(), Some(expected.into()));
             assert!(!tree.nodes.iter().any(|(_, n)| matches!(n.value().or(n.label()), Some("On" | "Off"))));
         }
+    }
+
+    #[test]
+    fn open_settings_keeps_its_geometry_when_usage_moves_monitors() {
+        let ctx = egui::Context::default();
+        let monitors = [
+            egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 960.0)),
+            egui::Rect::from_min_size(pos2(1280.0, 0.0), vec2(960.0, 640.0)),
+        ];
+        let settings = Settings::new();
+        let viewport = |settings: &Settings, monitor| {
+            let mut input = egui::RawInput::default();
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().outer_rect = Some(monitor);
+            let mut builder = None;
+            ctx.run_ui(input, |ui| builder = Some(settings.viewport(ui.ctx(), &monitors))).textures_delta.clear();
+            builder.unwrap()
+        };
+        let mut initial = viewport(&settings, monitors[0]);
+        assert!(monitors[0].contains(initial.position.unwrap()));
+        let (commands, recreate) = initial.patch(viewport(&settings, monitors[1]));
+        assert!(commands.is_empty() && !recreate);
+        let reopened = viewport(&Settings::new(), monitors[1]);
+        assert!(monitors[1].contains(reopened.position.unwrap()));
+        assert!(reopened.inner_size.unwrap().y < initial.inner_size.unwrap().y);
     }
 
     #[test]
@@ -801,6 +878,7 @@ mod tests {
             message: String::new(),
             fitted_content: None,
             focus_move: None,
+            initial_viewport: Default::default(),
             copied_until: 0.0,
         };
         let mut dock = Dock::default();
