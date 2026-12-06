@@ -109,6 +109,8 @@ mod win {
         fn EnumThreadWindows(thread: u32, callback: unsafe extern "system" fn(Hwnd, isize) -> i32, param: isize)
         -> i32;
         fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, len: i32) -> i32;
+        fn GetWindowRgnBox(hwnd: Hwnd, rect: *mut [i32; 4]) -> i32;
+        fn SetWindowRgn(hwnd: Hwnd, region: *mut c_void, redraw: i32) -> i32;
         fn GetWindowLongW(hwnd: Hwnd, index: i32) -> i32;
         fn SetWindowLongW(hwnd: Hwnd, index: i32, value: i32) -> i32;
         fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
@@ -120,6 +122,11 @@ mod win {
         fn SetFocus(hwnd: Hwnd) -> Hwnd;
         fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
         fn IsIconic(hwnd: Hwnd) -> i32;
+    }
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut c_void;
+        fn DeleteObject(object: *mut c_void) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -212,6 +219,34 @@ mod win {
         }
         unsafe { EnumThreadWindows(GetCurrentThreadId(), visit, (&raw mut search) as isize) };
         (!search.1.is_null()).then_some(search.1)
+    }
+
+    // Keep the unused part of the resting rail window click-through to other applications.
+    pub fn rail_clip(rect: Option<eframe::egui::Rect>) {
+        let Some(hwnd) = window_named("Pulse rings") else { return };
+        let mut current = [0; 4];
+        let kind = unsafe { GetWindowRgnBox(hwnd, &raw mut current) };
+        let Some(rect) = rect else {
+            if kind != 0 {
+                unsafe { SetWindowRgn(hwnd, ptr::null_mut(), 1) };
+            }
+            return;
+        };
+        let [left, top, right, bottom] = [
+            rect.left().floor() as i32,
+            rect.top().floor() as i32,
+            rect.right().ceil() as i32,
+            rect.bottom().ceil() as i32,
+        ];
+        if kind == 2 && current == [left, top, right, bottom] {
+            return;
+        }
+        unsafe {
+            let region = CreateRectRgn(left, top, right, bottom);
+            if !region.is_null() && SetWindowRgn(hwnd, region, 1) == 0 {
+                DeleteObject(region); // Windows owns the region on success.
+            }
+        }
     }
 
     pub fn usage_foreground() -> bool {

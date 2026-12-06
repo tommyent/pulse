@@ -241,6 +241,7 @@ impl Settings {
             ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             let scroll = &mut ui.spacing_mut().scroll;
+            scroll.fade.strength = 0.0;
             scroll.floating_width = 4.0;
             scroll.dormant_handle_opacity = scroll.active_handle_opacity;
             let gutter = Margin { right: (scroll.bar_width + scroll.bar_inner_margin).ceil() as i8, ..Margin::ZERO };
@@ -997,6 +998,15 @@ mod tests {
             let mut cards = Vec::new();
             let mut thumb = None;
             for shape in out.shapes {
+                if let egui::Shape::Mesh(mesh) = &shape.shape {
+                    let bounds = mesh.calc_bounds();
+                    assert!(
+                        !(bounds.width() > WIDTH / 2.0
+                            && bounds.top() == 12.0
+                            && mesh.vertices.iter().any(|v| v.color == Color32::TRANSPARENT)),
+                        "gradient over the first visible Settings row"
+                    );
+                }
                 if let egui::Shape::Rect(r) = shape.shape {
                     if r.corner_radius == egui::CornerRadius::same(8)
                         && r.stroke.width == 1.0

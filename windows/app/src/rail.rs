@@ -298,7 +298,12 @@ impl Rail {
         let desired = Rect::from_min_size(origin, size);
         let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
-        let window = if size != target && !self.press.as_ref().is_some_and(|p| p.dragged) && self.glide.is_none() {
+        let window = if cfg!(any(windows, test)) {
+            // Windows can present the previous swap-chain frame after moving or resizing its window.
+            let room = rail_size(1.0, 1.0).0;
+            let displacement = origin - self.dock.origin(area, size);
+            Rect::from_min_size(self.dock.origin(area, room) + displacement, room)
+        } else if size != target && !self.press.as_ref().is_some_and(|p| p.dragged) && self.glide.is_none() {
             let room = self.window_frame.unwrap_or(desired).size().max(target).max(size);
             Rect::from_min_size(self.dock.origin(area, room), room)
         } else {
@@ -311,10 +316,22 @@ impl Rail {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(window.min));
         }
         self.window_frame = Some(window);
-        self.last_frame = Some(desired);
         let offset = self.dock.origin(area, size) - self.dock.origin(area, actual.size());
         let bounds = Rect::from_min_size(actual.min + offset, size);
         let surface = bounds.intersect(actual);
+        #[cfg(windows)]
+        {
+            let at_rest = size == target
+                && size != window.size()
+                && (actual.size() - window.size()).abs().max_elem() * scale <= 1.0;
+            // Let the final compact frame reach the compositor before trimming the transparent margins.
+            let clip = at_rest && self.last_frame == Some(desired);
+            crate::platform::rail_clip(clip.then(|| surface.translate(-actual.min.to_vec2()) * scale));
+            if at_rest && !clip {
+                ctx.request_repaint();
+            }
+        }
+        self.last_frame = Some(desired);
         ui.painter().rect_filled(surface, surface.size().min_elem() / 2.0, SURFACE);
         let mut index = 0;
         let mut card = None;
@@ -545,7 +562,12 @@ mod tests {
                 } else if frame.size().min_elem() < 55.0 {
                     assert!(captions.is_empty());
                 }
-                if step == 6 || step == 26 {
+                if step > 0 {
+                    assert_eq!(rail.window_frame, Some(host), "{edge:?} frame {step}");
+                    assert!(!out.viewport_output[&ViewportId::ROOT].commands.iter().any(|command| matches!(
+                        command,
+                        ViewportCommand::InnerSize(_) | ViewportCommand::OuterPosition(_)
+                    )));
                     let surface = out
                         .shapes
                         .iter()
@@ -802,11 +824,15 @@ mod tests {
             if events.is_empty()
                 && let Some(point) = stationary
             {
-                events.push(Event::PointerMoved(point - frame.min.to_vec2()));
+                events.push(Event::PointerMoved(point));
             }
-            for event in &events {
+            for event in &mut events {
                 match event {
-                    Event::PointerMoved(p) => stationary = Some(*p + frame.min.to_vec2()),
+                    Event::PointerMoved(p) => {
+                        stationary = Some(*p);
+                        *p -= frame.min.to_vec2();
+                    }
+                    Event::PointerButton { pos, .. } => *pos -= frame.min.to_vec2(),
                     Event::PointerGone => stationary = None,
                     _ => {}
                 }
@@ -834,18 +860,18 @@ mod tests {
         };
         let compact = paint(&mut rail, vec![]);
         assert_eq!(compact.right(), screen.right());
-        paint(&mut rail, vec![Event::PointerMoved(pos2(25.0, 20.0))]);
+        paint(&mut rail, vec![Event::PointerMoved(compact.center())]);
         let expanded = paint(&mut rail, vec![]);
         assert!(expanded.width() > compact.width() && expanded.height() > compact.height());
-        let press = pos2(38.0, 40.0);
+        let press = expanded.min + vec2(38.0, 40.0);
         paint(&mut rail, vec![Event::PointerMoved(press), button(press, true)]);
-        let end = pos2(expanded.width() - 1.0, press.y);
+        let end = pos2(expanded.right() - 1.0, press.y);
         paint(&mut rail, vec![Event::PointerMoved(end), button(end, false)]);
         assert!(rail.dock.tucked);
         let tucked = paint(&mut rail, vec![Event::PointerGone]);
         assert!(tucked.width() < compact.width());
         assert_eq!(tucked.right(), screen.right());
-        let tick = pos2(tucked.width() / 2.0, 16.0);
+        let tick = tucked.min + vec2(tucked.width() / 2.0, 16.0);
         rail.dock.peek = true;
         assert_eq!(paint(&mut rail, vec![Event::PointerMoved(tick)]).width(), tucked.width());
         paint(&mut rail, vec![]);
