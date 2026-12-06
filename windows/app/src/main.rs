@@ -201,11 +201,12 @@ fn main() -> eframe::Result {
                 d.ctx.request_repaint_of(rail::id());
                 d.ctx.request_repaint_of(Id::from_hash_of("settings"));
             }));
-            let mut dock = dock::Dock::load();
-            if let Some(preview) = preview::Preview::requested() {
-                dock.theme = egui::ThemePreference::Light;
+            let dock = if let Some(preview) = preview::Preview::requested() {
                 preview.open(dispatch.clone());
-            }
+                dock::Dock { theme: egui::ThemePreference::Light, ..Default::default() }
+            } else {
+                dock::Dock::load()
+            };
             cc.egui_ctx.set_theme(dock.theme);
             let monitor = cc.winit_window().and_then(|w| w.current_monitor()).map(|m| {
                 pos2(
@@ -492,28 +493,33 @@ impl eframe::App for Pulse {
             let service = self.service.clone();
             let rail = self.rail.clone();
             let d = self.dispatch.clone();
-            ctx.show_viewport_deferred(
-                Id::from_hash_of("settings"),
-                egui::ViewportBuilder::default()
-                    .with_title("Pulse Settings")
-                    .with_inner_size([settings::WIDTH, 680.0])
-                    .with_min_inner_size([380.0, 240.0]),
-                move |ui, _| {
-                    if ui.ctx().input(|i| i.viewport().close_requested()) {
-                        d.send(Action::CloseSettings);
-                        return;
-                    }
-                    let mut rail = rail.lock().unwrap();
-                    let before = rail.dock;
-                    let rail::Rail { dock, marks, .. } = &mut *rail;
-                    settings.lock().unwrap().draw(ui, service.as_ref(), dock, marks);
-                    if before != rail.dock {
-                        rail.save();
-                        wake_root(ui.ctx());
-                        ui.ctx().request_repaint_of(rail::id());
-                    }
-                },
-            );
+            let areas = screens.clone();
+            let scale = ctx.pixels_per_point();
+            let center = ctx.input(|i| i.viewport().outer_rect.map_or(egui::Pos2::ZERO, |r| r.center()));
+            let mut builder = egui::ViewportBuilder::default()
+                .with_title("Pulse Settings")
+                .with_inner_size([settings::WIDTH, 680.0])
+                .with_min_inner_size([380.0, 240.0]);
+            if let Some(area) = dock::monitor_at(&areas, center * scale) {
+                let area = dock::logical_rect(area, scale);
+                let size = vec2(settings::WIDTH, 680.0_f32.min((area.height() - 48.0).max(240.0)));
+                builder = builder.with_inner_size(size).with_position(area.center() - (size + vec2(0.0, 48.0)) / 2.0);
+            }
+            ctx.show_viewport_deferred(Id::from_hash_of("settings"), builder, move |ui, _| {
+                if ui.ctx().input(|i| i.viewport().close_requested()) {
+                    d.send(Action::CloseSettings);
+                    return;
+                }
+                let mut rail = rail.lock().unwrap();
+                let before = rail.dock;
+                let rail::Rail { dock, marks, .. } = &mut *rail;
+                settings.lock().unwrap().draw(ui, service.as_ref(), dock, marks, &areas);
+                if before != rail.dock {
+                    rail.save();
+                    wake_root(ui.ctx());
+                    ui.ctx().request_repaint_of(rail::id());
+                }
+            });
         }
         let alert = self.alert.lock().unwrap();
         if alert.is_open() {

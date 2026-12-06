@@ -12,6 +12,7 @@ pub struct Settings {
     login: bool,
     message: String,
     fitted_content: Option<f32>,
+    focus_move: Option<(ProviderId, bool)>,
 }
 
 fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
@@ -50,9 +51,10 @@ fn caption(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(12.0).color(ink));
 }
 
-fn switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(44.0, 28.0), egui::Sense::click());
-    if response.clicked() {
+fn switch(ui: &mut Ui, label: &str, value: &mut bool, label_clicked: bool) -> bool {
+    let (rect, mut response) = ui.allocate_exact_size(vec2(76.0, 28.0), egui::Sense::click());
+    if response.clicked() || label_clicked {
+        response.request_focus();
         *value = !*value;
         response.mark_changed();
     }
@@ -60,7 +62,7 @@ fn switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
     let dark = ui.visuals().dark_mode;
     let accent = if dark { Color32::from_rgb(107, 196, 243) } else { Color32::from_rgb(0, 95, 184) };
     let ink = if dark { Color32::from_gray(210) } else { Color32::from_gray(93) };
-    let track = egui::Rect::from_center_size(rect.center(), vec2(40.0, 20.0));
+    let track = egui::Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(40.0, 20.0));
     ui.painter().rect(
         track,
         10,
@@ -82,27 +84,36 @@ fn switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
             egui::StrokeKind::Outside,
         );
     }
-    ui.label(if *value { "On" } else { "Off" });
+    ui.painter().text(
+        pos2(track.left() - 8.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        if *value { "On" } else { "Off" },
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
     response.changed()
 }
 
 fn toggle_row(ui: &mut Ui, label: &str, description: &str, value: &mut bool) -> bool {
     let mut changed = false;
     row(ui, if description.is_empty() { 32.0 } else { 44.0 }, |ui| {
-        if description.is_empty() {
-            ui.label(label);
+        let text = if description.is_empty() {
+            ui.label(label).rect
         } else {
             ui.vertical(|ui| {
                 ui.label(label);
                 caption(ui, description);
-            });
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| changed = switch(ui, label, value));
+            })
+            .response
+            .rect
+        };
+        let clicked = ui.interact(text, ui.make_persistent_id((label, "label")), egui::Sense::CLICK).clicked();
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| changed = switch(ui, label, value, clicked));
     });
     changed
 }
 
-fn move_button(ui: &mut Ui, id: ProviderId, up: bool, enabled: bool) -> bool {
+fn move_button(ui: &mut Ui, id: ProviderId, up: bool, enabled: bool, focus: &mut Option<(ProviderId, bool)>) -> bool {
     let name = format!("Move {} {}", id.display_name(), if up { "up" } else { "down" });
     let button = ui.add_enabled(enabled, egui::Button::new("").min_size(vec2(28.0, 28.0)).frame_when_inactive(false));
     let c = button.rect.center();
@@ -111,8 +122,11 @@ fn move_button(ui: &mut Ui, id: ProviderId, up: bool, enabled: bool) -> bool {
     ui.painter()
         .line(vec![c + vec2(-4.0, 2.0 * d), c - vec2(0.0, 2.0 * d), c + vec2(4.0, 2.0 * d)], Stroke::new(1.5, ink));
     ui.ctx().accesskit_node_builder(button.id, |n| n.set_label(name.clone()));
-    let button = button.on_hover_text(name);
-    if button.clicked() {
+    let button = button.on_hover_ui(|ui| {
+        ui.label(name);
+    });
+    if *focus == Some((id, up)) {
+        *focus = None;
         button.request_focus();
     }
     button.clicked()
@@ -122,13 +136,21 @@ impl Settings {
     pub fn new() -> Self {
         Self {
             #[cfg(windows)]
-            login: platform::launch_enabled(),
+            login: crate::preview::Preview::requested().is_none() && platform::launch_enabled(),
             message: String::new(),
             fitted_content: None,
+            focus_move: None,
         }
     }
 
-    pub fn draw(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &mut Dock, marks: &Marks) {
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        service: &dyn UsageService,
+        dock: &mut Dock,
+        marks: &Marks,
+        areas: &[egui::Rect],
+    ) {
         let bg = if ui.visuals().dark_mode { Color32::from_gray(32) } else { Color32::from_rgb(245, 245, 245) };
         let panel = Frame::new().inner_margin(12).fill(bg);
         egui::CentralPanel::default().frame(panel).show(ui, |ui| {
@@ -146,14 +168,27 @@ impl Settings {
                 self.controls(ui, service, dock, marks);
                 crate::scroll_to_keyboard_focus(ui);
             });
-            if let Some(monitor) = ui.input(|i| i.viewport().monitor_size) {
-                let height = (content.content_size.y.ceil() + 24.0).min((monitor.y - 80.0).max(240.0));
+            let (outer, inner, monitor) =
+                ui.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().monitor_size));
+            let scale = ui.ctx().pixels_per_point();
+            let area = outer
+                .and_then(|r| crate::dock::monitor_at(areas, r.center() * scale))
+                .map(|r| crate::dock::logical_rect(r, scale));
+            let chrome = outer.zip(inner).map_or(vec2(0.0, 48.0), |(o, i)| (o.size() - i.size()).max(egui::Vec2::ZERO));
+            if let Some(space) = area.map(|r| r.height()).or(monitor.map(|m| m.y)) {
+                let height = (content.content_size.y.ceil() + 24.0).min((space - chrome.y).max(240.0));
                 if self.fitted_content != Some(height) {
                     self.fitted_content = Some(height);
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(
                         ui.ctx().content_rect().width(),
                         height,
                     )));
+                    if let Some((area, outer)) = area.zip(outer) {
+                        let p = crate::usage::clamp_origin(outer.min, vec2(outer.width(), height + chrome.y), area);
+                        if p.distance(outer.min) > 0.5 {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(p));
+                        }
+                    }
                 }
             }
         });
@@ -179,22 +214,26 @@ impl Settings {
                     row(ui, 32.0, |ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
                         marks.paint(ui.painter(), id, None, rect.center(), 20.0, ui.visuals().text_color());
-                        ui.label(id.display_name());
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let mut enabled = prefs.is_enabled(id);
-                            if switch(ui, id.display_name(), &mut enabled) {
-                                prefs.enabled.retain(|&p| p != id);
-                                if enabled {
-                                    prefs.enabled.push(id);
-                                }
+                        let label = ui.label(id.display_name()).rect.union(rect);
+                        let clicked =
+                            ui.interact(label, ui.make_persistent_id("account label"), egui::Sense::CLICK).clicked();
+                        let gap = ui.spacing().item_spacing.x;
+                        ui.add_space((ui.available_width() - 2.0 * (28.0 + gap) - 76.0).max(0.0));
+                        let last = before.order.len() - 1;
+                        let up = move_button(ui, id, true, i > 0, &mut self.focus_move);
+                        let down = move_button(ui, id, false, i < last, &mut self.focus_move);
+                        if up || down {
+                            let dest = if up { i - 1 } else { i + 1 };
+                            prefs.order.swap(i, dest);
+                            self.focus_move = Some((id, dest == last || (up && dest > 0)));
+                        }
+                        let mut enabled = prefs.is_enabled(id);
+                        if switch(ui, id.display_name(), &mut enabled, clicked) {
+                            prefs.enabled.retain(|&p| p != id);
+                            if enabled {
+                                prefs.enabled.push(id);
                             }
-                            if move_button(ui, id, false, i + 1 < before.order.len()) {
-                                prefs.order.swap(i, i + 1);
-                            }
-                            if move_button(ui, id, true, i > 0) {
-                                prefs.order.swap(i, i - 1);
-                            }
-                        });
+                        }
                     });
                     if let Some(p) = report.providers.iter().find(|p| p.id == id) {
                         let mut pools = Vec::new();
@@ -247,6 +286,15 @@ impl Settings {
                         (ThemePreference::Dark, "Dark"),
                     ];
                     let value = themes.iter().find(|(theme, _)| *theme == dock.theme).unwrap().1;
+                    let button_id = ui.make_persistent_id(egui::IdSalt::new("theme"));
+                    let popup = button_id.with("popup");
+                    let was_open = egui::Popup::is_id_open(ui.ctx(), popup);
+                    use egui::accesskit::Action;
+                    if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Expand)) {
+                        egui::Popup::open_id(ui.ctx(), popup);
+                    } else if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Collapse)) {
+                        egui::Popup::close_id(ui.ctx(), popup);
+                    }
                     let combo =
                         egui::ComboBox::from_id_salt("theme").width(104.0).selected_text(value).show_ui(ui, |ui| {
                             for (theme, label) in themes {
@@ -256,9 +304,14 @@ impl Settings {
                                 }
                             }
                         });
+                    let open = egui::Popup::is_id_open(ui.ctx(), popup);
+                    if was_open && !open {
+                        combo.response.request_focus();
+                    }
                     ui.ctx().accesskit_node_builder(combo.response.id, |n| {
                         n.set_label("App theme");
-                        n.set_expanded(combo.inner.is_some());
+                        n.set_expanded(open);
+                        n.add_action(if open { Action::Collapse } else { Action::Expand });
                     });
                 });
             });
@@ -401,20 +454,23 @@ mod tests {
             login: false,
             message: String::new(),
             fitted_content: None,
+            focus_move: None,
         };
         let mut dock = Dock::default();
         let mut render = |mut input: egui::RawInput| {
             input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(410.0, 320.0)));
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
         render(Default::default());
         let mut reached = std::collections::HashSet::new();
+        let mut order = Vec::new();
         for _ in 0..100 {
             let tree = render(key(egui::Key::Tab, egui::Modifiers::NONE));
             if let Some(label) = focused(&tree) {
                 reached.insert(label.to_owned());
+                order.push(label.to_owned());
                 if label == "Copy version" {
                     break;
                 }
@@ -447,6 +503,8 @@ mod tests {
         #[cfg(windows)]
         assert!(reached.contains("Launch at login"));
         assert!(!reached.contains("Move Claude up") && !reached.contains("Move Antigravity down"));
+        let codex = order.iter().position(|s| s == "Move Codex up").unwrap();
+        assert_eq!(order[codex..codex + 3], ["Move Codex up", "Move Codex down", "Codex"]);
     }
 
     #[test]
@@ -464,7 +522,7 @@ mod tests {
                 ..Default::default()
             };
             input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().monitor_size = Some(vec2(1280.0, 1080.0));
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
@@ -478,9 +536,14 @@ mod tests {
                 .0
         };
         let mut tree = render(vec![]);
+        let action = |id, action| {
+            let egui::Event::AccessKitActionRequest(mut request) = click(id) else { unreachable!() };
+            request.action = action;
+            egui::Event::AccessKitActionRequest(request)
+        };
         for label in ["Dark", "Light"] {
             let combo = find(&tree, "App theme");
-            render(vec![click(combo)]);
+            render(vec![action(combo, egui::accesskit::Action::Expand)]);
             let open = render(vec![]);
             let option = find(&open, label);
             render(vec![click(option)]);
@@ -488,6 +551,7 @@ mod tests {
             let node = &tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1;
             assert_eq!(node.role(), Role::ComboBox);
             assert_eq!(node.value(), Some(label));
+            assert_eq!(focused(&tree), Some("App theme"));
             assert_eq!(ctx.global_style().visuals.dark_mode, label == "Dark");
             for (_, n) in &tree.nodes {
                 if matches!(n.role(), Role::Switch | Role::Button | Role::ComboBox | Role::TextInput) {
@@ -496,10 +560,90 @@ mod tests {
                 }
             }
         }
+        let combo = find(&tree, "App theme");
+        for close in [
+            key(egui::Key::Escape, egui::Modifiers::NONE).events,
+            vec![action(combo, egui::accesskit::Action::Collapse)],
+        ] {
+            render(vec![click(combo)]);
+            render(vec![]);
+            render(close);
+            tree = render(vec![]);
+            assert_eq!(focused(&tree), Some("App theme"));
+            assert_eq!(tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1.is_expanded(), Some(false));
+        }
         let version = &tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy version")).unwrap().1;
         let bottom = version.bounds().unwrap().y1 as f32;
         let height = settings.fitted_content.unwrap();
         assert!(height >= bottom && height - bottom < 48.0, "content ends at {bottom}, window height {height}");
+    }
+
+    #[test]
+    fn label_and_state_text_both_toggle_without_extra_accessible_controls() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut on = false;
+        let mut render = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(360.0, 80.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                toggle_row(ui, "Show rings", "Show usage on the desktop.", &mut on);
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let mut tree = render(vec![]);
+        for (x, expected) in [(25.0, true), (298.0, false)] {
+            let pos = pos2(x, 17.0);
+            for pressed in [true, false] {
+                tree = render(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+            let node = tree.nodes.iter().find(|(_, n)| n.role() == Role::Switch).unwrap();
+            assert_eq!(node.1.toggled(), Some(expected.into()));
+            assert!(!tree.nodes.iter().any(|(_, n)| matches!(n.value().or(n.label()), Some("On" | "Off"))));
+        }
+    }
+
+    #[test]
+    fn settings_fit_with_the_title_bar_above_the_taskbar() {
+        let ctx = egui::Context::default();
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let marks = Marks::load(&ctx);
+        for height in [720.0, 852.0] {
+            let area = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(1366.0, height));
+            let outer = egui::Rect::from_min_size(pos2(147.0, 147.0), vec2(496.0, 719.0));
+            let inner = egui::Rect::from_min_size(pos2(155.0, 178.0), vec2(480.0, 680.0));
+            let mut settings = Settings::new();
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, inner.size())),
+                ..Default::default()
+            };
+            let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            viewport.inner_rect = Some(inner);
+            viewport.outer_rect = Some(outer);
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut Dock::default(), &marks, &[area]));
+            out.textures_delta.clear();
+            let cmds = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+            let origin = cmds
+                .iter()
+                .find_map(|c| if let egui::ViewportCommand::OuterPosition(p) = c { Some(*p) } else { None })
+                .unwrap_or(outer.min);
+            assert!(area.contains_rect(egui::Rect::from_min_size(
+                origin,
+                vec2(outer.width(), settings.fitted_content.unwrap() + 39.0)
+            )));
+        }
     }
 
     #[test]
@@ -517,16 +661,22 @@ mod tests {
             login: false,
             message: String::new(),
             fitted_content: None,
+            focus_move: None,
         };
         let mut dock = Dock::default();
         let mut render = |events| {
             let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
-                settings.draw(ui, &service, &mut dock, &marks)
+                settings.draw(ui, &service, &mut dock, &marks, &[])
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
         let tree = render(vec![]);
+        let down = tree.nodes.iter().find(|(_, n)| n.label() == Some("Move Grok down")).unwrap();
+        assert_eq!(down.1.description(), None);
+        render(vec![click(down.0)]);
+        let tree = render(vec![]);
+        assert_eq!(focused(&tree), Some("Move Grok up"));
         let find = |label: &str| tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).unwrap().0;
         let pool = find("Claude and GPT as a separate ring");
         let switch = &tree.nodes.iter().find(|(id, _)| *id == pool).unwrap().1;
