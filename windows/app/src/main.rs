@@ -488,6 +488,7 @@ impl eframe::App for Pulse {
                 }
                 Action::PreviewState(state) => {
                     use preview::Preview;
+                    self.about = state == Some(Preview::About);
                     self.settings =
                         (state == Some(Preview::Settings)).then(|| Arc::new(Mutex::new(settings::Settings::new())));
                     let report = self.service.report(SystemTime::now());

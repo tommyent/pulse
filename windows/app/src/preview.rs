@@ -5,6 +5,7 @@ use std::{ffi::OsStr, io::BufRead};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preview {
     Settings,
+    About,
     Collapsed,
     Expanded,
     Card,
@@ -21,6 +22,7 @@ impl Preview {
     fn named(name: &str) -> Option<Self> {
         match name {
             "settings" => Some(Self::Settings),
+            "about" => Some(Self::About),
             "rail-collapsed" => Some(Self::Collapsed),
             "rail-expanded" => Some(Self::Expanded),
             "card" => Some(Self::Card),
