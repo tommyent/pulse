@@ -20,6 +20,31 @@ impl Alert {
         !self.entries.is_empty()
     }
 
+    fn dismiss_button(&mut self, ui: &mut egui::Ui, label: &str, now: Instant) -> bool {
+        let elapsed = self.shown.map_or(Duration::ZERO, |shown| now.saturating_duration_since(shown));
+        let wait = Duration::from_secs(1).saturating_sub(elapsed);
+        if !wait.is_zero() {
+            ui.ctx().request_repaint_after(wait);
+        }
+        ui.add_enabled(wait.is_zero(), egui::Button::new(label)).clicked()
+    }
+
+    fn dismiss(&mut self, ctx: &egui::Context) {
+        self.entries.clear();
+        self.shown = None;
+        crate::wake_root(ctx);
+    }
+
+    pub fn tray_dismiss(&mut self, ui: &mut egui::Ui) {
+        if self.is_open() {
+            let names = self.entries.keys().map(|(provider, _)| *provider).collect::<std::collections::BTreeSet<_>>();
+            let names = names.into_iter().map(|id| id.display_name()).collect::<Vec<_>>().join(", ");
+            if self.dismiss_button(ui, &format!("Dismiss limit alert · {names}"), Instant::now()) {
+                self.dismiss(ui.ctx());
+            }
+        }
+    }
+
     pub fn draw(&mut self, ui: &mut egui::Ui, remaining: bool) {
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse limit alert");
@@ -31,13 +56,9 @@ impl Alert {
             self.shown = Some(now);
             beep();
         }
-        let wait = Duration::from_secs(1).saturating_sub(now.duration_since(self.shown.unwrap()));
-        if !wait.is_zero() {
-            ui.ctx().request_repaint_after(wait);
-        }
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Usage limit alert");
-            let dismiss = ui.add_enabled(wait.is_zero(), egui::Button::new("Dismiss")).clicked();
+            crate::heading(ui, "Usage limit alert");
+            let dismiss = self.dismiss_button(ui, "Dismiss", now);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let mut announcement = Vec::new();
                 for ((id, _), window) in &self.entries {
@@ -61,9 +82,7 @@ impl Alert {
                 });
             });
             if dismiss {
-                self.entries.clear();
-                self.shown = None;
-                crate::wake_root(ui.ctx());
+                self.dismiss(ui.ctx());
             }
         });
     }
@@ -75,6 +94,28 @@ mod tests {
     use crate::tests::click;
     use pulse_core::{Scenario, StubService, UsageService};
     use std::time::SystemTime;
+
+    #[test]
+    fn keyboard_can_dismiss_an_armed_alert_from_the_usage_window() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut alert = Alert::default();
+        let service = StubService::new(Scenario::NearLimit, Duration::ZERO);
+        let window = service.report(SystemTime::now()).providers[0].windows[0].clone();
+        alert.merge(ProviderId::Claude, vec![window]);
+        let render = |alert: &mut Alert, input| {
+            let mut out = ctx.run_ui(input, |ui| alert.tray_dismiss(ui));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let tree = render(&mut alert, Default::default());
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some("Dismiss limit alert · Claude") && n.is_disabled()));
+        alert.shown = Some(Instant::now() - Duration::from_secs(2));
+        let tree = render(&mut alert, crate::tests::key(egui::Key::Tab, egui::Modifiers::NONE));
+        assert_eq!(crate::tests::focused(&tree), Some("Dismiss limit alert · Claude"));
+        render(&mut alert, crate::tests::key(egui::Key::Enter, egui::Modifiers::NONE));
+        assert!(!alert.is_open());
+    }
 
     #[test]
     fn successive_steps_merge_and_announce_without_rearming_or_repeating_sound() {

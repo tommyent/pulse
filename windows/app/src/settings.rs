@@ -20,12 +20,15 @@ impl Settings {
 
     pub fn draw(&mut self, ui: &mut egui::Ui, service: &dyn UsageService, dock: &mut Dock) {
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| self.controls(ui, service, dock));
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                self.controls(ui, service, dock);
+                crate::scroll_to_keyboard_focus(ui);
+            });
         });
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, service: &dyn UsageService, dock: &mut Dock) {
-        ui.heading("Accounts");
+        crate::heading(ui, "Accounts");
         let mut prefs = service.prefs();
         let before = prefs.clone();
         let report = service.report_all(SystemTime::now());
@@ -39,11 +42,19 @@ impl Settings {
                             prefs.enabled.push(id);
                         }
                     }
-                    if ui.add_enabled(i > 0, egui::Button::new("Move up")).clicked() {
-                        prefs.order.swap(i, i - 1);
-                    }
-                    if ui.add_enabled(i + 1 < before.order.len(), egui::Button::new("Move down")).clicked() {
-                        prefs.order.swap(i, i + 1);
+                    for (label, destination) in
+                        [("up", i.checked_sub(1)), ("down", (i + 1 < before.order.len()).then_some(i + 1))]
+                    {
+                        let button = ui.add_enabled(destination.is_some(), egui::Button::new(format!("Move {label}")));
+                        ui.ctx().accesskit_node_builder(button.id, |n| {
+                            n.set_label(format!("Move {} {label}", id.display_name()))
+                        });
+                        if button.clicked()
+                            && let Some(to) = destination
+                        {
+                            prefs.order.swap(i, to);
+                            button.request_focus();
+                        }
                     }
                 });
                 if let Some(p) = report.providers.iter().find(|p| p.id == id) {
@@ -72,13 +83,13 @@ impl Settings {
             ui.ctx().request_repaint_of(crate::rail::id());
         }
         ui.separator();
-        ui.heading("Rings");
+        crate::heading(ui, "Rings");
         ui.checkbox(&mut dock.show, "Show usage rings on desktop");
         ui.checkbox(&mut dock.topmost, "Always on top");
         ui.checkbox(&mut dock.remaining, "Show what’s left");
         ui.checkbox(&mut dock.peek, "Peek when the pointer rests on minimized rings");
         ui.separator();
-        ui.heading("Appearance");
+        crate::heading(ui, "Appearance");
         ui.horizontal(|ui| {
             for (value, label) in
                 [(ThemePreference::System, "Auto"), (ThemePreference::Light, "Light"), (ThemePreference::Dark, "Dark")]
@@ -96,7 +107,7 @@ impl Settings {
             self.login = platform::launch_enabled();
         }
         ui.separator();
-        ui.heading("Usage command");
+        crate::heading(ui, "Usage command");
         #[cfg(windows)]
         let command = std::env::current_exe().map(|exe| powershell(&exe.with_file_name("pulse.exe").to_string_lossy()));
         #[cfg(not(windows))]
@@ -122,7 +133,8 @@ impl Settings {
             }
         });
         if !self.message.is_empty() {
-            ui.label(&self.message);
+            let status = ui.label(&self.message);
+            ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
     }
 
@@ -138,13 +150,70 @@ fn powershell(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::click;
+    use crate::tests::{click, focused, key};
     use pulse_core::{ProviderId, Scenario, StubService};
     use std::time::Duration;
 
     #[test]
     fn command_quotes_windows_paths() {
         assert_eq!(powershell(r"C:\User's Apps\pulse.exe"), r"& 'C:\User''s Apps\pulse.exe' usage");
+    }
+
+    #[test]
+    fn keyboard_reaches_enabled_settings_and_skips_disabled_reorder_buttons() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let mut settings = Settings {
+            #[cfg(windows)]
+            login: false,
+            message: String::new(),
+        };
+        let mut dock = Dock::default();
+        let mut render = |mut input: egui::RawInput| {
+            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(410.0, 320.0)));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        render(Default::default());
+        let mut reached = std::collections::HashSet::new();
+        for _ in 0..100 {
+            let tree = render(key(egui::Key::Tab, egui::Modifiers::NONE));
+            if let Some(label) = focused(&tree) {
+                reached.insert(label.to_owned());
+                if label == "Copy version" {
+                    break;
+                }
+            }
+        }
+        for label in [
+            "Claude",
+            "Move Claude down",
+            "Codex",
+            "Move Codex up",
+            "Move Codex down",
+            "Grok",
+            "Move Grok up",
+            "Move Grok down",
+            "Antigravity",
+            "Move Antigravity up",
+            "Show Claude and GPT ring",
+            "Show usage rings on desktop",
+            "Always on top",
+            "Show what’s left",
+            "Peek when the pointer rests on minimized rings",
+            "Auto",
+            "Light",
+            "Dark",
+            "Copy agent instructions",
+            "Copy version",
+        ] {
+            assert!(reached.contains(label), "missing {label}: {reached:?}");
+        }
+        #[cfg(windows)]
+        assert!(reached.contains("Launch at login"));
+        assert!(!reached.contains("Move Claude up") && !reached.contains("Move Antigravity down"));
     }
 
     #[test]

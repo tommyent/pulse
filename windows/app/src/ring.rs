@@ -89,19 +89,28 @@ impl Reading<'_> {
         accent(self.provider.id, self.ring.color_index)
     }
 
-    pub fn label(&self) -> String {
+    pub fn name(&self) -> String {
         let mut name = self.provider.name.clone();
         if let Some(pool) = &self.ring.pool {
             name.push_str(" · ");
             name.push_str(pool);
         }
+        name
+    }
+
+    pub fn description(&self) -> String {
         let spoken = if self.remaining { &self.ring.spoken_left } else { &self.ring.spoken_used };
         let value = if spoken.is_empty() { "usage unavailable" } else { spoken };
-        format!(
-            "{name}, {value}{}{}",
+        let mut text = format!(
+            "{value}{}{}",
             if self.provider.stale { ", stale" } else { "" },
             if self.near_limit() { ", near limit" } else { "" }
-        )
+        );
+        if let Some(health) = &self.provider.health_message {
+            text.push_str(". ");
+            text.push_str(health);
+        }
+        text
     }
 
     pub fn paint(&self, painter: &Painter, marks: &Marks, center: Pos2, size: f32) {
@@ -201,6 +210,6 @@ mod tests {
         let provider = report.providers.iter().find(|p| p.id == ProviderId::Codex).unwrap();
         let reading = Reading { provider, ring: &provider.rings[0], remaining: true };
         assert_eq!(reading.caption(), "—");
-        assert!(reading.label().contains("stale, near limit"));
+        assert!(reading.description().contains("stale, near limit"));
     }
 }

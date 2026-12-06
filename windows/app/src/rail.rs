@@ -11,6 +11,11 @@ pub fn id() -> ViewportId {
     ViewportId::from_hash_of("usage rings")
 }
 
+pub enum Action {
+    Refresh,
+    OpenCard(ProviderId, Option<String>),
+}
+
 pub fn builder() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title("Pulse rings")
@@ -50,7 +55,7 @@ impl Press {
 pub struct Rail {
     pub dock: Dock,
     pub save_error: Option<String>,
-    marks: Marks,
+    pub marks: Marks,
     press: Option<Press>,
     glide: Option<(Pos2, f64)>,
     last_frame: Option<Rect>,
@@ -88,7 +93,7 @@ impl Rail {
         self.last_frame = None;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, report: &UsageReport, screens: &[Rect]) -> bool {
+    pub fn show(&mut self, ui: &mut Ui, report: &UsageReport, screens: &[Rect]) -> Option<Action> {
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse rings");
         let ctx = ui.ctx().clone();
@@ -110,7 +115,7 @@ impl Rail {
         let actual = ui.max_rect();
         let pixel = |p: Pos2| pos2(p.x * scale, p.y * scale);
         let fallback = pixel(frame.center());
-        let Some(home) = monitor_at(screens, self.dock.monitor.unwrap_or(fallback)) else { return false };
+        let home = monitor_at(screens, self.dock.monitor.unwrap_or(fallback))?;
         let hover = ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| actual.contains(p)));
         let mut peeking = false;
         if self.dock.tucked && self.dock.peek && hover {
@@ -170,7 +175,7 @@ impl Rail {
         let tucked = self.dock.tucked && !peeking && self.selected.is_none();
         let count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
         if count == 0 {
-            return false;
+            return None;
         }
         let (stride, cross): (f32, f32) = match (tucked, expanded, vertical) {
             (true, _, _) => (24.0, 9.0),
@@ -227,13 +232,14 @@ impl Rail {
                 }
                 let response =
                     ui.interact(rect, ui.scope_id().with((provider.id, ring.color_index)), Sense::click_and_drag());
-                let label = if tucked { format!("Restore rings · {}", reading.label()) } else { reading.label() };
+                let action = if tucked { "Restore rings" } else { "Open usage card" };
+                let label = format!("{} · {action}. {}", reading.name(), reading.description());
                 response.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, &label));
                 if response.has_focus() {
                     ui.painter().rect_stroke(
                         rect.shrink(1.0),
                         4,
-                        Stroke::new(1.0, Color32::WHITE),
+                        ui.visuals().selection.stroke,
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -284,6 +290,9 @@ impl Rail {
                     if tucked {
                         self.dock.tucked = false;
                         ctx.request_repaint();
+                    } else if !response.clicked_by(egui::PointerButton::Primary) {
+                        self.selected = None;
+                        return Some(Action::OpenCard(provider.id, ring.pool.clone()));
                     } else {
                         let key = (provider.id, ring.pool.clone());
                         self.selected = (self.selected.as_ref() != Some(&key)).then_some(key);
@@ -305,10 +314,10 @@ impl Rail {
                 self.selected = None;
                 ctx.request_repaint();
             }
-            refresh
+            refresh.then_some(Action::Refresh)
         } else {
             self.selected = None;
-            false
+            None
         }
     }
 }
@@ -336,6 +345,57 @@ mod tests {
         assert!(press.velocity(1.0).x < -500.0);
         press.sample(1.3, pos2(72.0, 0.0));
         assert_eq!(press.velocity(1.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn desktop_ring_buttons_expose_each_pools_core_sentence_and_health() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        for scenario in [Scenario::Typical, Scenario::Trouble, Scenario::NearLimit, Scenario::FirstLaunch] {
+            for remaining in [true, false] {
+                let ctx = egui::Context::default();
+                ctx.enable_accesskit();
+                let mut rail = Rail::new(&ctx, None, Dock { remaining, ..Dock::default() });
+                let report = StubService::new(scenario, Duration::ZERO).report(SystemTime::now());
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    rail.show(ui, &report, &[screen]);
+                });
+                out.textures_delta.clear();
+                let tree = out.platform_output.accesskit_update.unwrap();
+                for p in &report.providers {
+                    for r in &p.rings {
+                        let reading = Reading { provider: p, ring: r, remaining };
+                        let prefix = format!("{} · Open usage card.", reading.name());
+                        let (_, node) = tree
+                            .nodes
+                            .iter()
+                            .find(|(_, n)| n.label().is_some_and(|name| name.starts_with(&prefix)))
+                            .unwrap();
+                        assert_eq!(node.role(), egui::accesskit::Role::Button);
+                        assert!(node.supports_action(egui::accesskit::Action::Click));
+                        let label = node.label().unwrap();
+                        let sentence = if remaining { &r.spoken_left } else { &r.spoken_used };
+                        assert!(label.contains(if sentence.is_empty() { "usage unavailable" } else { sentence }));
+                        if let Some(message) = &p.health_message {
+                            assert!(label.contains(message));
+                        }
+                    }
+                }
+                let (target, _) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.label().is_some_and(|s| s.starts_with("Claude · Open usage card.")))
+                    .unwrap();
+                let mut action = None;
+                let mut out = ctx.run_ui(
+                    egui::RawInput { events: vec![crate::tests::click(*target)], ..Default::default() },
+                    |ui| {
+                        action = rail.show(ui, &report, &[screen]);
+                    },
+                );
+                out.textures_delta.clear();
+                assert!(matches!(action, Some(Action::OpenCard(ProviderId::Claude, None))));
+            }
+        }
     }
 
     #[test]

@@ -34,6 +34,24 @@ fn wake_root(ctx: &egui::Context) {
     ctx.request_repaint_of(Id::ROOT);
 }
 
+fn scroll_to_keyboard_focus(ui: &egui::Ui) {
+    if let Some(focus) = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id))
+        && focus.gained_focus()
+    {
+        focus.scroll_to_me(None);
+    }
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    let title = ui.heading(text);
+    ui.ctx().accesskit_node_builder(title.id, |node| {
+        node.set_role(egui::accesskit::Role::Heading);
+        node.set_label(text);
+        node.clear_value();
+        node.set_level(1);
+    });
+}
+
 fn request_pending_layout(ctx: &egui::Context) {
     if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("pending root layout"))).is_some() {
         // A hidden root gets a logic pass first. Ask for a full pass once the backend has the command.
@@ -43,7 +61,7 @@ fn request_pending_layout(ctx: &egui::Context) {
 }
 
 enum Action {
-    Usage(Option<Rect>),
+    Usage { anchor: Option<Rect>, card: Option<(pulse_core::ProviderId, Option<String>)> },
     Settings,
     CloseSettings,
     Limit(pulse_core::ProviderId, Vec<pulse_core::Window>),
@@ -147,12 +165,12 @@ fn main() -> eframe::Result {
                         pos2(origin.x as f32, origin.y as f32),
                         vec2(rect.size.width as f32, rect.size.height as f32),
                     );
-                    d.send(Action::Usage(Some(icon)));
+                    d.send(Action::Usage { anchor: Some(icon), card: None });
                 }
             }));
             let d = dispatch.clone();
             MenuEvent::set_event_handler(Some(Arc::new(move |event| match event.id.as_ref() {
-                "usage" => d.send(Action::Usage(None)),
+                "usage" => d.send(Action::Usage { anchor: None, card: None }),
                 "settings" => d.send(Action::Settings),
                 "quit" => d.send(Action::Quit),
                 _ => {}
@@ -181,6 +199,7 @@ fn main() -> eframe::Result {
                 #[cfg(windows)]
                 tray_light: light,
                 settings: None,
+                browser: Default::default(),
                 alert: Default::default(),
                 events,
                 dispatch,
@@ -193,6 +212,7 @@ fn main() -> eframe::Result {
 }
 
 struct Pulse {
+    browser: usage::Browser,
     service: Arc<dyn UsageService>,
     rail: Arc<Mutex<rail::Rail>>,
     _tray: TrayIcon,
@@ -238,6 +258,20 @@ fn popup_origin(icon: Rect, size: egui::Vec2, area: Rect) -> egui::Pos2 {
     usage::clamp_origin(p, size, area)
 }
 
+fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatch: &Dispatch) {
+    ui.menu_button("More", |ui| {
+        ui.checkbox(&mut dock.show, "Show rings on desktop");
+        ui.add_enabled_ui(dock.show, |ui| ui.checkbox(&mut dock.tucked, "Minimize rings to edge"));
+        if ui.button("About Pulse").clicked() {
+            *about = true;
+            ui.close();
+        }
+        if ui.button("Quit Pulse").clicked() {
+            dispatch.send(Action::Quit);
+        }
+    });
+}
+
 impl eframe::App for Pulse {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
@@ -257,7 +291,11 @@ impl eframe::App for Pulse {
         }
         for event in self.events.try_iter() {
             match event {
-                Action::Usage(anchor) => {
+                Action::Usage { anchor, card } => {
+                    self.browser = Default::default();
+                    if let Some((id, pool)) = card {
+                        self.browser.open(id, pool);
+                    }
                     if let Some(icon) = anchor
                         && let Some(area) = dock::monitor_at(&screens(frame), icon.center())
                     {
@@ -312,7 +350,13 @@ impl eframe::App for Pulse {
         let mut rail = self.rail.lock().unwrap();
         let before = rail.dock;
         egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(ui, |ui| {
-            ui.heading("Usage");
+            if let Some(refresh) = self.browser.selected_card(ui, &report, rail.dock.remaining, &rail.marks) {
+                if refresh {
+                    self.service.refresh();
+                }
+                return;
+            }
+            heading(ui, "Usage");
             ui.horizontal(|ui| {
                 if usage::refresh_button(ui, report.refreshing) {
                     self.service.refresh();
@@ -320,24 +364,13 @@ impl eframe::App for Pulse {
                 if ui.button("Settings…").clicked() {
                     self.dispatch.send(Action::Settings);
                 }
-                ui.menu_button("More", |ui| {
-                    ui.checkbox(&mut rail.dock.show, "Show rings on desktop");
-                    ui.add_enabled_ui(rail.dock.show, |ui| {
-                        ui.checkbox(&mut rail.dock.tucked, "Minimize rings to edge")
-                    });
-                    if ui.button("About Pulse").clicked() {
-                        self.about = true;
-                        ui.close();
-                    }
-                    if ui.button("Quit Pulse").clicked() {
-                        self.dispatch.send(Action::Quit);
-                    }
-                });
+                more_menu(ui, &mut rail.dock, &mut self.about, &self.dispatch);
             });
             if let Some(error) = &rail.save_error {
                 ui.label(error);
             }
-            usage::overview(ui, &report, rail.dock.remaining);
+            self.alert.lock().unwrap().tray_dismiss(ui);
+            self.browser.overview(ui, &report, rail.dock.remaining);
         });
         if self.about {
             egui::Window::new("About Pulse").open(&mut self.about).show(&ctx, |ui| {
@@ -358,13 +391,18 @@ impl eframe::App for Pulse {
         if visible {
             let rail = self.rail.clone();
             let service = self.service.clone();
+            let d = self.dispatch.clone();
             let areas = screens.clone();
             let level = if topmost { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
             ctx.show_viewport_deferred(rail::id(), rail::builder().with_window_level(level), move |ui, _| {
                 let mut rail = rail.lock().unwrap();
                 let before = rail.dock;
-                if rail.show(ui, &service.report(SystemTime::now()), &areas) {
-                    service.refresh();
+                match rail.show(ui, &service.report(SystemTime::now()), &areas) {
+                    Some(rail::Action::Refresh) => service.refresh(),
+                    Some(rail::Action::OpenCard(id, pool)) => {
+                        d.send(Action::Usage { anchor: None, card: Some((id, pool)) })
+                    }
+                    None => {}
                 }
                 if rail.dock != before {
                     rail.save();
@@ -419,6 +457,54 @@ impl eframe::App for Pulse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::RawInput {
+        egui::RawInput {
+            events: [true, false]
+                .map(|pressed| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers })
+                .into(),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn focused(tree: &egui::accesskit::TreeUpdate) -> Option<&str> {
+        tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, n)| n.label())
+    }
+
+    #[test]
+    fn more_menu_can_be_opened_and_operated_by_keyboard() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let (sender, actions) = mpsc::channel();
+        let dispatch = Dispatch { sender, ctx: ctx.clone() };
+        let mut dock = dock::Dock::default();
+        let mut about = false;
+        let mut render = |input| {
+            let mut out = ctx.run_ui(input, |ui| more_menu(ui, &mut dock, &mut about, &dispatch));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        render(Default::default());
+        let tab = || key(egui::Key::Tab, egui::Modifiers::NONE);
+        let enter = || key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(focused(&render(tab())), Some("More"));
+        render(enter());
+        let mut reached = std::collections::HashSet::new();
+        for _ in 0..20 {
+            let tree = render(tab());
+            if let Some(label) = focused(&tree) {
+                reached.insert(label.to_owned());
+                if label == "Quit Pulse" {
+                    break;
+                }
+            }
+        }
+        for item in ["Show rings on desktop", "Minimize rings to edge", "About Pulse", "Quit Pulse"] {
+            assert!(reached.contains(item), "missing {item}: {reached:?}");
+        }
+        render(enter());
+        assert!(matches!(actions.try_recv(), Ok(Action::Quit)));
+    }
 
     #[test]
     fn only_windows_without_a_fixture_uses_live_readings() {
@@ -476,7 +562,7 @@ mod tests {
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let report = service.report(SystemTime::now());
                 usage::refresh_button(ui, report.refreshing);
-                usage::overview(ui, &report, false);
+                usage::Browser::default().overview(ui, &report, false);
             });
             output.textures_delta.clear(); // The headless renderer only inspects the accessibility tree.
             let tree = output.platform_output.accesskit_update.unwrap();
