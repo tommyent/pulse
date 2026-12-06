@@ -5,6 +5,7 @@ mod accessibility;
 mod alert;
 mod dock;
 mod platform;
+mod preview;
 mod rail;
 mod ring;
 mod settings;
@@ -67,6 +68,7 @@ enum Action {
     Usage { anchor: Option<Rect>, card: Option<(pulse_core::ProviderId, Option<String>)> },
     Settings,
     CloseSettings,
+    PreviewTheme(egui::ThemePreference),
     Limit(pulse_core::ProviderId, Vec<pulse_core::Window>),
     Quit,
 }
@@ -196,7 +198,11 @@ fn main() -> eframe::Result {
                 d.ctx.request_repaint_of(rail::id());
                 d.ctx.request_repaint_of(Id::from_hash_of("settings"));
             }));
-            let dock = dock::Dock::load();
+            let mut dock = dock::Dock::load();
+            if let Some(preview) = preview::Preview::requested() {
+                dock.theme = egui::ThemePreference::Light;
+                preview.open(dispatch.clone());
+            }
             cc.egui_ctx.set_theme(dock.theme);
             let monitor = cc.winit_window().and_then(|w| w.current_monitor()).map(|m| {
                 pos2(
@@ -347,6 +353,11 @@ impl eframe::App for Pulse {
                 }
                 Action::CloseSettings => {
                     self.settings = None;
+                }
+                Action::PreviewTheme(theme) => {
+                    self.rail.lock().unwrap().dock.theme = theme;
+                    ctx.set_theme(theme);
+                    ctx.request_repaint_of(Id::from_hash_of("settings"));
                 }
                 Action::Limit(id, windows) => {
                     self.alert.lock().unwrap().merge(id, windows);

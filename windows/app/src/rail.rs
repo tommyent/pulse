@@ -86,6 +86,9 @@ impl Rail {
     }
 
     pub fn save(&mut self) {
+        if crate::preview::Preview::requested().is_some() {
+            return;
+        }
         self.save_error = dock::prefs_path()
             .and_then(|p| dock::save(&p, self.dock))
             .err()

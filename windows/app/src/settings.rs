@@ -254,7 +254,8 @@ impl Settings {
         });
         #[cfg(windows)]
         section(ui, "Startup", |ui| {
-            if toggle_row(ui, "Launch at login", "", &mut self.login) {
+            if toggle_row(ui, "Launch at login", "", &mut self.login) && crate::preview::Preview::requested().is_none()
+            {
                 if let Err(e) = platform::launch_at_login(self.login) {
                     self.message = format!("Couldn’t change launch at login: {e}");
                 }
