@@ -377,15 +377,57 @@ fn powershell(path: &str) -> String {
     format!("& '{}' usage", path.replace('\'', "''"))
 }
 
+fn command_layout(ui: &Ui, command: &str, width: f32) -> std::sync::Arc<egui::Galley> {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let ink = ui.visuals().text_color();
+    ui.fonts_mut(|fonts| {
+        let mut layout = |s: &str| fonts.layout_no_wrap(s.to_owned(), font.clone(), ink);
+        let original = layout(command);
+        if original.size().x <= width {
+            return original;
+        }
+        let mut lines = Vec::new();
+        let mut start = 0;
+        let mut end = 0;
+        for part in command.split_inclusive(['\\', ' ']) {
+            let previous = end;
+            end += part.len();
+            if previous > start && &command[..previous] != "& " && layout(&command[start..end]).size().x > width {
+                lines.push(&command[start..previous]);
+                start = previous;
+            }
+        }
+        lines.push(&command[start..]);
+        let mut wrapped = layout(&lines.join("\n"));
+        // The line breaks are visual. Selection, keyboard copy and UI Automation use the original characters.
+        let galley = std::sync::Arc::make_mut(&mut wrapped);
+        galley.job = original.job.clone();
+        for row in &mut galley.rows {
+            row.ends_with_newline = false;
+        }
+        wrapped
+    })
+}
+
 fn command_row(ui: &mut Ui, command: &str, copy_text: impl FnOnce(&str)) {
+    let width = (ui.available_width() - 80.0).max(80.0);
+    let galley = command_layout(ui, command, width);
     let mut text = command;
-    let field = ui.add(
-        egui::TextEdit::multiline(&mut text)
-            .desired_rows(1)
-            .font(egui::TextStyle::Monospace)
-            .margin(Margin::symmetric(0, 4))
-            .desired_width((ui.available_width() - 80.0).max(80.0)),
-    );
+    // A single directory name can exceed the field width. Let it scroll intact.
+    let field = egui::ScrollArea::horizontal()
+        .max_width(width)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut text)
+                    .desired_rows(1)
+                    .font(egui::TextStyle::Monospace)
+                    .margin(Margin::symmetric(0, 4))
+                    .desired_width(width.max(galley.size().x))
+                    .layouter(&mut |_, _, _| galley.clone()),
+            )
+        })
+        .inner;
     ui.ctx().accesskit_node_builder(field.id, |n| {
         n.set_label("PowerShell usage command");
         n.set_read_only();
@@ -429,18 +471,48 @@ mod tests {
         let out = render(vec![]);
         let tree = out.platform_output.accesskit_update.unwrap();
         let (id, copy) = tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy usage command")).unwrap();
-        let galley = out
+        let (galley, clip) = out
             .shapes
             .iter()
             .find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == command => Some(t),
+                egui::Shape::Text(t) if t.galley.text() == command => Some((t, s.clip_rect)),
                 _ => None,
             })
             .unwrap();
         assert!(galley.galley.rows.len() > 1);
-        assert!(f64::from(galley.visual_bounding_rect().right()) < copy.bounds().unwrap().x0);
+        assert!(f64::from(galley.visual_bounding_rect().intersect(clip).right()) < copy.bounds().unwrap().x0);
+        assert!(galley.galley.rows.iter().any(|row| row.text().contains("LongUnbrokenDirectoryNameForWrapping")));
+        render(key(egui::Key::Tab, egui::Modifiers::NONE).events);
+        render(key(egui::Key::A, egui::Modifiers::COMMAND).events);
+        let copied_selection = render(vec![egui::Event::Copy]);
+        assert!(
+            copied_selection
+                .platform_output
+                .commands
+                .iter()
+                .any(|item| matches!(item, egui::OutputCommand::CopyText(s) if s == &command))
+        );
         render(vec![click(*id)]);
         assert_eq!(copied, command);
+    }
+
+    #[test]
+    fn screenshot_command_breaks_only_at_path_separators_or_spaces() {
+        let command = powershell(r"C:\pulse\src\windows\target\debug\pulse.exe");
+        egui::Context::default()
+            .run_ui(Default::default(), |ui| {
+                for width in [80.0, 220.0, 345.0, 1000.0] {
+                    let layout = command_layout(ui, &command, width);
+                    let rows: Vec<_> = layout.rows.iter().map(|row| row.text()).collect();
+                    assert!(rows[0].starts_with(r"& 'C:\"));
+                    assert!(rows.iter().any(|line| line.contains("pulse.exe'")));
+                    assert!(rows[..rows.len() - 1].iter().all(|line| line.ends_with([' ', '\\'])));
+                    assert_eq!(rows.concat(), command);
+                    assert_eq!(rows.len() == 1, width == 1000.0);
+                }
+            })
+            .textures_delta
+            .clear();
     }
 
     #[test]
