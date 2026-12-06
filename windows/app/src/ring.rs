@@ -32,7 +32,7 @@ impl Marks {
             claude: load("Claude", include_bytes!("../assets/claude.png")),
             codex: load("Codex", include_bytes!("../assets/codex.png")),
             grok: load("Grok", include_bytes!("../assets/grok.png")),
-            antigravity: load("Antigravity", include_bytes!("../../../Sources/Pulse/Resources/antigravity.png")),
+            antigravity: load("Antigravity", include_bytes!("../assets/antigravity.png")),
             openai: load("OpenAI", include_bytes!("../assets/openai.png")),
         }
     }

@@ -17,7 +17,7 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
 };
 
-const ICON: &[u8] = include_bytes!("../../../docs/brand/pulse-icon.png");
+const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
 
 fn overlay(title: &str) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
