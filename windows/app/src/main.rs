@@ -3,6 +3,7 @@
 #[cfg(any(windows, test))]
 mod accessibility;
 mod alert;
+mod classic;
 mod dock;
 mod platform;
 mod preview;
@@ -72,6 +73,7 @@ enum Action {
     Settings,
     CloseSettings,
     PreviewTheme(egui::ThemePreference),
+    PreviewLook(dock::Look),
     PreviewState(Option<preview::Preview>),
     Limit(pulse_core::ProviderId, Vec<pulse_core::Window>),
     Quit,
@@ -209,7 +211,7 @@ fn main() -> eframe::Result {
             } else {
                 dock::Dock::load()
             };
-            cc.egui_ctx.set_theme(dock.theme);
+            cc.egui_ctx.set_theme(dock.effective_theme());
             let monitor = cc.winit_window().and_then(|w| w.current_monitor()).map(|m| {
                 pos2(
                     m.position().x as f32 + m.size().width as f32 / 2.0,
@@ -409,14 +411,28 @@ impl eframe::App for Pulse {
                     self.settings = None;
                 }
                 Action::PreviewTheme(theme) => {
-                    self.rail.lock().unwrap().dock.theme = theme;
-                    ctx.set_theme(theme);
+                    let mut rail = self.rail.lock().unwrap();
+                    rail.dock.theme = theme;
+                    ctx.set_theme(rail.dock.effective_theme());
+                }
+                Action::PreviewLook(look) => {
+                    let mut rail = self.rail.lock().unwrap();
+                    rail.dock.look = look;
+                    ctx.set_theme(rail.dock.effective_theme());
                 }
                 Action::PreviewState(state) => {
                     use preview::Preview;
                     self.settings =
                         (state == Some(Preview::Settings)).then(|| Arc::new(Mutex::new(settings::Settings::new())));
-                    self.rail.lock().unwrap().set_preview(state, &self.service.report(SystemTime::now()));
+                    let report = self.service.report(SystemTime::now());
+                    self.rail.lock().unwrap().set_preview(state, &report);
+                    self.browser = Default::default();
+                    if state == Some(Preview::KeyboardCard)
+                        && let Some((provider, ring)) =
+                            report.providers.iter().find_map(|p| Some((p.id, p.rings.first()?)))
+                    {
+                        self.browser.open(provider, ring.pool.clone());
+                    }
                     let mut alert = self.alert.lock().unwrap();
                     *alert = Default::default();
                     if state == Some(Preview::Alert) {
@@ -470,6 +486,9 @@ impl eframe::App for Pulse {
         let report = self.service.report(SystemTime::now());
         let mut rail = self.rail.lock().unwrap();
         let before = rail.dock;
+        if rail.dock.look == dock::Look::Classic {
+            classic::panel(ui, 0.0, &rail.marks.gloss, false, None);
+        }
         egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(ui, |ui| {
             #[cfg(windows)]
             {
@@ -597,8 +616,11 @@ impl eframe::App for Pulse {
             let alert = self.alert.clone();
             let rail = self.rail.clone();
             ctx.show_viewport_deferred(Id::from_hash_of("limit alert"), builder, move |ui, _| {
-                let remaining = rail.lock().unwrap().dock.remaining;
-                alert.lock().unwrap().draw(ui, remaining);
+                let rail = rail.lock().unwrap();
+                if rail.dock.look == dock::Look::Classic {
+                    classic::panel(ui, 26.0, &rail.marks.gloss, true, None);
+                }
+                alert.lock().unwrap().draw(ui, rail.dock.remaining);
             });
             if repaint_children {
                 ctx.request_repaint_of(Id::from_hash_of("limit alert"));

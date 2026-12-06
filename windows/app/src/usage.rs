@@ -17,6 +17,14 @@ pub fn refresh_button(ui: &mut egui::Ui, busy: bool, button: egui::Button<'_>) -
     crate::name_command(ui, response, "Refresh").on_disabled_hover_text("Refreshing…").clicked()
 }
 
+fn detail_label(ui: &mut egui::Ui, text: impl Into<egui::RichText>) {
+    let mut text = text.into().small();
+    if let Some(color) = ui.visuals().weak_text_color {
+        text = text.color(color);
+    }
+    ui.label(text);
+}
+
 fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool) {
     if let Some(message) = &p.health_message {
         ui.label(message);
@@ -30,7 +38,7 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
         ui.add_space(4.0);
         ui.label(&w.label);
         if w.kind == WindowKind::Share {
-            ui.small(w.share_label.as_deref().unwrap_or("Unavailable"));
+            detail_label(ui, w.share_label.as_deref().unwrap_or("Unavailable"));
         } else if let Some(shown) = w.percent_shown(remaining) {
             // The tray includes windows even when their ring is hidden. Keep their original pool color.
             let index = usize::from(p.windows.first().is_some_and(|first| first.pool != w.pool));
@@ -45,13 +53,13 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
                     n.set_min_numeric_value(0.0);
                     n.set_max_numeric_value(100.0);
                 });
-                ui.small(value);
+                detail_label(ui, value);
             }
         } else {
-            ui.small("Unavailable");
+            detail_label(ui, "Unavailable");
         }
         for text in [&w.reset_label, &w.forecast_label].into_iter().flatten() {
-            ui.small(text);
+            detail_label(ui, text);
         }
     }
 }
@@ -234,14 +242,20 @@ pub fn card(
     placement: CardPlacement,
     marks: &ring::Marks,
     busy: bool,
-    topmost: bool,
+    dock: crate::dock::Dock,
     #[cfg(windows)] mut dismiss: Option<&mut CardDismiss>,
 ) -> (bool, bool) {
     let id = egui::ViewportId::from_hash_of("usage card");
     let rail_scale = ui.ctx().pixels_per_point();
     let available = placement.area_px.size() / rail_scale;
-    let width = available.x.min(332.0);
-    let frame = egui::Frame::central_panel(ui.style()).corner_radius(18).inner_margin(12);
+    let classic = dock.look == crate::dock::Look::Classic;
+    let tail = if classic { crate::classic::tail_margin(placement.edge) } else { egui::Margin::ZERO };
+    let width = available.x.min(332.0 + tail.sum().x);
+    let mut frame =
+        egui::Frame::central_panel(ui.style()).corner_radius(18).inner_margin(egui::Margin::same(12) + tail);
+    if classic {
+        frame.fill = egui::Color32::TRANSPARENT;
+    }
     let opening = ui.input(|i| !i.raw.viewports.contains_key(&id));
     let mut builder = crate::overlay("Pulse usage card");
     if opening {
@@ -255,7 +269,7 @@ pub fn card(
         );
         measure.ctx().accesskit_node_builder(measure.unique_id(), |node| node.set_hidden());
         let (_, _, height) = card_contents(&mut measure, &reading, marks, busy, false);
-        let size = vec2(width, height.min(available.y));
+        let size = vec2(width, (height + f32::from(tail.bottom)).min(available.y));
         builder = builder.with_inner_size(size).with_position(placement.origin(size, rail_scale, rail_scale));
         // Win32 can show a window before applying its initial position. Reveal it after the first paint.
         #[cfg(windows)]
@@ -263,7 +277,7 @@ pub fn card(
             builder = builder.with_visible(false);
         }
     }
-    if topmost {
+    if dock.topmost {
         builder = builder.with_always_on_top();
     }
     ui.ctx().show_viewport_immediate(id, builder, |ui, _| {
@@ -283,11 +297,19 @@ pub fn card(
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         let mut refresh = false;
+        if classic {
+            let size = ui.max_rect().size();
+            let origin = ui
+                .input(|i| i.viewport().inner_rect.map(|r| r.min))
+                .unwrap_or_else(|| placement.origin(size, rail_scale, card_scale));
+            let anchor = ui.max_rect().min + (placement.anchor_px / card_scale - origin);
+            crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor)));
+        }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false);
             close |= dismissed;
             refresh = refreshed;
-            let height = height.min(available.y);
+            let height = (height + f32::from(tail.bottom)).min(available.y);
             let desired = vec2(width, height);
             let origin = placement.origin(desired, rail_scale, card_scale);
             let frame = ui.ctx().input(|i| i.viewport().inner_rect);
@@ -331,7 +353,7 @@ fn card_contents(
                     .collect::<Vec<_>>()
                     .join(" · ");
                 if !detail.is_empty() {
-                    ui.small(detail);
+                    detail_label(ui, detail);
                 }
             });
             let button = || egui::Button::new("").min_size(action_size).frame_when_inactive(false);
@@ -408,27 +430,29 @@ mod tests {
         });
         let marks = ring::Marks::load(&ctx);
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
-        for provider in &report.providers {
-            for ring in &provider.rings {
-                let mut out = ctx.run_ui(Default::default(), |ui| {
-                    let placement = CardPlacement {
-                        area_px: Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)),
-                        rail_px: Rect::from_min_size(pos2(350.0, 700.0), vec2(300.0, 100.0)),
-                        anchor_px: pos2(500.0, 750.0),
-                        edge: Edge::Bottom,
-                    };
-                    card(
-                        ui,
-                        ring::Reading { provider, ring, remaining: false },
-                        placement,
-                        &marks,
-                        false,
-                        false,
-                        #[cfg(windows)]
-                        None,
-                    );
-                });
-                out.textures_delta.clear();
+        for look in [crate::dock::Look::Classic, crate::dock::Look::Windows] {
+            for provider in &report.providers {
+                for ring in &provider.rings {
+                    let mut out = ctx.run_ui(Default::default(), |ui| {
+                        let placement = CardPlacement {
+                            area_px: Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)),
+                            rail_px: Rect::from_min_size(pos2(350.0, 700.0), vec2(300.0, 100.0)),
+                            anchor_px: pos2(500.0, 750.0),
+                            edge: Edge::Bottom,
+                        };
+                        card(
+                            ui,
+                            ring::Reading { provider, ring, remaining: false },
+                            placement,
+                            &marks,
+                            false,
+                            crate::dock::Dock { look, ..Default::default() },
+                            #[cfg(windows)]
+                            None,
+                        );
+                    });
+                    out.textures_delta.clear();
+                }
             }
         }
     }

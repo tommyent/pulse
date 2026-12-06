@@ -35,6 +35,13 @@ impl Edge {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Windows,
+    Classic,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dock {
     pub edge: Edge,
@@ -44,6 +51,7 @@ pub struct Dock {
     pub show: bool,
     pub topmost: bool,
     pub peek: bool,
+    pub look: Look,
     pub theme: eframe::egui::ThemePreference,
     pub monitor: Option<Pos2>,
 }
@@ -58,6 +66,7 @@ impl Default for Dock {
             show: true,
             topmost: true,
             peek: false,
+            look: Look::Windows,
             theme: Default::default(),
             monitor: None,
         }
@@ -65,6 +74,10 @@ impl Default for Dock {
 }
 
 impl Dock {
+    pub fn effective_theme(&self) -> eframe::egui::ThemePreference {
+        if self.look == Look::Classic { eframe::egui::ThemePreference::Dark } else { self.theme }
+    }
+
     pub fn load() -> Self {
         prefs_path().and_then(std::fs::read_to_string).ok().and_then(|text| Self::decode(&text)).unwrap_or_default()
     }
@@ -117,14 +130,15 @@ impl Dock {
 
     pub fn encode(&self) -> String {
         let monitor = self.monitor.map_or_else(String::new, |p| format!(" {} {}", p.x, p.y));
+        let look = if self.look == Look::Classic { " Classic" } else { "" };
         format!(
-            "{:?} {} {} {} {} {} {} {:?}{monitor}\n",
+            "{:?} {} {} {} {} {} {} {:?}{monitor}{look}\n",
             self.edge, self.fraction, self.tucked, self.remaining, self.show, self.topmost, self.peek, self.theme
         )
     }
 
     pub fn decode(text: &str) -> Option<Self> {
-        let mut fields = text.split_whitespace();
+        let mut fields = text.split_whitespace().peekable();
         let edge = match fields.next()? {
             "Left" => Edge::Left,
             "Right" => Edge::Right,
@@ -153,12 +167,16 @@ impl Dock {
                 "Dark" => eframe::egui::ThemePreference::Dark,
                 _ => return None,
             };
-            if let Some(x) = fields.next() {
+            if fields.peek().is_some_and(|s| *s != "Classic") {
+                let x = fields.next()?;
                 let point = pos2(x.parse().ok()?, fields.next()?.parse().ok()?);
                 if !point.is_finite() {
                     return None;
                 }
                 dock.monitor = Some(point);
+            }
+            if fields.next() == Some("Classic") {
+                dock.look = Look::Classic;
             }
         }
         Some(dock)
@@ -254,6 +272,10 @@ mod tests {
             monitor: Some(pos2(-1240.0, 700.0)),
             ..changed
         };
+        assert_eq!(Dock::decode("Left 0.75 true true false false true Light -1240 700"), Some(changed));
+        let changed = Dock { look: Look::Classic, ..changed };
+        let no_monitor = Dock { monitor: None, ..changed };
+        assert_eq!(Dock::decode(&no_monitor.encode()), Some(no_monitor));
         save(&path, changed).unwrap();
         assert_eq!(Dock::decode(&std::fs::read_to_string(&path).unwrap()), Some(changed));
         std::fs::remove_file(path).unwrap();

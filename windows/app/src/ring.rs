@@ -36,6 +36,7 @@ pub fn accent(id: ProviderId, pool: usize) -> Color32 {
 }
 
 pub struct Marks {
+    pub gloss: TextureHandle,
     claude: TextureHandle,
     codex: TextureHandle,
     grok: TextureHandle,
@@ -61,6 +62,7 @@ impl Marks {
             })
             .collect();
         Self {
+            gloss: crate::classic::gloss(ctx),
             cap_level: ctx.load_texture(
                 "Cap level",
                 egui::ColorImage::new([1, 2], vec![Color32::from_white_alpha(107), Color32::from_white_alpha(51)]),

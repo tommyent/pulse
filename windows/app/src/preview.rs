@@ -8,6 +8,7 @@ pub enum Preview {
     Collapsed,
     Expanded,
     Card,
+    KeyboardCard,
     Alert,
 }
 
@@ -23,6 +24,7 @@ impl Preview {
             "rail-collapsed" => Some(Self::Collapsed),
             "rail-expanded" => Some(Self::Expanded),
             "card" => Some(Self::Card),
+            "keyboard-card" => Some(Self::KeyboardCard),
             "alert" => Some(Self::Alert),
             _ => None,
         }
@@ -38,9 +40,12 @@ impl Preview {
         std::thread::spawn(move || {
             for command in std::io::stdin().lock().lines().map_while(Result::ok) {
                 match command.trim() {
+                    "classic" => dispatch.send(Action::PreviewLook(crate::dock::Look::Classic)),
+                    "windows" => dispatch.send(Action::PreviewLook(crate::dock::Look::Windows)),
                     "light" => dispatch.send(Action::PreviewTheme(ThemePreference::Light)),
                     "dark" => dispatch.send(Action::PreviewTheme(ThemePreference::Dark)),
                     "done" => {
+                        dispatch.send(Action::PreviewLook(crate::dock::Look::Windows));
                         dispatch.send(Action::PreviewTheme(ThemePreference::System));
                         dispatch.send(Action::PreviewState(None));
                         break;

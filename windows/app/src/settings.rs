@@ -1,4 +1,8 @@
-use crate::{dock::Dock, platform, ring::Marks};
+use crate::{
+    dock::{Dock, Look},
+    platform,
+    ring::Marks,
+};
 use eframe::egui::{
     self, Align, Color32, Frame, Layout, Margin, RichText, Role, Stroke, ThemePreference, Ui, pos2, vec2,
 };
@@ -17,7 +21,7 @@ pub struct Settings {
     copied_until: f64,
 }
 
-fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
+fn section(ui: &mut Ui, group_fill: Color32, title: &str, contents: impl FnOnce(&mut Ui)) {
     ui.add_space(8.0);
     let header = ui.label(RichText::new(title).size(14.0).strong());
     ui.ctx().accesskit_node_builder(header.id, |n| {
@@ -31,7 +35,7 @@ fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
     Frame::new()
         .inner_margin(Margin::symmetric(12, 4))
         .corner_radius(8)
-        .fill(if dark { Color32::from_gray(48) } else { Color32::WHITE })
+        .fill(group_fill)
         .stroke(Stroke::new(1.0, Color32::from_gray(if dark { 65 } else { 218 })))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -41,6 +45,53 @@ fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
 
 fn row(ui: &mut Ui, height: f32, contents: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(vec2(ui.available_width(), height), Layout::left_to_right(Align::Center), contents);
+}
+
+fn choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    label: &'static str,
+    salt: &'static str,
+    selected: &mut T,
+    choices: &[(T, &'static str)],
+) {
+    row(ui, 36.0, |ui| {
+        ui.label(label);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let value = choices.iter().find(|(theme, _)| theme == selected).unwrap().1;
+            let button_id = ui.make_persistent_id(egui::IdSalt::new(salt));
+            let popup = button_id.with("popup");
+            let was_open = egui::Popup::is_id_open(ui.ctx(), popup);
+            use egui::accesskit::Action;
+            if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Expand)) {
+                egui::Popup::open_id(ui.ctx(), popup);
+            } else if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Collapse)) {
+                egui::Popup::close_id(ui.ctx(), popup);
+            }
+            let combo = egui::ComboBox::from_id_salt(salt).width(104.0).selected_text(value).show_ui(ui, |ui| {
+                for &(value, label) in choices {
+                    if ui.selectable_value(selected, value, label).clicked() {
+                        ui.close();
+                    }
+                }
+            });
+            let open = egui::Popup::is_id_open(ui.ctx(), popup);
+            if was_open
+                && !open
+                && ui.input(|i| {
+                    i.events.iter().any(|event| {
+                        matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::AccessKitActionRequest(_))
+                    })
+                })
+            {
+                combo.response.request_focus();
+            }
+            ui.ctx().accesskit_node_builder(combo.response.id, |n| {
+                n.set_label(label);
+                n.set_expanded(open);
+                n.add_action(if open { Action::Collapse } else { Action::Expand });
+            });
+        });
+    });
 }
 
 fn divider(ui: &mut Ui) {
@@ -175,7 +226,11 @@ impl Settings {
         areas: &[egui::Rect],
     ) {
         let bg = if ui.visuals().dark_mode { Color32::from_gray(32) } else { Color32::from_rgb(245, 245, 245) };
-        let panel = Frame::new().inner_margin(12).fill(bg);
+        let classic = dock.look == Look::Classic;
+        if classic {
+            crate::classic::palette(ui);
+        }
+        let panel = Frame::new().inner_margin(12).fill(if classic { crate::classic::SURFACE } else { bg });
         egui::CentralPanel::default().frame(panel).show(ui, |ui| {
             ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
@@ -233,7 +288,12 @@ impl Settings {
         let mut prefs = service.prefs();
         let before = prefs.clone();
         let report = service.report_all(SystemTime::now());
-        section(ui, "Accounts", |ui| {
+        let group = match (dock.look, ui.visuals().dark_mode) {
+            (Look::Classic, _) => Color32::from_rgb(24, 24, 27),
+            (_, true) => Color32::from_gray(48),
+            (_, false) => Color32::WHITE,
+        };
+        section(ui, group, "Accounts", |ui| {
             for (i, id) in before.order.iter().copied().enumerate() {
                 ui.push_id(id, |ui| {
                     if i > 0 {
@@ -294,7 +354,7 @@ impl Settings {
             service.set_prefs(prefs);
             crate::wake_root(ui.ctx());
         }
-        section(ui, "Desktop rings", |ui| {
+        section(ui, group, "Desktop rings", |ui| {
             toggle_row(ui, "Show desktop rings", "", &mut dock.show);
             divider(ui);
             toggle_row(ui, "Always on top", "", &mut dock.topmost);
@@ -303,58 +363,29 @@ impl Settings {
             divider(ui);
             toggle_row(ui, "Expand on hover", "Rest the pointer on minimized rings to open them.", &mut dock.peek);
         });
-        section(ui, "Appearance", |ui| {
-            row(ui, 36.0, |ui| {
-                ui.label("App theme");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let themes = [
+        section(ui, group, "Appearance", |ui| {
+            let previous = (dock.look, dock.theme);
+            choice(ui, "Look", "look", &mut dock.look, &[(Look::Windows, "Windows"), (Look::Classic, "Pulse Classic")]);
+            if dock.look == Look::Windows {
+                divider(ui);
+                choice(
+                    ui,
+                    "App theme",
+                    "theme",
+                    &mut dock.theme,
+                    &[
                         (ThemePreference::System, "Auto"),
                         (ThemePreference::Light, "Light"),
                         (ThemePreference::Dark, "Dark"),
-                    ];
-                    let value = themes.iter().find(|(theme, _)| *theme == dock.theme).unwrap().1;
-                    let button_id = ui.make_persistent_id(egui::IdSalt::new("theme"));
-                    let popup = button_id.with("popup");
-                    let was_open = egui::Popup::is_id_open(ui.ctx(), popup);
-                    use egui::accesskit::Action;
-                    if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Expand)) {
-                        egui::Popup::open_id(ui.ctx(), popup);
-                    } else if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Collapse)) {
-                        egui::Popup::close_id(ui.ctx(), popup);
-                    }
-                    let combo =
-                        egui::ComboBox::from_id_salt("theme").width(104.0).selected_text(value).show_ui(ui, |ui| {
-                            for (theme, label) in themes {
-                                if ui.selectable_value(&mut dock.theme, theme, label).clicked() {
-                                    ui.ctx().set_theme(theme);
-                                    ui.close();
-                                }
-                            }
-                        });
-                    let open = egui::Popup::is_id_open(ui.ctx(), popup);
-                    if was_open
-                        && !open
-                        && ui.input(|i| {
-                            i.events.iter().any(|event| {
-                                matches!(
-                                    event,
-                                    egui::Event::Key { pressed: true, .. } | egui::Event::AccessKitActionRequest(_)
-                                )
-                            })
-                        })
-                    {
-                        combo.response.request_focus();
-                    }
-                    ui.ctx().accesskit_node_builder(combo.response.id, |n| {
-                        n.set_label("App theme");
-                        n.set_expanded(open);
-                        n.add_action(if open { Action::Collapse } else { Action::Expand });
-                    });
-                });
-            });
+                    ],
+                );
+            }
+            if previous != (dock.look, dock.theme) {
+                ui.ctx().set_theme(dock.effective_theme());
+            }
         });
         #[cfg(windows)]
-        section(ui, "Startup", |ui| {
+        section(ui, group, "Startup", |ui| {
             if toggle_row(ui, "Launch at login", "", &mut self.login) && crate::preview::Preview::requested().is_none()
             {
                 if let Err(e) = platform::launch_at_login(self.login) {
@@ -363,7 +394,7 @@ impl Settings {
                 self.login = platform::launch_enabled();
             }
         });
-        section(ui, "Usage command", |ui| {
+        section(ui, group, "Usage command", |ui| {
             ui.label(caption(
                 ui,
                 "Let your coding agents check plan usage. Add this to their instructions (CLAUDE.md, AGENTS.md):",
@@ -392,7 +423,7 @@ impl Settings {
                 }
             }
         });
-        section(ui, "About", |ui| {
+        section(ui, group, "About", |ui| {
             row(ui, 32.0, |ui| {
                 let version = concat!("Pulse ", env!("CARGO_PKG_VERSION"));
                 ui.label(version);
@@ -769,6 +800,17 @@ mod tests {
         tree = render(vec![]);
         assert_eq!(tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1.is_expanded(), Some(false));
         assert_eq!(focused(&tree), Some("Always on top"));
+        for (choice, is_classic) in [("Pulse Classic", true), ("Windows", false)] {
+            let look = find(&tree, "Look");
+            render(vec![action(look, egui::accesskit::Action::Expand)]);
+            let open = render(vec![]);
+            render(vec![click(find(&open, choice))]);
+            tree = render(vec![]);
+            assert_eq!(focused(&tree), Some("Look"));
+            assert_eq!(ctx.global_style().visuals.dark_mode, is_classic);
+            let theme = tree.nodes.iter().find(|(_, n)| n.label() == Some("App theme"));
+            assert_eq!(theme.and_then(|(_, n)| n.value()), if is_classic { None } else { Some("Light") });
+        }
         let version = &tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy version")).unwrap().1;
         let bottom = version.bounds().unwrap().y1 as f32;
         let height = settings.fitted_content.unwrap();
