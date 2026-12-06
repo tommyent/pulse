@@ -3,15 +3,8 @@ use eframe::egui::{self, Pos2, Rect, Vec2, pos2, vec2};
 use pulse_core::{Provider, ProviderId, UsageReport, WindowKind};
 
 pub fn refresh_button(ui: &mut egui::Ui, busy: bool) -> bool {
-    if busy {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Refreshing");
-        });
-        false
-    } else {
-        ui.button("Refresh").clicked()
-    }
+    let label = if busy { "Refreshing…" } else { "Refresh" };
+    ui.add_enabled(!busy, egui::Button::new(label).min_size(vec2(96.0, 0.0))).clicked()
 }
 
 fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool) {
@@ -305,6 +298,36 @@ mod tests {
     use crate::tests::{focused, key};
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn refreshing_keeps_the_button_and_its_neighbor_in_place() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let render = |busy, events| {
+            let mut clicked = false;
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                ui.horizontal(|ui| {
+                    clicked = refresh_button(ui, busy);
+                    let _ = ui.button("Settings…");
+                });
+            });
+            out.textures_delta.clear();
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let buttons: Vec<_> = tree
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
+                .map(|(id, n)| (*id, n.bounds().unwrap(), n.is_disabled(), n.label().unwrap().to_owned()))
+                .collect();
+            (buttons, clicked)
+        };
+        let (idle, _) = render(false, vec![]);
+        let (busy, clicked) = render(true, vec![crate::tests::click(idle[0].0)]);
+        assert!(!clicked);
+        assert_eq!(busy[0], (idle[0].0, idle[0].1, true, "Refreshing…".to_owned()));
+        assert_eq!(busy[1], idle[1]);
+        assert_eq!(render(false, vec![crate::tests::click(idle[0].0)]), (idle, true));
+    }
 
     #[test]
     fn tray_open_focuses_the_first_card_when_the_window_gains_focus() {
