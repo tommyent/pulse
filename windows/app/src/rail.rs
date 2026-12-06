@@ -188,7 +188,7 @@ impl Rail {
         let (stride, cross): (f32, f32) = match (tucked, expanded, vertical) {
             (true, _, _) => (24.0, 9.0),
             (false, false, _) => (34.0, 40.0),
-            (false, true, true) => (78.0, 66.0),
+            (false, true, true) => (86.0, 66.0),
             (false, true, false) => (104.0, 62.0),
         };
         let along = if vertical { area.height() } else { area.width() };
