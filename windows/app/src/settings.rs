@@ -1,12 +1,118 @@
-use crate::{dock::Dock, platform};
-use eframe::egui::{self, ThemePreference};
-use pulse_core::UsageService;
+use crate::{dock::Dock, platform, ring::Marks};
+use eframe::egui::{
+    self, Align, Color32, Frame, Layout, Margin, RichText, Role, Stroke, ThemePreference, Ui, pos2, vec2,
+};
+use pulse_core::{ProviderId, UsageService};
 use std::time::SystemTime;
+
+pub const WIDTH: f32 = 480.0;
 
 pub struct Settings {
     #[cfg(windows)]
     login: bool,
     message: String,
+    fitted_content: Option<f32>,
+}
+
+fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
+    ui.add_space(8.0);
+    let header = ui.label(RichText::new(title).size(14.0).strong());
+    ui.ctx().accesskit_node_builder(header.id, |n| {
+        n.set_role(Role::Heading);
+        n.set_level(2);
+        n.set_label(title);
+        n.clear_value();
+    });
+    ui.add_space(4.0);
+    let dark = ui.visuals().dark_mode;
+    Frame::new()
+        .inner_margin(Margin::symmetric(12, 4))
+        .corner_radius(8)
+        .fill(if dark { Color32::from_gray(48) } else { Color32::WHITE })
+        .stroke(Stroke::new(1.0, Color32::from_gray(if dark { 65 } else { 218 })))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            contents(ui);
+        });
+}
+
+fn row(ui: &mut Ui, height: f32, contents: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), Layout::left_to_right(Align::Center), contents);
+}
+
+fn divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().hline(rect.x_range(), rect.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
+}
+
+fn caption(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(12.0).color(ui.visuals().weak_text_color()));
+}
+
+fn switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
+    let (rect, mut response) = ui.allocate_exact_size(vec2(44.0, 28.0), egui::Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(Role::Switch, ui.is_enabled(), *value, label));
+    let dark = ui.visuals().dark_mode;
+    let accent = if dark { Color32::from_rgb(107, 196, 243) } else { Color32::from_rgb(0, 95, 184) };
+    let ink = if dark { Color32::from_gray(210) } else { Color32::from_gray(93) };
+    let track = egui::Rect::from_center_size(rect.center(), vec2(40.0, 20.0));
+    ui.painter().rect(
+        track,
+        10,
+        if *value { accent } else { Color32::TRANSPARENT },
+        Stroke::new(1.0, if *value { accent } else { ink }),
+        egui::StrokeKind::Inside,
+    );
+    let x = if *value { track.right() - 10.0 } else { track.left() + 10.0 };
+    ui.painter().circle_filled(
+        pos2(x, track.center().y),
+        if response.hovered() { 7.0 } else { 6.0 },
+        if *value { if dark { Color32::from_gray(26) } else { Color32::WHITE } } else { ink },
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            track.expand(3.0),
+            12,
+            Stroke::new(2.0, ui.visuals().strong_text_color()),
+            egui::StrokeKind::Outside,
+        );
+    }
+    ui.label(if *value { "On" } else { "Off" });
+    response.changed()
+}
+
+fn toggle_row(ui: &mut Ui, label: &str, description: &str, value: &mut bool) -> bool {
+    let mut changed = false;
+    row(ui, if description.is_empty() { 32.0 } else { 44.0 }, |ui| {
+        ui.vertical(|ui| {
+            ui.label(label);
+            if !description.is_empty() {
+                caption(ui, description);
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| changed = switch(ui, label, value));
+    });
+    changed
+}
+
+fn move_button(ui: &mut Ui, id: ProviderId, up: bool, enabled: bool) -> bool {
+    let name = format!("Move {} {}", id.display_name(), if up { "up" } else { "down" });
+    let button = ui.add_enabled(enabled, egui::Button::new("").min_size(vec2(28.0, 28.0)).frame_when_inactive(false));
+    let c = button.rect.center();
+    let d = if up { 1.0 } else { -1.0 };
+    let ink = if enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color().gamma_multiply(0.45) };
+    ui.painter()
+        .line(vec![c + vec2(-4.0, 2.0 * d), c - vec2(0.0, 2.0 * d), c + vec2(4.0, 2.0 * d)], Stroke::new(1.5, ink));
+    ui.ctx().accesskit_node_builder(button.id, |n| n.set_label(name.clone()));
+    let button = button.on_hover_text(name);
+    if button.clicked() {
+        button.request_focus();
+    }
+    button.clicked()
 }
 
 impl Settings {
@@ -15,122 +121,193 @@ impl Settings {
             #[cfg(windows)]
             login: platform::launch_enabled(),
             message: String::new(),
+            fitted_content: None,
         }
     }
 
-    pub fn draw(&mut self, ui: &mut egui::Ui, service: &dyn UsageService, dock: &mut Dock) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.controls(ui, service, dock);
+    pub fn draw(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &mut Dock, marks: &Marks) {
+        let bg = if ui.visuals().dark_mode { Color32::from_gray(32) } else { Color32::from_rgb(245, 245, 245) };
+        let panel = Frame::new().inner_margin(12).fill(bg);
+        egui::CentralPanel::default().frame(panel).show(ui, |ui| {
+            ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            let content = egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                self.controls(ui, service, dock, marks);
                 crate::scroll_to_keyboard_focus(ui);
             });
+            if let Some(monitor) = ui.input(|i| i.viewport().monitor_size) {
+                let height = (content.content_size.y.ceil() + 24.0).min((monitor.y - 80.0).max(240.0));
+                if self.fitted_content != Some(height) {
+                    self.fitted_content = Some(height);
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(
+                        ui.ctx().content_rect().width(),
+                        height,
+                    )));
+                }
+            }
         });
     }
 
-    fn controls(&mut self, ui: &mut egui::Ui, service: &dyn UsageService, dock: &mut Dock) {
-        crate::heading(ui, "Accounts");
+    fn controls(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &mut Dock, marks: &Marks) {
+        let title = ui.label(RichText::new("Settings").size(28.0).strong());
+        ui.ctx().accesskit_node_builder(title.id, |n| {
+            n.set_role(Role::Heading);
+            n.set_level(1);
+            n.set_label("Settings");
+            n.clear_value();
+        });
         let mut prefs = service.prefs();
         let before = prefs.clone();
         let report = service.report_all(SystemTime::now());
-        for (i, id) in before.order.iter().copied().enumerate() {
-            ui.push_id(id, |ui| {
-                ui.horizontal(|ui| {
-                    let mut enabled = prefs.is_enabled(id);
-                    if ui.checkbox(&mut enabled, id.display_name()).changed() {
-                        prefs.enabled.retain(|&p| p != id);
-                        if enabled {
-                            prefs.enabled.push(id);
-                        }
+        section(ui, "Accounts", |ui| {
+            for (i, id) in before.order.iter().copied().enumerate() {
+                ui.push_id(id, |ui| {
+                    if i > 0 {
+                        divider(ui);
                     }
-                    for (label, destination) in
-                        [("up", i.checked_sub(1)), ("down", (i + 1 < before.order.len()).then_some(i + 1))]
-                    {
-                        let button = ui.add_enabled(destination.is_some(), egui::Button::new(format!("Move {label}")));
-                        ui.ctx().accesskit_node_builder(button.id, |n| {
-                            n.set_label(format!("Move {} {label}", id.display_name()))
+                    row(ui, 32.0, |ui| {
+                        let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
+                        marks.paint(ui.painter(), id, None, rect.center(), 20.0, ui.visuals().text_color());
+                        ui.label(id.display_name());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let mut enabled = prefs.is_enabled(id);
+                            if switch(ui, id.display_name(), &mut enabled) {
+                                prefs.enabled.retain(|&p| p != id);
+                                if enabled {
+                                    prefs.enabled.push(id);
+                                }
+                            }
+                            if move_button(ui, id, false, i + 1 < before.order.len()) {
+                                prefs.order.swap(i, i + 1);
+                            }
+                            if move_button(ui, id, true, i > 0) {
+                                prefs.order.swap(i, i - 1);
+                            }
                         });
-                        if button.clicked()
-                            && let Some(to) = destination
-                        {
-                            prefs.order.swap(i, to);
-                            button.request_focus();
+                    });
+                    if let Some(p) = report.providers.iter().find(|p| p.id == id) {
+                        let mut pools = Vec::new();
+                        for name in p.windows.iter().filter_map(|w| w.pool.as_deref()) {
+                            if !pools.contains(&name) {
+                                pools.push(name);
+                            }
                         }
-                    }
-                });
-                if let Some(p) = report.providers.iter().find(|p| p.id == id) {
-                    let mut pools = Vec::new();
-                    for name in p.windows.iter().filter_map(|w| w.pool.as_deref()) {
-                        if !pools.contains(&name) {
-                            pools.push(name);
-                        }
-                    }
-                    for name in pools.into_iter().skip(1) {
-                        let key = format!("{}.{name}", id.key());
-                        let mut show = prefs.shows_pool(id, name);
-                        if ui.checkbox(&mut show, format!("Show {name} ring")).changed() {
-                            prefs.hidden_pools.retain(|pool| pool != &key);
-                            if !show {
-                                prefs.hidden_pools.push(key);
+                        for name in pools.into_iter().skip(1) {
+                            let mut show = prefs.shows_pool(id, name);
+                            divider(ui);
+                            if toggle_row(
+                                ui,
+                                &format!("Separate ring for {name}"),
+                                &format!("Track this {} quota on its own.", id.display_name()),
+                                &mut show,
+                            ) {
+                                let key = format!("{}.{name}", id.key());
+                                prefs.hidden_pools.retain(|pool| pool != &key);
+                                if !show {
+                                    prefs.hidden_pools.push(key);
+                                }
                             }
                         }
                     }
-                }
-            });
-        }
+                });
+            }
+        });
         if prefs != before {
             service.set_prefs(prefs);
             crate::wake_root(ui.ctx());
             ui.ctx().request_repaint_of(crate::rail::id());
         }
-        ui.separator();
-        crate::heading(ui, "Rings");
-        ui.checkbox(&mut dock.show, "Show usage rings on desktop");
-        ui.checkbox(&mut dock.topmost, "Always on top");
-        ui.checkbox(&mut dock.remaining, "Show what’s left");
-        ui.checkbox(&mut dock.peek, "Peek when the pointer rests on minimized rings");
-        ui.separator();
-        crate::heading(ui, "Appearance");
-        ui.horizontal(|ui| {
-            for (value, label) in
-                [(ThemePreference::System, "Auto"), (ThemePreference::Light, "Light"), (ThemePreference::Dark, "Dark")]
-            {
-                if ui.selectable_value(&mut dock.theme, value, label).changed() {
-                    ui.ctx().set_theme(value);
+        section(ui, "Desktop rings", |ui| {
+            toggle_row(ui, "Show desktop rings", "", &mut dock.show);
+            divider(ui);
+            toggle_row(ui, "Always on top", "", &mut dock.topmost);
+            divider(ui);
+            toggle_row(ui, "Show remaining usage", "Display the percentage left in each limit.", &mut dock.remaining);
+            divider(ui);
+            toggle_row(ui, "Expand on hover", "Rest the pointer on minimized rings to open them.", &mut dock.peek);
+        });
+        section(ui, "Appearance", |ui| {
+            row(ui, 36.0, |ui| {
+                ui.label("App theme");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let themes = [
+                        (ThemePreference::System, "Auto"),
+                        (ThemePreference::Light, "Light"),
+                        (ThemePreference::Dark, "Dark"),
+                    ];
+                    let value = themes.iter().find(|(theme, _)| *theme == dock.theme).unwrap().1;
+                    let combo =
+                        egui::ComboBox::from_id_salt("theme").width(104.0).selected_text(value).show_ui(ui, |ui| {
+                            for (theme, label) in themes {
+                                if ui.selectable_value(&mut dock.theme, theme, label).clicked() {
+                                    ui.ctx().set_theme(theme);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    ui.ctx().accesskit_node_builder(combo.response.id, |n| {
+                        n.set_label("App theme");
+                        n.set_expanded(combo.inner.is_some());
+                    });
+                });
+            });
+        });
+        #[cfg(windows)]
+        section(ui, "Startup", |ui| {
+            if toggle_row(ui, "Launch at login", "", &mut self.login) {
+                if let Err(e) = platform::launch_at_login(self.login) {
+                    self.message = format!("Couldn’t change launch at login: {e}");
+                }
+                self.login = platform::launch_enabled();
+            }
+        });
+        section(ui, "Usage command", |ui| {
+            #[cfg(windows)]
+            let command =
+                std::env::current_exe().map(|exe| powershell(&exe.with_file_name("pulse.exe").to_string_lossy()));
+            #[cfg(not(windows))]
+            let command = Ok::<_, std::io::Error>(powershell(r".\pulse.exe"));
+            match command {
+                Ok(command) => {
+                    ui.add_space(4.0);
+                    row(ui, 32.0, |ui| {
+                        let mut text = command.as_str();
+                        let field = ui.add(
+                            egui::TextEdit::singleline(&mut text)
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width((ui.available_width() - 80.0).max(80.0)),
+                        );
+                        ui.ctx().accesskit_node_builder(field.id, |n| {
+                            n.set_label("PowerShell usage command");
+                            n.set_read_only();
+                        });
+                        let copy = ui.button("Copy");
+                        ui.ctx().accesskit_node_builder(copy.id, |n| n.set_label("Copy usage command"));
+                        if copy.on_hover_text("Copy PowerShell command").clicked() {
+                            self.copy(&command);
+                        }
+                    });
+                    row(ui, 28.0, |ui| {
+                        if ui.add(egui::Button::new("Copy agent instructions").frame_when_inactive(false)).clicked() {
+                            self.copy(&format!("- Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.\n  Run {command} in PowerShell (add --json for data).\n  Ask the user how they want it used before acting on what it reports."));
+                        }
+                    });
+                }
+                Err(e) => {
+                    ui.label(format!("Couldn’t locate pulse.exe: {e}"));
                 }
             }
         });
-        #[cfg(windows)]
-        if ui.checkbox(&mut self.login, "Launch at login").changed() {
-            if let Err(e) = platform::launch_at_login(self.login) {
-                self.message = format!("Couldn’t change launch at login: {e}");
-            }
-            self.login = platform::launch_enabled();
-        }
-        ui.separator();
-        crate::heading(ui, "Usage command");
-        #[cfg(windows)]
-        let command = std::env::current_exe().map(|exe| powershell(&exe.with_file_name("pulse.exe").to_string_lossy()));
-        #[cfg(not(windows))]
-        let command = Ok::<_, std::io::Error>(powershell(r".\pulse.exe"));
-        match command {
-            Ok(command) => {
-                ui.label("PowerShell");
-                ui.monospace(&command);
-                if ui.button("Copy agent instructions").clicked() {
-                    self.copy(&format!("- Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.\n  Run {command} in PowerShell (add --json for data).\n  Ask the user how they want it used before acting on what it reports."));
-                }
-            }
-            Err(e) => {
-                ui.label(format!("Couldn’t locate pulse.exe: {e}"));
-            }
-        }
-        ui.separator();
-        let version = concat!("Pulse ", env!("CARGO_PKG_VERSION"));
-        ui.horizontal(|ui| {
-            ui.label(version);
-            if ui.button("Copy version").clicked() {
-                self.copy(version);
-            }
+        section(ui, "About", |ui| {
+            row(ui, 32.0, |ui| {
+                let version = concat!("Pulse ", env!("CARGO_PKG_VERSION"));
+                ui.label(version);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Copy version").clicked() {
+                        self.copy(version);
+                    }
+                });
+            });
         });
         if !self.message.is_empty() {
             let status = ui.label(&self.message);
@@ -163,16 +340,18 @@ mod tests {
     fn keyboard_reaches_enabled_settings_and_skips_disabled_reorder_buttons() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
+        let marks = Marks::load(&ctx);
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let mut settings = Settings {
             #[cfg(windows)]
             login: false,
             message: String::new(),
+            fitted_content: None,
         };
         let mut dock = Dock::default();
         let mut render = |mut input: egui::RawInput| {
             input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(410.0, 320.0)));
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks));
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
@@ -198,14 +377,14 @@ mod tests {
             "Move Grok down",
             "Antigravity",
             "Move Antigravity up",
-            "Show Claude and GPT ring",
-            "Show usage rings on desktop",
+            "Separate ring for Claude and GPT",
+            "Show desktop rings",
             "Always on top",
-            "Show what’s left",
-            "Peek when the pointer rests on minimized rings",
-            "Auto",
-            "Light",
-            "Dark",
+            "Show remaining usage",
+            "Expand on hover",
+            "App theme",
+            "PowerShell usage command",
+            "Copy usage command",
             "Copy agent instructions",
             "Copy version",
         ] {
@@ -217,9 +396,63 @@ mod tests {
     }
 
     #[test]
+    fn theme_dropdown_changes_the_theme_and_settings_fit_the_window() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let marks = Marks::load(&ctx);
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let mut settings = Settings::new();
+        let mut dock = Dock::default();
+        let mut render = |events| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(380.0, 1000.0))),
+                events,
+                ..Default::default()
+            };
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().monitor_size = Some(vec2(1280.0, 1080.0));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let find = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(name))
+                .unwrap_or_else(|| {
+                    panic!("missing {name}: {:?}", tree.nodes.iter().filter_map(|(_, n)| n.label()).collect::<Vec<_>>())
+                })
+                .0
+        };
+        let mut tree = render(vec![]);
+        for label in ["Dark", "Light"] {
+            let combo = find(&tree, "App theme");
+            render(vec![click(combo)]);
+            let open = render(vec![]);
+            let option = find(&open, label);
+            render(vec![click(option)]);
+            tree = render(vec![]);
+            let node = &tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1;
+            assert_eq!(node.role(), Role::ComboBox);
+            assert_eq!(node.value(), Some(label));
+            assert_eq!(ctx.global_style().visuals.dark_mode, label == "Dark");
+            for (_, n) in &tree.nodes {
+                if matches!(n.role(), Role::Switch | Role::Button | Role::ComboBox | Role::TextInput) {
+                    let bounds = n.bounds().unwrap();
+                    assert!(bounds.x0 >= 0.0 && bounds.x1 <= 380.0, "{:?} at {bounds:?}", n.label());
+                }
+            }
+        }
+        let version = &tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy version")).unwrap().1;
+        let bottom = version.bounds().unwrap().y1 as f32;
+        let height = settings.fitted_content.unwrap();
+        assert!(height >= bottom && height - bottom < 48.0, "content ends at {bottom}, window height {height}");
+    }
+
+    #[test]
     fn settings_controls_edit_the_service_and_restore_hidden_pool() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
+        let marks = Marks::load(&ctx);
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let id = ProviderId::Antigravity;
         let mut prefs = service.prefs();
@@ -229,17 +462,27 @@ mod tests {
             #[cfg(windows)]
             login: false,
             message: String::new(),
+            fitted_content: None,
         };
         let mut dock = Dock::default();
         let mut render = |events| {
-            let mut out = ctx
-                .run_ui(egui::RawInput { events, ..Default::default() }, |ui| settings.draw(ui, &service, &mut dock));
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                settings.draw(ui, &service, &mut dock, &marks)
+            });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
         let tree = render(vec![]);
         let find = |label: &str| tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).unwrap().0;
-        render(vec![click(find("Show Claude and GPT ring"))]);
+        let pool = find("Separate ring for Claude and GPT");
+        let switch = &tree.nodes.iter().find(|(id, _)| *id == pool).unwrap().1;
+        assert_eq!(switch.role(), Role::Switch);
+        assert_eq!(switch.toggled(), Some(egui::accesskit::Toggled::False));
+        let updated = render(vec![click(pool)]);
+        assert_eq!(
+            updated.nodes.iter().find(|(id, _)| *id == pool).unwrap().1.toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
         assert!(service.prefs().shows_pool(id, "Claude and GPT"));
         render(vec![click(find("Antigravity"))]);
         assert!(!service.prefs().is_enabled(id));

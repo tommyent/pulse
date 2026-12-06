@@ -461,7 +461,10 @@ impl eframe::App for Pulse {
             let d = self.dispatch.clone();
             ctx.show_viewport_deferred(
                 Id::from_hash_of("settings"),
-                egui::ViewportBuilder::default().with_title("Pulse Settings").with_inner_size([410.0, 580.0]),
+                egui::ViewportBuilder::default()
+                    .with_title("Pulse Settings")
+                    .with_inner_size([settings::WIDTH, 680.0])
+                    .with_min_inner_size([380.0, 240.0]),
                 move |ui, _| {
                     if ui.ctx().input(|i| i.viewport().close_requested()) {
                         d.send(Action::CloseSettings);
@@ -469,7 +472,8 @@ impl eframe::App for Pulse {
                     }
                     let mut rail = rail.lock().unwrap();
                     let before = rail.dock;
-                    settings.lock().unwrap().draw(ui, service.as_ref(), &mut rail.dock);
+                    let rail::Rail { dock, marks, .. } = &mut *rail;
+                    settings.lock().unwrap().draw(ui, service.as_ref(), dock, marks);
                     if before != rail.dock {
                         rail.save();
                         wake_root(ui.ctx());
