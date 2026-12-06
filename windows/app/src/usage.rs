@@ -425,6 +425,32 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     #[test]
+    fn usage_overview_fits_the_minimum_client_width() {
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let ctx = egui::Context::default();
+        let marks = ring::Marks::load(&ctx);
+        let frame = Rect::from_min_size(Pos2::ZERO, vec2(crate::USAGE_MINIMUM.x, 2000.0));
+        let mut labels = 0;
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(frame), ..Default::default() }, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(
+                ui,
+                |ui| {
+                    Browser::default().overview(ui, &report, false, &marks);
+                },
+            );
+        });
+        out.textures_delta.clear();
+        for shape in out.shapes {
+            if let egui::Shape::Text(t) = shape.shape {
+                let bounds = t.visual_bounding_rect();
+                assert!(bounds.right() <= frame.right() - 13.0, "{}: {bounds:?}", t.galley.text());
+                labels += usize::from(t.galley.text().contains("% used"));
+            }
+        }
+        assert!(labels >= 4);
+    }
+
+    #[test]
     fn reading_and_reset_share_a_line_when_they_fit_and_wrap_in_reading_order() {
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let mut report = service.report(SystemTime::now());

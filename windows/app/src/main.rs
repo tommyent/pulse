@@ -24,6 +24,26 @@ use tray_icon::{
 };
 
 const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
+const USAGE_MINIMUM: egui::Vec2 = vec2(280.0, 220.0);
+
+#[cfg(any(windows, test))]
+fn enforce_usage_minimum(ctx: &egui::Context, previous_scale: &mut Option<f32>) {
+    let scale = ctx.pixels_per_point();
+    if previous_scale.replace(scale) != Some(scale) {
+        ctx.send_viewport_cmd(Cmd::MinInnerSize(USAGE_MINIMUM));
+    }
+    let Some(size) = ctx.input(|i| {
+        let view = i.viewport();
+        (view.minimized != Some(true) && view.maximized != Some(true)).then_some(view.inner_rect?.size())
+    }) else {
+        return;
+    };
+    // SetWindowPos can bypass winit's border-drag limit. Compare the realized client size in pixels.
+    let missing = (USAGE_MINIMUM * scale).round() - (size * scale).round();
+    if missing.max_elem() > 0.0 {
+        ctx.send_viewport_cmd(Cmd::InnerSize(size.max(USAGE_MINIMUM)));
+    }
+}
 
 fn overlay(title: &str) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
@@ -140,7 +160,7 @@ fn main() -> eframe::Result {
             .with_transparent(true)
             .with_taskbar(false)
             .with_inner_size([380.0, 520.0])
-            .with_min_inner_size([280.0, 220.0])
+            .with_min_inner_size(USAGE_MINIMUM)
             .with_icon(eframe::icon_data::from_png_bytes(ICON).expect("bundled Pulse icon")),
         #[cfg(windows)]
         wgpu_options: {
@@ -229,6 +249,8 @@ fn main() -> eframe::Result {
                 _tray: tray,
                 #[cfg(windows)]
                 tray_light: light,
+                #[cfg(windows)]
+                usage_scale: None,
                 settings: None,
                 focus_settings: false,
                 browser: Default::default(),
@@ -246,6 +268,8 @@ fn main() -> eframe::Result {
 }
 
 struct Pulse {
+    #[cfg(windows)]
+    usage_scale: Option<f32>,
     repaint_children: bool,
     browser: usage::Browser,
     service: Arc<dyn UsageService>,
@@ -507,6 +531,8 @@ impl eframe::App for Pulse {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        #[cfg(windows)]
+        enforce_usage_minimum(&ctx, &mut self.usage_scale);
         let mut repaint_children = std::mem::take(&mut self.repaint_children);
         let report = self.service.report(SystemTime::now());
         let mut rail = self.rail.lock().unwrap();
@@ -685,6 +711,29 @@ mod tests {
 
     pub(super) fn focused(tree: &egui::accesskit::TreeUpdate) -> Option<&str> {
         tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, n)| n.label())
+    }
+
+    #[test]
+    fn usage_resize_corrects_a_forced_narrow_client_and_reapplies_the_limit_on_dpi_change() {
+        let ctx = egui::Context::default();
+        let mut scale = None;
+        for (dpi, width, minimized, set_limit, resize) in [
+            (2.0, 148.0, false, true, true),
+            (2.0, 280.0, false, false, false),
+            (2.25, 280.0, false, true, false),
+            (2.25, 0.0, true, false, false),
+        ] {
+            let mut input = egui::RawInput::default();
+            let view = input.viewports.get_mut(&Id::ROOT).unwrap();
+            view.native_pixels_per_point = Some(dpi);
+            view.inner_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 440.0)));
+            view.minimized = Some(minimized);
+            let mut output = ctx.run_ui(input, |ui| enforce_usage_minimum(ui.ctx(), &mut scale));
+            output.textures_delta.clear();
+            let commands = &output.viewport_output[&Id::ROOT].commands;
+            assert_eq!(commands.contains(&Cmd::MinInnerSize(USAGE_MINIMUM)), set_limit);
+            assert_eq!(commands.contains(&Cmd::InnerSize(vec2(280.0, 440.0))), resize);
+        }
     }
 
     #[test]
