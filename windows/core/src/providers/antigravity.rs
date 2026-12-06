@@ -880,4 +880,39 @@ mod tests {
         assert!(r.killed && !r.survived, "{r:?}");
         assert!(started.elapsed() < Duration::from_secs(5));
     }
+
+    /// The same on Windows, with .cmd stand-ins: output and log read back, the allowlisted environment (Path in
+    /// Windows' spelling) passed and nothing else, and an overstaying run's whole tree (cmd.exe and the ping.exe it
+    /// started) ended by the job object.
+    #[cfg(windows)]
+    #[test]
+    fn runs_a_fake_agy_cmd_and_ends_its_whole_tree() {
+        let dir = crate::storage::tests::TempDir::new("agy-run-win");
+        let script = |name: &str, body: &str| {
+            let path = dir.0.join(name);
+            std::fs::write(&path, format!("@echo off\r\n{body}\r\n")).unwrap();
+            path
+        };
+        assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
+        let ok = script(
+            "agy-ok.cmd",
+            "echo {\"status\":\"SUCCESS\"}\r\necho log line> agy.log\r\nif defined CARGO_PKG_NAME echo leaked\r\nif not defined PATH echo nopath",
+        );
+        let r = run(&ok, &[], Duration::from_secs(20)).unwrap();
+        assert_eq!(String::from_utf8_lossy(&r.out), "{\"status\":\"SUCCESS\"}\r\n", "{r:?}");
+        assert_eq!((String::from_utf8_lossy(&r.log).trim_end(), r.killed), ("log line", false));
+
+        let marker = dir.0.join("ping.out");
+        let slow = script("agy-slow.cmd", &format!("ping -n 60 127.0.0.1 > \"{}\"", marker.display()));
+        let started = Instant::now();
+        let r = run(&slow, &[], Duration::from_secs(2)).unwrap();
+        assert!(r.killed && !r.survived, "{r:?}");
+        assert!(started.elapsed() < Duration::from_secs(15));
+        // ping.exe holds its output open while it runs: the file can go only once the job ended it too.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while std::fs::remove_file(&marker).is_err() {
+            assert!(Instant::now() < deadline, "ping.exe outlived the job");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 }
