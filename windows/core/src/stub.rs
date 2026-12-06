@@ -1,14 +1,15 @@
-//! Made-up data behind the real `UsageService` interface, so the UI can be built before the provider readers exist.
-//! Nothing here reads a file, a credential or the network. Time labels are stand-ins in UTC; the real core formats
-//! them in local time with the user's 12/24-hour setting.
+//! Made-up data behind the real `UsageService` interface, so the UI can be built and tested without sign-ins or the
+//! network. Nothing here reads a file, a credential or the network. Labels come from the same code as the real core's,
+//! in this machine's local time.
 
 use crate::labels::age_label;
 use crate::model::{AccountPrefs, Health, Provider, ProviderId, UsageReport, Window, WindowKind};
 use crate::rings::rings;
 use crate::service::{Event, Listener, REFRESH_INTERVAL_SECS, UsageService};
+use crate::time::{self, SystemClock};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 /// A set of made-up readings covering one kind of situation the UI has to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +109,12 @@ impl UsageService for StubService {
 
     fn report(&self, now: SystemTime) -> UsageReport {
         let s = self.inner.state.lock().unwrap();
-        build_report(&s, now)
+        build_report(&s, now, false)
+    }
+
+    fn report_all(&self, now: SystemTime) -> UsageReport {
+        let s = self.inner.state.lock().unwrap();
+        build_report(&s, now, true)
     }
 
     fn refresh(&self) {
@@ -120,7 +126,15 @@ impl UsageService for StubService {
     }
 
     fn set_prefs(&self, prefs: AccountPrefs) {
-        self.inner.state.lock().unwrap().prefs = prefs;
+        let newly_enabled = {
+            let mut s = self.inner.state.lock().unwrap();
+            let newly = prefs.enabled.iter().any(|id| !s.prefs.enabled.contains(id));
+            s.prefs = prefs;
+            newly
+        };
+        if newly_enabled {
+            Inner::refresh(&self.inner);
+        }
     }
 
     fn set_listener(&self, listener: Listener) {
@@ -154,14 +168,13 @@ impl Inner {
                 let enabled = inner.state.lock().unwrap().prefs.enabled.clone();
                 for id in ProviderId::ALL.into_iter().filter(|id| enabled.contains(id)) {
                     thread::sleep(inner.delay);
-                    let scenario = {
-                        let mut s = inner.state.lock().unwrap();
-                        s.fetched[id as usize] = Some(SystemTime::now());
-                        s.scenario
-                    };
+                    let (scenario, now) = (inner.state.lock().unwrap().scenario, SystemTime::now());
+                    inner.state.lock().unwrap().fetched[id as usize] = Some(now);
                     inner.emit(Event::ProviderUpdated(id));
                     if scenario == Scenario::NearLimit && id == ProviderId::Claude {
-                        inner.emit(Event::NearLimit { provider: id, window_ids: vec!["session_5h_five_hour".into()] });
+                        let provider = build_provider(&inner.state.lock().unwrap(), id, now);
+                        let windows = provider.windows.into_iter().filter(|w| w.id == "session_5h_five_hour").collect();
+                        inner.emit(Event::NearLimit { provider: id, windows });
                     }
                 }
                 let again = {
@@ -325,21 +338,21 @@ fn reading(scenario: Scenario, id: ProviderId) -> Reading {
     }
 }
 
-fn build_report(s: &State, now: SystemTime) -> UsageReport {
+fn build_report(s: &State, now: SystemTime, include_disabled: bool) -> UsageReport {
     let providers: Vec<Provider> = s
         .prefs
         .order
         .iter()
         .copied()
-        .filter(|id| s.prefs.is_enabled(*id))
-        .map(|id| build_provider(s, id, now))
+        .filter(|id| include_disabled || s.prefs.is_enabled(*id))
+        .map(|id| Provider { enabled: s.prefs.is_enabled(id), ..build_provider(s, id, now) })
         .collect();
     let first_launch = s.fetched.iter().all(Option::is_none);
     UsageReport {
         generated_at: now,
         pulse_running: true,
         stale: first_launch || providers.iter().any(|p| p.stale),
-        notice: first_launch.then(|| "Pulse hasn't saved a usage reading yet. Try again in a moment.".to_owned()),
+        notice: first_launch.then(|| "Checking usage…".to_owned()),
         providers,
         refreshing: s.refreshing,
     }
@@ -386,10 +399,10 @@ fn build_provider(s: &State, id: ProviderId, now: SystemTime) -> Provider {
                 reset_label: match (spec.kind, resets_at) {
                     (WindowKind::Share, _) | (_, None) => None,
                     (_, Some(_)) if passed => Some("Reset since the last update".into()),
-                    (_, Some(t)) => Some(reset_label(t, now)),
+                    (_, Some(t)) => Some(time::reset_label(Some(t), now, &SystemClock)),
                 },
                 forecast_at,
-                forecast_label: forecast_at.map(|t| format!("At this rate you hit the limit {}", day_hour(t, false))),
+                forecast_label: forecast_at.and_then(|t| time::forecast_label(Some(t), now, &SystemClock)),
                 near_limit: spec.kind != WindowKind::Share && used.unwrap_or(0.0) >= 98.0,
                 share_percent: spec.share.map(|(p, _)| p),
                 share_label: spec.share.map(|(_, l)| l.into()),
@@ -400,7 +413,7 @@ fn build_provider(s: &State, id: ProviderId, now: SystemTime) -> Provider {
         Health::Ok => None,
         Health::Stale => Some(format!(
             "Stale — last updated {}{}",
-            day_hour(fetched, true),
+            time::last_updated(fetched, now, &SystemClock),
             r.detail.map(|d| format!(". {d}")).unwrap_or_default()
         )),
         _ => r.detail.map(Into::into),
@@ -424,24 +437,6 @@ fn build_provider(s: &State, id: ProviderId, now: SystemTime) -> Provider {
 
 fn shift(t: SystemTime, secs: i64) -> SystemTime {
     if secs >= 0 { t + Duration::from_secs(secs as u64) } else { t - Duration::from_secs(secs.unsigned_abs()) }
-}
-
-fn reset_label(t: SystemTime, now: SystemTime) -> String {
-    let minutes = (t.duration_since(now).unwrap_or_default().as_secs_f64() / 60.0).round().max(1.0) as u64;
-    match minutes {
-        m if m < 60 => format!("Resets in {m} min"),
-        m if m < 24 * 60 => format!("Resets in {}h {}m", m / 60, m % 60),
-        _ => format!("Resets {}", day_hour(t, true)),
-    }
-}
-
-/// "Sat 6:00 AM" (with minutes) or "Sat 6 AM", in UTC: a stand-in for the real core's local-time labels.
-fn day_hour(t: SystemTime, minutes: bool) -> String {
-    let secs = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][(secs / 86_400 % 7) as usize];
-    let (h, m) = (secs % 86_400 / 3600, secs % 3600 / 60);
-    let (h12, half) = (if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" });
-    if minutes { format!("{weekday} {h12}:{m:02} {half}") } else { format!("{weekday} {h12} {half}") }
 }
 
 #[cfg(test)]

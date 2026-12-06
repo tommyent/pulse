@@ -105,10 +105,17 @@ pub struct Window {
 }
 
 impl Window {
-    /// What "Show what's left" displays: 100 − used for limits and caps; a share always reads as used.
+    /// For drawing an arc or a bar: 0–100, used or (with "Show what's left") 100 − used; a share always reads as used.
     pub fn percent_shown(&self, remaining: bool) -> Option<f64> {
-        let used = self.percent_used?;
-        Some(if remaining && self.kind != WindowKind::Share { (100.0 - used).max(0.0) } else { used })
+        let used = self.percent_used?.clamp(0.0, 100.0);
+        Some(if remaining && self.kind != WindowKind::Share { 100.0 - used } else { used })
+    }
+
+    /// For printing: whole percents as the Mac, the alerts and `pulse usage` count them. 98.4% used is "98% used" and
+    /// so "2% left" (never 1.6 shown as 1), so the two always add up to 100.
+    pub fn whole_percent(&self, remaining: bool) -> Option<u8> {
+        let used = self.percent_used?.clamp(0.0, 100.0) as u8;
+        Some(if remaining && self.kind != WindowKind::Share { 100 - used } else { used })
     }
 }
 
@@ -126,8 +133,14 @@ pub struct Ring {
     pub inner: Option<usize>,
     /// The disc behind the logo: the fullest per-model cap left over.
     pub disc: Option<usize>,
-    /// The longest general limit (usually the week) is at or over 98%.
+    /// The longest general limit (usually the week) is at or over 98%: the tucked rail's tick turns red.
     pub longest_limit_spent: bool,
+    /// Any window of this ring's pool is at or over 98%, drawn or not (a fourth cap too): the ring's badge.
+    pub near_limit: bool,
+    /// What Narrator reads for the ring, used percentages ("Current session 14% used, resets in 3h 42m; …").
+    pub spoken_used: String,
+    /// The same with "Show what's left" on ("Current session has 86% left, …").
+    pub spoken_left: String,
 }
 
 /// One provider's card and rings.

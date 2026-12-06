@@ -1,7 +1,7 @@
 //! The boundary between the core and the UI. The UI holds an `Arc<dyn UsageService>` and nothing else from the core:
 //! `StubService` until the real one exists, then the real one, with no change on the UI side.
 
-use crate::model::{AccountPrefs, ProviderId, UsageReport};
+use crate::model::{AccountPrefs, ProviderId, UsageReport, Window};
 use std::time::SystemTime;
 
 /// How often the core refreshes by itself once started, as on the Mac.
@@ -14,11 +14,11 @@ pub enum Event {
     /// One provider's reading landed (fresh or failed) during a pass.
     ProviderUpdated(ProviderId),
     RefreshFinished,
-    /// These windows just reached 98, 99 or 100% used. Each step is announced once per reset period; the UI shows its
-    /// own alert (never a toast) naming them.
+    /// These windows just reached 98, 99 or 100% used, as they were at that moment (a later `report` may already show
+    /// them reset). Each step is announced once per reset period; the UI shows its own alert (never a toast) naming them.
     NearLimit {
         provider: ProviderId,
-        window_ids: Vec<String>,
+        windows: Vec<Window>,
     },
 }
 
@@ -34,12 +34,17 @@ pub trait UsageService: Send + Sync {
     /// or once a minute for the countdowns; labels like "Resets in 51 min" depend on `now`.
     fn report(&self, now: SystemTime) -> UsageReport;
 
-    /// Starts a pass at once (the Refresh button), or marks one to follow the pass already running. Never blocks.
+    /// The same with the providers switched off too (each with `enabled: false`), for Settings → Accounts.
+    fn report_all(&self, now: SystemTime) -> UsageReport;
+
+    /// The Refresh button, and only that: it also lets Antigravity run again after a sign-out or failed runs paused it.
+    /// Starts a pass at once, or marks one to follow the pass already running. Never blocks.
     fn refresh(&self);
 
     fn prefs(&self) -> AccountPrefs;
 
-    /// Saves Settings → Accounts. A newly enabled provider is fetched in the next pass; `refresh` to fetch it now.
+    /// Saves Settings → Accounts. A newly enabled provider is fetched at once by an ordinary pass (not `refresh`, which
+    /// would also wake a paused Antigravity).
     fn set_prefs(&self, prefs: AccountPrefs);
 
     /// Replaces the listener. One listener; the UI fans out itself.

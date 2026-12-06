@@ -10,7 +10,7 @@ pub fn age_label(seconds: u64) -> String {
     let span = if minutes < 60 {
         format!("{minutes} min")
     } else if days < 1 {
-        if minutes % 60 == 0 { format!("{hours} hr") } else { format!("{hours} hr {} min", minutes % 60) }
+        if minutes.is_multiple_of(60) { format!("{hours} hr") } else { format!("{hours} hr {} min", minutes % 60) }
     } else {
         let plural = if days == 1 { "" } else { "s" };
         if hours % 24 == 0 { format!("{days} day{plural}") } else { format!("{days} day{plural} {} hr", hours % 24) }

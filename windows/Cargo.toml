@@ -2,11 +2,11 @@
 # A new crate adds its own folder name here, in the same commit that creates it (a member without a Cargo.toml
 # breaks every build in the workspace).
 [workspace]
-members = ["core", "app"]
+members = ["core", "app", "cli"]
 resolver = "3"
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MIT"

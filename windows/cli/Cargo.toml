@@ -1,0 +1,14 @@
+[package]
+name = "pulse-cli"
+description = "pulse usage: Pulse's saved usage, forecasts and sign-in health for scripts and coding agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pulse"
+path = "src/main.rs"
+
+[dependencies]
+pulse-core = { path = "../core" }
