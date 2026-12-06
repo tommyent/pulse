@@ -333,7 +333,8 @@ fn settings_button(ui: &mut egui::Ui) -> egui::Response {
 }
 
 fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatch: &Dispatch) {
-    let (response, _) = egui::containers::menu::MenuButton::from_button(command_icon()).ui(ui, |ui| {
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let (response, menu) = egui::containers::menu::MenuButton::from_button(command_icon()).ui(ui, |ui| {
         ui.checkbox(&mut dock.show, "Show rings on desktop");
         ui.add_enabled_ui(dock.show, |ui| ui.checkbox(&mut dock.tucked, "Minimize rings to edge"));
         if ui.button("About Pulse").clicked() {
@@ -344,10 +345,21 @@ fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatc
             dispatch.send(Action::Quit);
         }
     });
+    if escape && menu.is_some() {
+        response.request_focus();
+    }
     for x in [-5.0, 0.0, 5.0] {
         ui.painter().circle_filled(response.rect.center() + vec2(x, 0.0), 1.5, ui.visuals().text_color());
     }
     name_command(ui, response, "More");
+}
+
+#[cfg(any(windows, test))]
+fn set_reduced_motion(ctx: &egui::Context, reduced: bool) {
+    if (ctx.global_style().animation_time == 0.0) != reduced {
+        let duration = if reduced { 0.0 } else { egui::Style::default().animation_time };
+        ctx.all_styles_mut(|style| style.animation_time = duration);
+    }
 }
 
 impl eframe::App for Pulse {
@@ -359,6 +371,7 @@ impl eframe::App for Pulse {
         self.repaint_children |= request_pending_layout(ctx);
         #[cfg(windows)]
         {
+            set_reduced_motion(ctx, platform::reduced_motion());
             let light = platform::taskbar_light();
             if light != self.tray_light
                 && let Ok(icon) = tray_icon(light)
@@ -613,6 +626,28 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_snaps_widget_transitions_in_both_themes() {
+        let ctx = egui::Context::default();
+        let normal = ctx.global_style().animation_time;
+        set_reduced_motion(&ctx, true);
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_theme(theme);
+            let id = egui::Id::unique(("motion", theme == egui::Theme::Dark));
+            ctx.run_ui(Default::default(), |ui| {
+                assert_eq!(ui.style().animation_time, 0.0);
+                assert_eq!(ctx.animate_bool(id, false), 0.0);
+                assert_eq!(ctx.animate_bool(id, true), 1.0);
+            })
+            .textures_delta
+            .clear();
+        }
+        set_reduced_motion(&ctx, false);
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            assert_eq!(ctx.style_of(theme).animation_time, normal);
+        }
+    }
+
+    #[test]
     fn more_menu_can_be_opened_and_operated_by_keyboard() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -629,6 +664,10 @@ mod tests {
         let tab = || key(egui::Key::Tab, egui::Modifiers::NONE);
         let enter = || key(egui::Key::Enter, egui::Modifiers::NONE);
         assert_eq!(focused(&render(tab())), Some("More"));
+        render(enter());
+        render(tab());
+        render(key(egui::Key::Escape, egui::Modifiers::NONE));
+        assert_eq!(focused(&render(Default::default())), Some("More"));
         render(enter());
         let mut reached = std::collections::HashSet::new();
         for _ in 0..20 {

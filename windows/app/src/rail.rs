@@ -136,6 +136,7 @@ pub struct Rail {
     last_frame: Option<Rect>,
     window_frame: Option<Rect>,
     selected: Option<SelectedCard>,
+    hover_px: Option<Pos2>,
     hover_since: Option<f64>,
 }
 
@@ -154,6 +155,7 @@ impl Rail {
             last_frame: None,
             window_frame: None,
             selected: None,
+            hover_px: None,
             hover_since: None,
         }
     }
@@ -170,6 +172,7 @@ impl Rail {
 
     pub fn hide(&mut self) {
         self.selected = None;
+        self.hover_px = None;
         self.hover_since = None;
         self.press = None;
         self.glide = None;
@@ -225,11 +228,13 @@ impl Rail {
         let pixel = |p: Pos2| pos2(p.x * scale, p.y * scale);
         let fallback = pixel(frame.center());
         let home = monitor_at(screens, self.dock.monitor.unwrap_or(fallback))?;
-        let hover = ctx.input(|i| {
-            i.pointer
-                .hover_pos()
-                .is_some_and(|p| self.last_frame.unwrap_or(frame).contains(frame.min + (p - actual.min)))
-        });
+        let pointer_present = ctx.input(|i| i.pointer.hover_pos().is_some());
+        let global = pointer.map(|p| pixel(frame.min + (p - actual.min)));
+        #[cfg(all(windows, not(test)))]
+        let global = if pointer_present || down || released { crate::platform::cursor().or(global) } else { global };
+        // A native resize can redraw with the previous window-local pointer position.
+        self.hover_px = if pointer_present { global.or(self.hover_px) } else { None };
+        let hover = self.hover_px.is_some_and(|p| (self.last_frame.unwrap_or(frame) * scale).contains(p));
         let mut peeking = false;
         if self.dock.tucked && self.dock.peek && hover {
             let elapsed = time - *self.hover_since.get_or_insert(time);
@@ -244,9 +249,6 @@ impl Rail {
             (!self.dock.tucked || peeking || self.selected.is_some())
                 && (hover || self.press.is_some() || self.selected.is_some()),
         );
-        let global = pointer.map(|p| pixel(frame.min + (p - actual.min)));
-        #[cfg(all(windows, not(test)))]
-        let global = if pressed || down || released { crate::platform::cursor().or(global) } else { global };
         if pressed
             && hover
             && let Some(point) = global
@@ -297,8 +299,6 @@ impl Rail {
             return None;
         }
         let duration = ui.style().animation_time;
-        #[cfg(windows)]
-        let duration = if crate::platform::reduced_motion() { 0.0 } else { duration };
         let animate = |key, target: bool| {
             // Measure from the toggle, even when the rail's previous frame was minutes ago.
             let progress = ctx.animate_value_with_time(ui.make_persistent_id(key), u8::from(target) as f32, duration);
@@ -337,7 +337,7 @@ impl Rail {
         let desired = Rect::from_min_size(origin, size);
         let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
-        let window = if size != target && self.press.is_none() && self.glide.is_none() {
+        let window = if size != target && !self.press.as_ref().is_some_and(|p| p.dragged) && self.glide.is_none() {
             let room = self.window_frame.unwrap_or(desired).size().max(target).max(size);
             Rect::from_min_size(self.dock.origin(area, room), room)
         } else {
@@ -604,13 +604,83 @@ mod tests {
             }
             assert_eq!(widths[0], widths[39]);
             assert_eq!(widths[19], if edge.vertical() { 66.0 } else { 62.0 });
-            #[cfg(windows)]
-            if crate::platform::reduced_motion() {
-                assert_eq!(widths[1], widths[19]);
-                continue;
-            }
             assert!(widths[0] < widths[6] && widths[6] < widths[19]);
             assert!(widths[39] < widths[26] && widths[26] < widths[19]);
+        }
+    }
+
+    #[test]
+    fn click_during_expansion_opens_the_ring_on_each_edge() {
+        for edge in [dock::Edge::Left, dock::Edge::Right, dock::Edge::Top, dock::Edge::Bottom] {
+            let ctx = egui::Context::default();
+            let mut rail = Rail::new(&ctx, None, Dock { edge, ..Dock::default() });
+            let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+            pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
+            let cursor = rail.last_frame.unwrap().center();
+            let paint = |rail: &mut Rail, time, button| pointer_frame(rail, &ctx, &report, time, Some(cursor), button);
+            paint(&mut rail, 0.02, None);
+            paint(&mut rail, 0.05, None);
+            let expanded_host = rail.window_frame.unwrap();
+            assert!(rail.last_frame.unwrap().size().length() < expanded_host.size().length());
+            paint(&mut rail, 0.07, Some(true));
+            paint(&mut rail, 0.09, Some(false));
+            assert!(rail.selected.as_ref().is_some_and(|s| s.provider == ProviderId::Grok), "{edge:?}");
+            assert_eq!(rail.window_frame, Some(expanded_host));
+        }
+    }
+
+    fn pointer_frame(
+        rail: &mut Rail,
+        ctx: &egui::Context,
+        report: &UsageReport,
+        time: f64,
+        cursor: Option<Pos2>,
+        button: Option<bool>,
+    ) {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        let frame = rail.window_frame.unwrap_or(screen);
+        let mut input = RawInput {
+            time: Some(time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, frame.size())),
+            ..Default::default()
+        };
+        input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(frame);
+        if let Some(point) = cursor {
+            let pos = point - frame.min.to_vec2();
+            input.events.push(Event::PointerMoved(pos));
+            if let Some(pressed) = button {
+                input.events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+        }
+        ctx.run_ui(input, |ui| {
+            rail.show(ui, report, &[screen]);
+        })
+        .textures_delta
+        .clear();
+    }
+
+    #[test]
+    fn stationary_hover_survives_resize_without_another_pointer_event() {
+        for tucked in [false, true] {
+            let ctx = egui::Context::default();
+            let mut rail = Rail::new(&ctx, None, Dock { tucked, peek: true, ..Dock::default() });
+            let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+            pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
+            let cursor = rail.last_frame.unwrap().center();
+            pointer_frame(&mut rail, &ctx, &report, 0.1, Some(cursor), None);
+            let mut width = rail.last_frame.unwrap().width();
+            for i in 1..=90 {
+                pointer_frame(&mut rail, &ctx, &report, 0.1 + f64::from(i) / 60.0, None, None);
+                let current = rail.last_frame.unwrap().width();
+                assert!(current >= width);
+                width = current;
+            }
+            assert_eq!(width, 66.0);
         }
     }
 

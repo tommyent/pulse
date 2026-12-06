@@ -4,6 +4,9 @@ use pulse_core::{Provider, ProviderId, UsageReport, WindowKind};
 
 pub fn refresh_button(ui: &mut egui::Ui, busy: bool, button: egui::Button<'_>) -> bool {
     let response = ui.add_enabled(!busy, button);
+    if busy {
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_description("Refreshing…"));
+    }
     let c = response.rect.center();
     let ink = if busy { ui.visuals().weak_text_color() } else { ui.visuals().text_color() };
     let stroke = egui::Stroke::new(1.6, ink);
@@ -458,6 +461,7 @@ mod tests {
             let rb = r.bounds().unwrap();
             let cb = c.bounds().unwrap();
             assert_eq!(r.is_disabled(), busy);
+            assert_eq!(r.description(), busy.then_some("Refreshing…"));
             assert!(title.x1 <= rb.x0 && rb.x1 <= cb.x0 && cb.x1 <= 252.5, "{title:?} {rb:?} {cb:?}");
             assert!(rb.y0 < title.y1 && cb.y0 < title.y1);
             ((*refresh, *close, rb, cb), actions)
@@ -486,7 +490,12 @@ mod tests {
                 .nodes
                 .iter()
                 .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
-                .map(|(id, n)| (*id, n.bounds().unwrap(), n.is_disabled(), n.label().unwrap().to_owned()))
+                .map(|(id, n)| {
+                    if n.label() == Some("Refresh") {
+                        assert_eq!(n.description(), busy.then_some("Refreshing…"));
+                    }
+                    (*id, n.bounds().unwrap(), n.is_disabled(), n.label().unwrap().to_owned())
+                })
                 .collect();
             (buttons, clicked)
         };
