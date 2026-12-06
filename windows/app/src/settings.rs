@@ -13,6 +13,7 @@ pub struct Settings {
     message: String,
     fitted_content: Option<f32>,
     focus_move: Option<(ProviderId, bool)>,
+    copied_until: f64,
 }
 
 fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
@@ -139,6 +140,7 @@ impl Settings {
             message: String::new(),
             fitted_content: None,
             focus_move: None,
+            copied_until: 0.0,
         }
     }
 
@@ -326,7 +328,10 @@ impl Settings {
             }
         });
         section(ui, "Usage command", |ui| {
-            ui.label(caption(ui, "Agents run this in PowerShell to read your usage."));
+            ui.label(caption(
+                ui,
+                "Let your coding agents check plan usage. Add this to their instructions (CLAUDE.md, AGENTS.md):",
+            ));
             #[cfg(windows)]
             let command =
                 std::env::current_exe().map(|exe| powershell(&exe.with_file_name("pulse.exe").to_string_lossy()));
@@ -339,12 +344,12 @@ impl Settings {
             match command {
                 Ok(command) => {
                     ui.add_space(4.0);
-                    row(ui, 32.0, |ui| command_row(ui, &command, |text| self.copy(text)));
-                    row(ui, 28.0, |ui| {
-                        if ui.button("Copy agent instructions").clicked() {
-                            self.copy(&format!("- Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.\n  Run {command} in PowerShell (add --json for data).\n  Ask the user how they want it used before acting on what it reports."));
-                        }
-                    });
+                    let instructions = agent_instructions(&command);
+                    if let Some(result) =
+                        instructions_box(ui, &instructions, &mut self.copied_until, platform::copy_text)
+                    {
+                        self.message = result.err().map_or_else(String::new, |e| format!("Copy failed: {e}"));
+                    }
                 }
                 Err(e) => {
                     ui.label(format!("Couldn’t locate pulse.exe: {e}"));
@@ -377,66 +382,111 @@ fn powershell(path: &str) -> String {
     format!("& '{}' usage", path.replace('\'', "''"))
 }
 
-fn command_layout(ui: &Ui, command: &str, width: f32) -> std::sync::Arc<egui::Galley> {
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
+fn agent_instructions(command: &str) -> String {
+    format!(
+        "- Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.\n  Run {command} in PowerShell (add --json for data).\n  Ask the user how they want it used before acting on what it reports."
+    )
+}
+
+fn instruction_layout(ui: &Ui, text: &str, width: f32) -> std::sync::Arc<egui::Galley> {
+    let font = egui::FontId::monospace(12.0);
     let ink = ui.visuals().text_color();
     ui.fonts_mut(|fonts| {
         let mut layout = |s: &str| fonts.layout_no_wrap(s.to_owned(), font.clone(), ink);
-        let original = layout(command);
+        let original = layout(text);
         if original.size().x <= width {
             return original;
         }
         let mut lines = Vec::new();
-        let mut start = 0;
-        let mut end = 0;
-        for part in command.split_inclusive(['\\', ' ']) {
-            let previous = end;
-            end += part.len();
-            if previous > start && &command[..previous] != "& " && layout(&command[start..end]).size().x > width {
-                lines.push(&command[start..previous]);
-                start = previous;
+        let mut soft_breaks = Vec::new();
+        for paragraph in text.split('\n') {
+            let mut start = 0;
+            let mut previous = 0;
+            for end in paragraph.match_indices(['\\', ' ']).map(|(i, _)| i + 1).chain(std::iter::once(paragraph.len()))
+            {
+                if paragraph[..end].ends_with("& ") && paragraph[end..].starts_with('\'') {
+                    continue;
+                }
+                if previous > start && layout(&paragraph[start..end]).size().x > width {
+                    soft_breaks.push(lines.len());
+                    lines.push(&paragraph[start..previous]);
+                    start = previous;
+                }
+                previous = end;
             }
+            lines.push(&paragraph[start..]);
         }
-        lines.push(&command[start..]);
         let mut wrapped = layout(&lines.join("\n"));
         // The line breaks are visual. Selection, keyboard copy and UI Automation use the original characters.
         let galley = std::sync::Arc::make_mut(&mut wrapped);
         galley.job = original.job.clone();
-        for row in &mut galley.rows {
-            row.ends_with_newline = false;
+        for index in soft_breaks {
+            galley.rows[index].ends_with_newline = false;
         }
         wrapped
     })
 }
 
-fn command_row(ui: &mut Ui, command: &str, copy_text: impl FnOnce(&str)) {
-    let width = (ui.available_width() - 80.0).max(80.0);
-    let galley = command_layout(ui, command, width);
-    let mut text = command;
-    // A single directory name can exceed the field width. Let it scroll intact.
-    let field = egui::ScrollArea::horizontal()
-        .max_width(width)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .desired_rows(1)
-                    .font(egui::TextStyle::Monospace)
-                    .margin(Margin::symmetric(0, 4))
-                    .desired_width(width.max(galley.size().x))
-                    .layouter(&mut |_, _, _| galley.clone()),
-            )
-        })
-        .inner;
-    ui.ctx().accesskit_node_builder(field.id, |n| {
-        n.set_label("PowerShell usage command");
-        n.set_read_only();
+fn instructions_box(
+    ui: &mut Ui,
+    mut instructions: &str,
+    copied_until: &mut f64,
+    copy_text: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Option<std::io::Result<()>> {
+    let fill = if ui.visuals().dark_mode { Color32::from_gray(38) } else { Color32::from_gray(246) };
+    Frame::new().fill(fill).inner_margin(10).corner_radius(8).show(ui, |ui| {
+        let width = ui.available_width();
+        let galley = instruction_layout(ui, instructions, width);
+        // A single directory name can exceed the field width. Let it scroll intact.
+        let field = egui::ScrollArea::horizontal()
+            .max_width(width)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut instructions)
+                        .desired_rows(1)
+                        .font(egui::TextStyle::Monospace)
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .desired_width(width.max(galley.size().x))
+                        .layouter(&mut |_, _, _| galley.clone()),
+                )
+            })
+            .inner;
+        ui.ctx().accesskit_node_builder(field.id, |n| {
+            n.set_label("Agent instructions");
+            n.set_read_only();
+        });
+        if field.has_focus() {
+            ui.painter().rect_stroke(
+                ui.clip_rect().intersect(field.rect).expand(2.0),
+                3,
+                ui.visuals().selection.stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
     });
-    let copy = ui.button("Copy");
-    ui.ctx().accesskit_node_builder(copy.id, |n| n.set_label("Copy usage command"));
-    if copy.on_hover_text("Copy PowerShell command").clicked() {
-        copy_text(command);
+    ui.add_space(6.0);
+    let now = ui.input(|i| i.time);
+    let copied = now < *copied_until;
+    if copied {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(*copied_until - now));
     }
+    let button = ui.add(egui::Button::new(if copied { "Copied" } else { "Copy" }).min_size(vec2(62.0, 26.0)));
+    ui.ctx().accesskit_node_builder(button.id, |n| n.set_label("Copy agent instructions"));
+    ui.ctx().accesskit_node_builder(ui.make_persistent_id("copy feedback"), |n| {
+        n.set_role(Role::Status);
+        n.set_live(egui::accesskit::Live::Polite);
+        if copied {
+            n.set_label("Copied");
+        }
+    });
+    button.clicked().then(|| {
+        let result = copy_text(instructions);
+        *copied_until = if result.is_ok() { now + 2.0 } else { 0.0 };
+        ui.ctx().request_repaint();
+        result
+    })
 }
 
 #[cfg(test)]
@@ -452,48 +502,61 @@ mod tests {
     }
 
     #[test]
-    fn long_command_wraps_before_copy_and_copies_in_full() {
+    fn agent_instructions_copy_in_full_by_keyboard_and_button() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let command = powershell(r"C:\User's Apps\Windows Edition\LongUnbrokenDirectoryNameForWrapping\pulse.exe");
+        let instructions = agent_instructions(&command);
         let mut copied = String::new();
-        let mut render = |events| {
+        let mut until = 0.0;
+        let mut render = |time, events| {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(330.0, 200.0))),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(248.0, 560.0))),
+                time: Some(time),
                 events,
                 ..Default::default()
             };
-            let mut out = ctx
-                .run_ui(input, |ui| row(ui, 32.0, |ui| command_row(ui, &command, |value| copied = value.to_owned())));
+            let mut out = ctx.run_ui(input, |ui| {
+                instructions_box(ui, &instructions, &mut until, |value| {
+                    copied = value.to_owned();
+                    Ok(())
+                });
+            });
             out.textures_delta.clear();
             out
         };
-        let out = render(vec![]);
+        let out = render(0.0, vec![]);
         let tree = out.platform_output.accesskit_update.unwrap();
-        let (id, copy) = tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy usage command")).unwrap();
+        let (id, copy) = tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy agent instructions")).unwrap();
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button).count(), 1);
         let (galley, clip) = out
             .shapes
             .iter()
             .find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == command => Some((t, s.clip_rect)),
+                egui::Shape::Text(t) if t.galley.text() == instructions => Some((t, s.clip_rect)),
                 _ => None,
             })
             .unwrap();
         assert!(galley.galley.rows.len() > 1);
-        assert!(f64::from(galley.visual_bounding_rect().intersect(clip).right()) < copy.bounds().unwrap().x0);
+        assert!(f64::from(galley.visual_bounding_rect().intersect(clip).bottom()) < copy.bounds().unwrap().y0);
+        assert!(galley.galley.rows.iter().all(|row| !row.text().trim_end().ends_with('&')));
         assert!(galley.galley.rows.iter().any(|row| row.text().contains("LongUnbrokenDirectoryNameForWrapping")));
-        render(key(egui::Key::Tab, egui::Modifiers::NONE).events);
-        render(key(egui::Key::A, egui::Modifiers::COMMAND).events);
-        let copied_selection = render(vec![egui::Event::Copy]);
+        render(0.1, key(egui::Key::Tab, egui::Modifiers::NONE).events);
+        render(0.2, key(egui::Key::A, egui::Modifiers::COMMAND).events);
+        let copied_selection = render(0.3, vec![egui::Event::Copy]);
         assert!(
             copied_selection
                 .platform_output
                 .commands
                 .iter()
-                .any(|item| matches!(item, egui::OutputCommand::CopyText(s) if s == &command))
+                .any(|item| matches!(item, egui::OutputCommand::CopyText(s) if s == &instructions))
         );
-        render(vec![click(*id)]);
-        assert_eq!(copied, command);
+        render(1.0, vec![click(*id)]);
+        for (time, label) in [(1.1, "Copied"), (3.1, "Copy")] {
+            let out = render(time, vec![]);
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==label)));
+        }
+        assert_eq!(copied, instructions);
     }
 
     #[test]
@@ -502,13 +565,18 @@ mod tests {
         egui::Context::default()
             .run_ui(Default::default(), |ui| {
                 for width in [80.0, 220.0, 345.0, 1000.0] {
-                    let layout = command_layout(ui, &command, width);
+                    let layout = instruction_layout(ui, &command, width);
                     let rows: Vec<_> = layout.rows.iter().map(|row| row.text()).collect();
                     assert!(rows[0].starts_with(r"& 'C:\"));
                     assert!(rows.iter().any(|line| line.contains("pulse.exe'")));
                     assert!(rows[..rows.len() - 1].iter().all(|line| line.ends_with([' ', '\\'])));
                     assert_eq!(rows.concat(), command);
-                    assert_eq!(rows.len() == 1, width == 1000.0);
+                    if width == 80.0 {
+                        assert!(rows.len() > 1);
+                    }
+                    if width == 1000.0 {
+                        assert_eq!(rows.len(), 1);
+                    }
                 }
             })
             .textures_delta
@@ -527,6 +595,7 @@ mod tests {
             message: String::new(),
             fitted_content: None,
             focus_move: None,
+            copied_until: 0.0,
         };
         let mut dock = Dock::default();
         let mut render = |mut input: egui::RawInput| {
@@ -565,8 +634,7 @@ mod tests {
             "Show remaining usage",
             "Expand on hover",
             "App theme",
-            "PowerShell usage command",
-            "Copy usage command",
+            "Agent instructions",
             "Copy agent instructions",
             "Copy version",
         ] {
@@ -734,6 +802,7 @@ mod tests {
             message: String::new(),
             fitted_content: None,
             focus_move: None,
+            copied_until: 0.0,
         };
         let mut dock = Dock::default();
         let mut render = |events| {
