@@ -256,6 +256,15 @@ impl RunningGuard {
             Err(TryLockError::WouldBlock) => return Ok(None),
             Err(TryLockError::Error(e)) => return Err(e),
         }
+        // Holding the lock, no other Pulse writes here: a temp file of write_atomic's that's still here is from a
+        // Pulse that was ended mid-write (Task Manager, a shutdown). Seen on the Windows VM on 2026-12-06.
+        for entry in fs::read_dir(dir)?.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') && name.ends_with(".tmp") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
         write_atomic(
             &dir.join("running.json"),
             obj([("launchedAt", unix_secs(launched_at).into())]).to_pretty().as_bytes(),
@@ -398,5 +407,17 @@ pub(crate) mod tests {
         assert_eq!(running_state(&dir.0), (true, Some(launched)));
         drop(guard);
         assert_eq!(running_state(&dir.0), (false, None));
+    }
+
+    #[test]
+    fn the_next_launch_clears_a_killed_runs_temp_files() {
+        let dir = TempDir::new("run-tmp");
+        fs::write(dir.0.join(".running.json.1656-0.tmp"), "{\"launchedAt\": 1").unwrap();
+        fs::write(dir.0.join("rail.settings"), "the UI's").unwrap();
+        let _guard = RunningGuard::acquire(&dir.0, from_unix(1_800_000_000.0)).unwrap().unwrap();
+        let mut names: Vec<String> =
+            fs::read_dir(&dir.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["rail.settings", "running.json", "running.lock"]);
     }
 }
