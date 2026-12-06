@@ -1,65 +1,171 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod alert;
 mod dock;
+mod platform;
 mod rail;
 mod ring;
+mod settings;
+mod usage;
 
-use eframe::egui;
-use pulse_core::{Scenario, StubService, UsageService, WindowKind};
-use std::sync::{Arc, Mutex};
+use eframe::egui::{self, Rect, ViewportCommand as Cmd, ViewportId as Id, pos2, vec2};
+use pulse_core::{Event, Scenario, StubService, UsageService};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
-use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{
+    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    menu::{Menu, MenuEvent, MenuItem},
+};
 
 const ICON: &[u8] = include_bytes!("../../../docs/brand/pulse-icon.png");
 
+fn overlay(title: &str) -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_decorations(false)
+        .with_taskbar(false)
+        .with_resizable(false)
+        .with_active(false)
+        .with_has_shadow(false)
+}
+
+fn wake_root(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pending root layout"), true));
+    ctx.request_repaint_of(Id::ROOT);
+}
+
+fn request_pending_layout(ctx: &egui::Context) {
+    if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("pending root layout"))).is_some() {
+        // A hidden root gets a logic pass first. Ask for a full pass once the backend has the command.
+        ctx.send_viewport_cmd_to(Id::ROOT, Cmd::RequestPaintWhileHidden);
+        ctx.request_repaint_of(Id::ROOT);
+    }
+}
+
+enum Action {
+    Usage(Option<Rect>),
+    Settings,
+    CloseSettings,
+    Limit(pulse_core::ProviderId, Vec<pulse_core::Window>),
+    Quit,
+}
+
+#[derive(Clone)]
+struct Dispatch {
+    sender: mpsc::Sender<Action>,
+    ctx: egui::Context,
+}
+impl Dispatch {
+    fn send(&self, action: Action) {
+        if self.sender.send(action).is_ok() {
+            wake_root(&self.ctx);
+        }
+    }
+}
+
+fn tray_icon(light: bool) -> Result<tray_icon::Icon, tray_icon::BadIcon> {
+    let mut ico =
+        eframe::icon_data::from_png_bytes(include_bytes!("../assets/pulse-tray.png")).expect("bundled tray artwork");
+    for pixel in ico.rgba.as_chunks_mut::<4>().0 {
+        pixel[..3].fill(if light { 24 } else { 255 });
+    }
+    tray_icon::Icon::from_rgba(ico.rgba, ico.width, ico.height)
+}
+
 fn main() -> eframe::Result {
-    let icon = eframe::icon_data::from_png_bytes(ICON).expect("bundled Pulse icon");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([400.0, 540.0])
+            .with_title("Pulse usage")
+            .with_taskbar(false)
+            .with_inner_size([380.0, 520.0])
             .with_min_inner_size([280.0, 220.0])
-            .with_icon(icon.clone()),
+            .with_icon(eframe::icon_data::from_png_bytes(ICON).expect("bundled Pulse icon")),
         ..Default::default()
     };
     eframe::run_native(
         "Pulse",
         options,
-        Box::new(move |cc| {
-            let tray = TrayIconBuilder::new()
-                .with_icon(tray_icon::Icon::from_rgba(icon.rgba, icon.width, icon.height)?)
-                .with_tooltip("Pulse usage")
-                .build()?;
-            let ctx = cc.egui_ctx.clone();
+        Box::new(|cc| {
+            let (sender, events) = mpsc::channel();
+            let dispatch = Dispatch { sender, ctx: cc.egui_ctx.clone() };
+            let menu = Menu::with_items(&[
+                &MenuItem::with_id("usage", "Show usage", true, None),
+                &MenuItem::with_id("settings", "Settings…", true, None),
+                &MenuItem::with_id("quit", "Quit Pulse", true, None),
+            ])?;
+            let builder = TrayIconBuilder::new()
+                .with_menu(Box::new(menu))
+                .with_menu_on_left_click(false)
+                .with_menu_on_right_click(true)
+                .with_tooltip("Pulse usage");
+            #[cfg(windows)]
+            let light = platform::taskbar_light();
+            #[cfg(windows)]
+            let tray = builder.with_icon(tray_icon(light)?).build()?;
+            #[cfg(not(windows))]
+            let tray = builder.with_icon_templated(tray_icon(false)?).build()?;
+            #[cfg(windows)]
+            platform::watch_taskbar_theme(tray.window_handle().cast(), &cc.egui_ctx);
+            let d = dispatch.clone();
             TrayIconEvent::set_event_handler(Some(move |event| {
-                if matches!(
-                    event,
-                    TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }
-                ) {
-                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    rect,
+                    position,
+                    ..
+                } = event
+                {
+                    let origin = if rect.size.width == 0 || rect.size.height == 0 { position } else { rect.position };
+                    let icon = Rect::from_min_size(
+                        pos2(origin.x as f32, origin.y as f32),
+                        vec2(rect.size.width as f32, rect.size.height as f32),
+                    );
+                    d.send(Action::Usage(Some(icon)));
                 }
             }));
+            let d = dispatch.clone();
+            MenuEvent::set_event_handler(Some(Arc::new(move |event| match event.id.as_ref() {
+                "usage" => d.send(Action::Usage(None)),
+                "settings" => d.send(Action::Settings),
+                "quit" => d.send(Action::Quit),
+                _ => {}
+            })));
             let scenario = std::env::var("PULSE_STUB")
                 .ok()
                 .and_then(|name| Scenario::from_name(&name))
                 .unwrap_or(Scenario::Typical);
             let service: Arc<dyn UsageService> = Arc::new(StubService::new(scenario, Duration::from_secs(1)));
-            let ctx = cc.egui_ctx.clone();
-            service.set_listener(Box::new(move |_| {
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
-                ctx.request_repaint_of(rail::id());
+            let d = dispatch.clone();
+            service.set_listener(Box::new(move |event| {
+                if let Event::NearLimit { provider, windows } = event {
+                    d.send(Action::Limit(provider, windows));
+                }
+                d.ctx.request_repaint_of(Id::ROOT);
+                d.ctx.request_repaint_of(rail::id());
             }));
-            service.start();
+            let dock = dock::Dock::load();
+            cc.egui_ctx.set_theme(dock.theme);
             let monitor = cc.winit_window().and_then(|w| w.current_monitor()).map(|m| {
-                egui::pos2(
+                pos2(
                     m.position().x as f32 + m.size().width as f32 / 2.0,
                     m.position().y as f32 + m.size().height as f32 / 2.0,
                 )
             });
+            service.start();
             Ok(Box::new(Pulse {
                 service,
-                rail: Arc::new(Mutex::new(rail::Rail::new(&cc.egui_ctx, monitor, dock::Dock::load()))),
+                rail: Arc::new(Mutex::new(rail::Rail::new(&cc.egui_ctx, monitor, dock))),
                 _tray: tray,
+                #[cfg(windows)]
+                tray_light: light,
+                settings: None,
+                alert: Default::default(),
+                events,
+                dispatch,
+                about: false,
+                quitting: false,
+                tray_popup_focused: None,
             }))
         }),
     )
@@ -69,6 +175,46 @@ struct Pulse {
     service: Arc<dyn UsageService>,
     rail: Arc<Mutex<rail::Rail>>,
     _tray: TrayIcon,
+    #[cfg(windows)]
+    tray_light: bool,
+    events: mpsc::Receiver<Action>,
+    dispatch: Dispatch,
+    settings: Option<Arc<Mutex<settings::Settings>>>,
+    alert: Arc<Mutex<alert::Alert>>,
+    about: bool,
+    quitting: bool,
+    tray_popup_focused: Option<bool>,
+}
+
+fn screens(frame: &eframe::Frame) -> Vec<Rect> {
+    frame
+        .winit_window()
+        .into_iter()
+        .flat_map(|window| window.available_monitors())
+        .map(|m| {
+            let rect = Rect::from_min_size(
+                pos2(m.position().x as f32, m.position().y as f32),
+                vec2(m.size().width as f32, m.size().height as f32),
+            );
+            #[cfg(windows)]
+            let rect = dock::work_area(rect);
+            rect
+        })
+        .collect()
+}
+
+fn popup_origin(icon: Rect, size: egui::Vec2, area: Rect) -> egui::Pos2 {
+    let above = icon.top() - area.top();
+    let below = area.bottom() - icon.bottom();
+    let y = if below >= size.y || below >= above { icon.bottom() + 3.0 } else { icon.top() - size.y - 3.0 };
+    let mut p = pos2(icon.center().x - size.x / 2.0, y);
+    if icon.center().x <= area.left() {
+        p = pos2(icon.right() + 3.0, icon.center().y - size.y / 2.0);
+    }
+    if icon.center().x >= area.right() {
+        p = pos2(icon.left() - size.x - 3.0, icon.center().y - size.y / 2.0);
+    }
+    usage::clamp_origin(p, size, area)
 }
 
 impl eframe::App for Pulse {
@@ -76,120 +222,216 @@ impl eframe::App for Pulse {
         [0.0; 4]
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let mut rail = self.rail.lock().unwrap();
-        let before = rail.dock.remaining;
-        let save_error = rail.save_error.clone();
-        usage_window(ui, self.service.as_ref(), &mut rail.dock.remaining, save_error.as_deref());
-        if before != rail.dock.remaining {
-            rail.save();
-            ui.ctx().request_repaint_of(rail::id());
-        }
-        drop(rail);
-        let Some(window) = frame.winit_window().cloned() else { return };
-        let rail = self.rail.clone();
-        let service = self.service.clone();
-        let visible = !service.prefs().enabled.is_empty();
-        ui.ctx().show_viewport_deferred(rail::id(), rail::builder().with_visible(visible), move |ui, _| {
-            let screens: Vec<_> = window
-                .available_monitors()
-                .map(|m| {
-                    let origin = egui::pos2(m.position().x as f32, m.position().y as f32);
-                    let size = egui::vec2(m.size().width as f32, m.size().height as f32);
-                    let rect = egui::Rect::from_min_size(origin, size);
-                    #[cfg(windows)]
-                    let rect = dock::work_area(rect);
-                    rect
-                })
-                .collect();
-            let mut rail = rail.lock().unwrap();
-            let before = rail.dock;
-            rail.show(ui, &service.report(SystemTime::now()), &screens);
-            if rail.dock != before {
-                rail.save();
-                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        request_pending_layout(ctx);
+        #[cfg(windows)]
+        {
+            let light = platform::taskbar_light();
+            if light != self.tray_light
+                && let Ok(icon) = tray_icon(light)
+                && self._tray.set_icon(Some(icon)).is_ok()
+            {
+                self.tray_light = light;
             }
-        });
-    }
-}
-
-fn usage_window(ui: &mut egui::Ui, service: &dyn UsageService, remaining: &mut bool, save_error: Option<&str>) {
-    let report = service.report(SystemTime::now());
-    ui.ctx().request_repaint_after(Duration::from_secs(60));
-    egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(16)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.heading("Usage");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if report.refreshing {
-                    ui.spinner();
-                    ui.label("Refreshing");
-                } else if ui.button("Refresh").clicked() {
-                    service.refresh();
-                }
-            });
-        });
-        ui.checkbox(remaining, "Show what’s left");
-        if let Some(error) = save_error {
-            ui.label(error);
         }
-        if let Some(notice) = &report.notice {
-            ui.label(notice);
-        }
-        if report.providers.is_empty() {
-            ui.label("All accounts disabled");
-        }
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for provider in &report.providers {
-                ui.add_space(8.0);
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(&provider.name);
-                    if let Some(plan) = &provider.plan {
-                        ui.weak(plan);
+        for event in self.events.try_iter() {
+            match event {
+                Action::Usage(anchor) => {
+                    if let Some(icon) = anchor
+                        && let Some(area) = dock::monitor_at(&screens(frame), icon.center())
+                    {
+                        let scale = ctx.pixels_per_point();
+                        let size =
+                            ctx.input(|i| i.viewport().outer_rect.map(|r| r.size())).unwrap_or(vec2(380.0, 520.0));
+                        let p = popup_origin(dock::logical_rect(icon, scale), size, dock::logical_rect(area, scale));
+                        ctx.send_viewport_cmd(Cmd::OuterPosition(p));
                     }
-                    if let Some(age) = &provider.age_label {
-                        ui.weak(age);
+                    self.tray_popup_focused = Some(false);
+                    ctx.send_viewport_cmd(Cmd::Visible(true));
+                    ctx.send_viewport_cmd(Cmd::Minimized(false));
+                    ctx.send_viewport_cmd(Cmd::Focus);
+                }
+                Action::Settings => {
+                    self.settings.get_or_insert_with(|| Arc::new(Mutex::new(settings::Settings::new())));
+                    ctx.send_viewport_cmd_to(Id::from_hash_of("settings"), Cmd::Focus);
+                }
+                Action::CloseSettings => {
+                    self.settings = None;
+                }
+                Action::Limit(id, windows) => {
+                    self.alert.lock().unwrap().merge(id, windows);
+                    ctx.request_repaint_of(Id::from_hash_of("limit alert"));
+                }
+                Action::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(Cmd::Close);
+                }
+            }
+        }
+        if !self.quitting && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(Cmd::CancelClose);
+            ctx.send_viewport_cmd(Cmd::Visible(false));
+            self.tray_popup_focused = None;
+        }
+        if let Some(was_focused) = &mut self.tray_popup_focused {
+            match ctx.input(|i| i.viewport().focused) {
+                Some(true) => *was_focused = true,
+                Some(false) if *was_focused => {
+                    ctx.send_viewport_cmd(Cmd::Visible(false));
+                    self.tray_popup_focused = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let report = self.service.report(SystemTime::now());
+        let mut rail = self.rail.lock().unwrap();
+        let before = rail.dock;
+        egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(ui, |ui| {
+            ui.heading("Usage");
+            ui.horizontal(|ui| {
+                if usage::refresh_button(ui, report.refreshing) {
+                    self.service.refresh();
+                }
+                if ui.button("Settings…").clicked() {
+                    self.dispatch.send(Action::Settings);
+                }
+                ui.menu_button("More", |ui| {
+                    ui.checkbox(&mut rail.dock.show, "Show rings on desktop");
+                    ui.add_enabled_ui(rail.dock.show, |ui| {
+                        ui.checkbox(&mut rail.dock.tucked, "Minimize rings to edge")
+                    });
+                    if ui.button("About Pulse").clicked() {
+                        self.about = true;
+                        ui.close();
+                    }
+                    if ui.button("Quit Pulse").clicked() {
+                        self.dispatch.send(Action::Quit);
                     }
                 });
-                if let Some(message) = &provider.health_message {
-                    ui.label(message);
-                }
-                for window in &provider.windows {
-                    ui.add_space(4.0);
-                    ui.label(&window.label);
-                    if window.kind == WindowKind::Share {
-                        ui.small(window.share_label.as_deref().unwrap_or("Unavailable"));
-                    } else if let Some(shown) = window.percent_shown(*remaining) {
-                        let pool = provider.rings.iter().find(|r| r.pool == window.pool).map_or(0, |r| r.color_index);
-                        let fill = if window.near_limit {
-                            ui.visuals().error_fg_color
-                        } else {
-                            ring::accent(provider.id, pool)
-                        };
-                        ui.add(egui::ProgressBar::new((shown / 100.0) as f32).desired_height(6.0).fill(fill));
-                        ui.small(if *remaining {
-                            format!("{}% left", shown.ceil())
-                        } else {
-                            format!("{}% used", shown.floor())
-                        });
-                    } else {
-                        ui.small("—");
-                    }
-                    if let Some(reset) = &window.reset_label {
-                        ui.small(reset);
-                    }
-                    if let Some(forecast) = &window.forecast_label {
-                        ui.small(forecast);
-                    }
-                }
+            });
+            if let Some(error) = &rail.save_error {
+                ui.label(error);
             }
+            usage::overview(ui, &report, rail.dock.remaining);
         });
-    });
+        if self.about {
+            egui::Window::new("About Pulse").open(&mut self.about).show(&ctx, |ui| {
+                ui.label(concat!("Pulse ", env!("CARGO_PKG_VERSION")));
+            });
+        }
+        if rail.dock != before {
+            rail.save();
+            ctx.request_repaint_of(rail::id());
+        }
+        let visible = rail.dock.show && !report.providers.is_empty();
+        let topmost = rail.dock.topmost;
+        if !visible {
+            rail.hide();
+        }
+        drop(rail);
+        let screens = screens(frame);
+        if visible {
+            let rail = self.rail.clone();
+            let service = self.service.clone();
+            let areas = screens.clone();
+            let level = if topmost { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+            ctx.show_viewport_deferred(rail::id(), rail::builder().with_window_level(level), move |ui, _| {
+                let mut rail = rail.lock().unwrap();
+                let before = rail.dock;
+                if rail.show(ui, &service.report(SystemTime::now()), &areas) {
+                    service.refresh();
+                }
+                if rail.dock != before {
+                    rail.save();
+                    wake_root(ui.ctx());
+                }
+            });
+        }
+        if let Some(settings) = self.settings.clone() {
+            let service = self.service.clone();
+            let rail = self.rail.clone();
+            let d = self.dispatch.clone();
+            ctx.show_viewport_deferred(
+                Id::from_hash_of("settings"),
+                egui::ViewportBuilder::default().with_title("Pulse Settings").with_inner_size([410.0, 580.0]),
+                move |ui, _| {
+                    if ui.ctx().input(|i| i.viewport().close_requested()) {
+                        d.send(Action::CloseSettings);
+                        return;
+                    }
+                    let mut rail = rail.lock().unwrap();
+                    let before = rail.dock;
+                    settings.lock().unwrap().draw(ui, service.as_ref(), &mut rail.dock);
+                    if before != rail.dock {
+                        rail.save();
+                        wake_root(ui.ctx());
+                        ui.ctx().request_repaint_of(rail::id());
+                    }
+                },
+            );
+        }
+        if self.alert.lock().unwrap().is_open() {
+            let size = vec2(360.0, 240.0);
+            let mut builder = overlay("Pulse limit alert").with_inner_size(size).with_always_on_top();
+            if let Some(area) = dock::monitor_at(
+                &screens,
+                ctx.input(|i| i.viewport().inner_rect.map_or(egui::Pos2::ZERO, |r| r.center()))
+                    * ctx.pixels_per_point(),
+            ) {
+                builder = builder.with_position(dock::logical_rect(area, ctx.pixels_per_point()).center() - size / 2.0);
+            }
+            let alert = self.alert.clone();
+            let rail = self.rail.clone();
+            ctx.show_viewport_deferred(Id::from_hash_of("limit alert"), builder, move |ui, _| {
+                let remaining = rail.lock().unwrap().dock.remaining;
+                alert.lock().unwrap().draw(ui, remaining);
+            });
+        }
+        ctx.request_repaint_after(Duration::from_secs(60));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn click(target_node: egui::accesskit::NodeId) -> egui::Event {
+        use egui::accesskit::{Action, ActionRequest, TreeId};
+        egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        })
+    }
+
+    #[test]
+    fn hidden_root_processes_one_full_layout_request_per_wake() {
+        let ctx = egui::Context::default();
+        wake_root(&ctx);
+        let output = ctx.run_logic(&Default::default(), request_pending_layout);
+        assert!(output.viewport_commands[&Id::ROOT].iter().any(|cmd| matches!(cmd, Cmd::RequestPaintWhileHidden)));
+        let output = ctx.run_logic(&Default::default(), request_pending_layout);
+        assert!(output.viewport_commands.is_empty());
+    }
+
+    #[test]
+    fn tray_popup_fits_work_area_at_each_taskbar_edge() {
+        let area = Rect::from_min_max(pos2(-1200.0, -100.0), pos2(0.0, 800.0));
+        let size = vec2(380.0, 520.0);
+        for (center, expected) in [
+            (pos2(-40.0, 820.0), pos2(-380.0, 280.0)),
+            (pos2(-1190.0, -120.0), pos2(-1200.0, -100.0)),
+            (pos2(-1220.0, 350.0), pos2(-1200.0, 90.0)),
+            (pos2(20.0, 350.0), pos2(-380.0, 90.0)),
+        ] {
+            assert_eq!(popup_origin(Rect::from_center_size(center, vec2(16.0, 16.0)), size, area), expected);
+        }
+    }
 
     #[test]
     fn renders_each_stub_scenario() {
@@ -197,12 +439,16 @@ mod tests {
             (Scenario::Typical, "77% of this week’s usage"),
             (Scenario::Trouble, "Sign in to Claude Code, then click Refresh"),
             (Scenario::NearLimit, "Reset since the last update"),
-            (Scenario::FirstLaunch, "Pulse hasn't saved a usage reading yet. Try again in a moment."),
+            (Scenario::FirstLaunch, "Checking usage…"),
         ] {
             let service = StubService::new(scenario, Duration::ZERO);
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
-            let mut output = ctx.run_ui(Default::default(), |ui| usage_window(ui, &service, &mut false, None));
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let report = service.report(SystemTime::now());
+                usage::refresh_button(ui, report.refreshing);
+                usage::overview(ui, &report, false);
+            });
             output.textures_delta.clear(); // The headless renderer only inspects the accessibility tree.
             let tree = output.platform_output.accesskit_update.unwrap();
             let labels: Vec<_> =

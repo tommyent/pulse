@@ -3,7 +3,7 @@ use crate::ring::{Marks, Reading};
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Role, Sense, Stroke, Ui, Vec2, ViewportCommand, ViewportId, pos2, vec2,
 };
-use pulse_core::UsageReport;
+use pulse_core::{ProviderId, UsageReport};
 use std::time::Duration;
 
 pub fn id() -> ViewportId {
@@ -40,11 +40,23 @@ pub struct Rail {
     press: Option<Press>,
     glide: Option<(Pos2, f64)>,
     last_frame: Option<Rect>,
+    selected: Option<(ProviderId, Option<String>)>,
+    hover_since: Option<f64>,
 }
 
 impl Rail {
     pub fn new(ctx: &egui::Context, monitor: Option<Pos2>, dock: Dock) -> Self {
-        Self { dock, save_error: None, marks: Marks::load(ctx), monitor, press: None, glide: None, last_frame: None }
+        Self {
+            dock,
+            save_error: None,
+            marks: Marks::load(ctx),
+            monitor,
+            press: None,
+            glide: None,
+            last_frame: None,
+            selected: None,
+            hover_since: None,
+        }
     }
 
     pub fn save(&mut self) {
@@ -54,7 +66,17 @@ impl Rail {
             .map(|e| format!("Couldn’t save ring settings: {e}"));
     }
 
-    pub fn show(&mut self, ui: &mut Ui, report: &UsageReport, screens: &[Rect]) {
+    pub fn hide(&mut self) {
+        self.selected = None;
+        self.hover_since = None;
+        self.press = None;
+        self.glide = None;
+        self.last_frame = None;
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, report: &UsageReport, screens: &[Rect]) -> bool {
+        #[cfg(windows)]
+        crate::platform::nonactivating("Pulse rings");
         let ctx = ui.ctx().clone();
         let scale = ctx.pixels_per_point();
         let (frame, pointer, pressed, down, released, time) = ctx.input(|i| {
@@ -74,9 +96,20 @@ impl Rail {
         let actual = ui.max_rect();
         let pixel = |p: Pos2| pos2(p.x * scale, p.y * scale);
         let fallback = pixel(frame.center());
-        let Some(home) = monitor_at(screens, self.monitor.unwrap_or(fallback)) else { return };
+        let Some(home) = monitor_at(screens, self.monitor.unwrap_or(fallback)) else { return false };
         let hover = ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| actual.contains(p)));
-        let expanded = !self.dock.tucked && (hover || self.press.is_some());
+        let mut peeking = false;
+        if self.dock.tucked && self.dock.peek && hover {
+            let elapsed = time - *self.hover_since.get_or_insert(time);
+            peeking = elapsed >= 0.4;
+            if !peeking {
+                ctx.request_repaint_after(Duration::from_secs_f64(0.4 - elapsed));
+            }
+        } else {
+            self.hover_since = None;
+        }
+        let expanded = (!self.dock.tucked || peeking || self.selected.is_some())
+            && (hover || self.press.is_some() || self.selected.is_some());
         let global = pointer.map(|p| pixel(frame.min + (p - actual.min)));
         if pressed && let (Some(point), Some(local)) = (global, pointer) {
             self.glide = None;
@@ -112,6 +145,7 @@ impl Rail {
                     target == home,
                 );
                 self.monitor = Some(target.center());
+                self.selected = None;
                 self.glide = Some((press.last - press.offset * scale, time));
                 drop_was_drag = true;
             }
@@ -121,10 +155,10 @@ impl Rail {
         }
         let area = dock::logical_rect(monitor_at(screens, self.monitor.unwrap_or(fallback)).unwrap_or(home), scale);
         let vertical = self.dock.edge.vertical();
-        let tucked = self.dock.tucked;
+        let tucked = self.dock.tucked && !peeking && self.selected.is_none();
         let count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
         if count == 0 {
-            return;
+            return false;
         }
         let (stride, cross): (f32, f32) = match (tucked, expanded, vertical) {
             (true, _, _) => (24.0, 9.0),
@@ -143,6 +177,8 @@ impl Rail {
             .map_or_else(|| self.dock.origin(area, size), |p| pos2(p.last.x / scale, p.last.y / scale) - p.offset);
         if let Some((from, start)) = self.glide {
             let duration = ui.style().animation_time;
+            #[cfg(windows)]
+            let duration = if crate::platform::reduced_motion() { 0.0 } else { duration };
             let progress = ((time - start) as f32 / duration.max(0.001)).clamp(0.0, 1.0);
             if duration > 0.0 && progress < 1.0 {
                 origin = pos2(from.x / scale, from.y / scale).lerp(origin, 1.0 - (1.0 - progress).powi(3));
@@ -160,8 +196,9 @@ impl Rail {
         }
         self.last_frame = Some(desired);
         let bounds = Rect::from_min_size(actual.min, size);
-        ui.painter().rect_filled(bounds, if tucked { 4 } else { 18 }, Color32::from_rgb(23, 23, 27));
+        ui.painter().rect_filled(bounds, if tucked { 4 } else { 18 }, ui.visuals().panel_fill);
         let mut index = 0;
+        let mut card = None;
         for provider in &report.providers {
             for ring in &provider.rings {
                 let reading = Reading { provider, ring, remaining: self.dock.remaining };
@@ -212,7 +249,8 @@ impl Rail {
                         } else {
                             (vec2(9.0, 0.0), Align2::LEFT_CENTER)
                         };
-                        let color = if provider.stale { Color32::GRAY } else { Color32::WHITE };
+                        let color =
+                            if provider.stale { ui.visuals().weak_text_color() } else { ui.visuals().text_color() };
                         ui.painter().text(center + offset, align, reading.caption(), FontId::proportional(15.0), color);
                     }
                 }
@@ -221,14 +259,31 @@ impl Rail {
                         self.dock.tucked = false;
                         ctx.request_repaint();
                     } else {
-                        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
-                        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
+                        let key = (provider.id, ring.pool.clone());
+                        self.selected = (self.selected.as_ref() != Some(&key)).then_some(key);
+                        ctx.request_repaint();
                     }
+                }
+                if self.selected.as_ref().is_some_and(|(id, pool)| *id == provider.id && pool == &ring.pool) {
+                    card = Some((reading, desired.min + (center - bounds.min)));
                 }
                 index += 1;
             }
         }
         ctx.request_repaint_after(Duration::from_secs(60));
+        if let Some((reading, anchor)) = card {
+            let placement = crate::usage::CardPlacement { area, rail: desired, anchor, edge: self.dock.edge };
+            let (close, refresh) =
+                crate::usage::card(&ctx, reading, placement, &self.marks, report.refreshing, self.dock.topmost);
+            if close {
+                self.selected = None;
+                ctx.request_repaint();
+            }
+            refresh
+        } else {
+            self.selected = None;
+            false
+        }
     }
 }
 
@@ -255,7 +310,9 @@ mod tests {
                 ..Default::default()
             };
             input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(frame);
-            let mut output = ctx.run_ui(input, |ui| rail.show(ui, &report, &[screen]));
+            let mut output = ctx.run_ui(input, |ui| {
+                rail.show(ui, &report, &[screen]);
+            });
             output.textures_delta.clear();
             frame = rail.last_frame.unwrap();
             time += 0.25;
@@ -280,6 +337,12 @@ mod tests {
         assert!(tucked.width() < compact.width());
         assert_eq!(tucked.right(), screen.right());
         let tick = pos2(tucked.width() / 2.0, 16.0);
+        rail.dock.peek = true;
+        assert_eq!(paint(&mut rail, vec![Event::PointerMoved(tick)]).width(), tucked.width());
+        paint(&mut rail, vec![]);
+        assert!(paint(&mut rail, vec![]).width() > compact.width());
+        assert!(rail.dock.tucked);
+        assert_eq!(paint(&mut rail, vec![Event::PointerGone]).width(), tucked.width());
         paint(&mut rail, vec![Event::PointerMoved(tick), button(tick, true)]);
         paint(&mut rail, vec![button(tick, false)]);
         assert!(!rail.dock.tucked);

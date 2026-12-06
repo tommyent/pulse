@@ -37,11 +37,13 @@ impl Marks {
         }
     }
 
-    fn paint(&self, painter: &Painter, id: ProviderId, pool: Option<&str>, center: Pos2, size: f32) {
+    pub fn paint(&self, painter: &Painter, id: ProviderId, pool: Option<&str>, center: Pos2, size: f32, ink: Color32) {
         let draw = |texture: &TextureHandle, center, size| {
             let aspect = texture.aspect_ratio();
             let bounds = Rect::from_center_size(center, egui::vec2(size * aspect.min(1.0), size / aspect.max(1.0)));
-            painter.image(texture.id(), bounds, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
+            let tint =
+                if texture.id() == self.grok.id() || texture.id() == self.openai.id() { ink } else { Color32::WHITE };
+            painter.image(texture.id(), bounds, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), tint);
         };
         let paired =
             pool.is_some_and(|p| p.eq_ignore_ascii_case("Claude and GPT") || p.eq_ignore_ascii_case("Claude & GPT"));
@@ -73,12 +75,14 @@ impl Reading<'_> {
     }
 
     pub fn caption(&self) -> String {
-        self.percent(self.ring.outer)
-            .map_or_else(|| "—".into(), |n| format!("{}%", if self.remaining { n.ceil() } else { n.floor() }))
+        self.ring
+            .outer
+            .and_then(|i| self.provider.windows.get(i)?.whole_percent(self.remaining))
+            .map_or_else(|| "—".into(), |n| format!("{n}%"))
     }
 
     pub fn near_limit(&self) -> bool {
-        self.provider.windows.iter().any(|w| w.pool == self.ring.pool && w.near_limit)
+        self.ring.near_limit
     }
 
     pub fn color(&self) -> Color32 {
@@ -91,11 +95,8 @@ impl Reading<'_> {
             name.push_str(" · ");
             name.push_str(pool);
         }
-        let value = if self.percent(self.ring.outer).is_some() {
-            format!("{} {}", self.caption(), if self.remaining { "left" } else { "used" })
-        } else {
-            "usage unavailable".into()
-        };
+        let spoken = if self.remaining { &self.ring.spoken_left } else { &self.ring.spoken_used };
+        let value = if spoken.is_empty() { "usage unavailable" } else { spoken };
         format!(
             "{name}, {value}{}{}",
             if self.provider.stale { ", stale" } else { "" },
@@ -131,7 +132,14 @@ impl Reading<'_> {
                 face.circle_filled(end, width / 2.0, self.color());
             }
         }
-        marks.paint(&face, self.provider.id, self.ring.pool.as_deref(), center, size * 0.41);
+        marks.paint(
+            &face,
+            self.provider.id,
+            self.ring.pool.as_deref(),
+            center,
+            size * 0.41,
+            painter.ctx().global_style().visuals.text_color(),
+        );
         if self.near_limit() {
             let badge = center + Vec2::splat(size * 0.34);
             let radius = (size * 0.14).max(5.0);
@@ -163,6 +171,14 @@ mod tests {
         let provider = report.providers.iter().find(|p| p.id == ProviderId::Antigravity).unwrap();
         let ctx = egui::Context::default();
         let marks = Marks::load(&ctx);
+        for mask in [include_bytes!("../assets/grok.png").as_slice(), include_bytes!("../assets/openai.png").as_slice()]
+        {
+            let rgba = eframe::icon_data::from_png_bytes(mask).unwrap().rgba;
+            assert!(
+                rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 192).all(|p| p[..3] == [255; 3]),
+                "monochrome artwork must take its color from the surface's text color"
+            );
+        }
         for (i, ring) in provider.rings.iter().enumerate() {
             let reading = Reading { provider, ring, remaining: false };
             let mut output =

@@ -41,11 +41,24 @@ pub struct Dock {
     pub fraction: f32,
     pub tucked: bool,
     pub remaining: bool,
+    pub show: bool,
+    pub topmost: bool,
+    pub peek: bool,
+    pub theme: eframe::egui::ThemePreference,
 }
 
 impl Default for Dock {
     fn default() -> Self {
-        Self { edge: Edge::Right, fraction: 0.5, tucked: false, remaining: false }
+        Self {
+            edge: Edge::Right,
+            fraction: 0.5,
+            tucked: false,
+            remaining: false,
+            show: true,
+            topmost: true,
+            peek: false,
+            theme: Default::default(),
+        }
     }
 }
 
@@ -86,7 +99,10 @@ impl Dock {
     }
 
     pub fn encode(&self) -> String {
-        format!("{:?} {} {} {}\n", self.edge, self.fraction, self.tucked, self.remaining)
+        format!(
+            "{:?} {} {} {} {} {} {} {:?}\n",
+            self.edge, self.fraction, self.tucked, self.remaining, self.show, self.topmost, self.peek, self.theme
+        )
     }
 
     pub fn decode(text: &str) -> Option<Self> {
@@ -102,7 +118,25 @@ impl Dock {
         if !(0.0..=1.0).contains(&fraction) {
             return None;
         }
-        Some(Self { edge, fraction, tucked: fields.next()?.parse().ok()?, remaining: fields.next()?.parse().ok()? })
+        let mut dock = Self {
+            edge,
+            fraction,
+            tucked: fields.next()?.parse().ok()?,
+            remaining: fields.next()?.parse().ok()?,
+            ..Default::default()
+        };
+        if let Some(show) = fields.next() {
+            dock.show = show.parse().ok()?;
+            dock.topmost = fields.next()?.parse().ok()?;
+            dock.peek = fields.next()?.parse().ok()?;
+            dock.theme = match fields.next()? {
+                "System" => eframe::egui::ThemePreference::System,
+                "Light" => eframe::egui::ThemePreference::Light,
+                "Dark" => eframe::egui::ThemePreference::Dark,
+                _ => return None,
+            };
+        }
+        Some(dock)
     }
 }
 
@@ -188,7 +222,10 @@ mod tests {
     fn replacing_saved_preferences_restores_the_new_selection() {
         let path = std::env::current_exe().unwrap().with_extension(format!("{}.test-settings", std::process::id()));
         save(&path, Dock::default()).unwrap();
-        let changed = Dock { edge: Edge::Left, fraction: 0.75, tucked: true, remaining: true };
+        let changed = Dock { edge: Edge::Left, fraction: 0.75, tucked: true, remaining: true, ..Dock::default() };
+        assert_eq!(Dock::decode("Left 0.75 true true"), Some(changed));
+        let changed =
+            Dock { show: false, topmost: false, peek: true, theme: eframe::egui::ThemePreference::Light, ..changed };
         save(&path, changed).unwrap();
         assert_eq!(Dock::decode(&std::fs::read_to_string(&path).unwrap()), Some(changed));
         std::fs::remove_file(path).unwrap();
