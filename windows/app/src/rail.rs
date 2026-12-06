@@ -17,7 +17,9 @@ fn caption_font(ctx: &egui::Context) -> FontId {
     let Some(bytes) = file.and_then(|path| std::fs::read(path).ok()) else { return FontId::proportional(15.0) };
     let mut data = egui::FontData::from_owned(bytes);
     data.tweak.coords.push(b"wght", 600.0);
-    data.tweak.coords.push(b"opsz", 15.0);
+    data.tweak.coords.push(b"opsz", 17.0);
+    // Match the cap height of a 15-point system label in epaint's height-based font sizing.
+    data.tweak.scale = 1.025;
     let name = "Rail semibold";
     let family = egui::FontFamily::Name(name.into());
     ctx.add_font(egui::epaint::text::FontInsert::new(
@@ -287,13 +289,10 @@ impl Rail {
         let duration = ui.style().animation_time;
         #[cfg(windows)]
         let duration = if crate::platform::reduced_motion() { 0.0 } else { duration };
-        let animate = |key, target| {
-            ctx.animate_bool_with_time_and_easing(
-                ui.make_persistent_id(key),
-                target,
-                duration,
-                egui::emath::easing::cubic_in_out,
-            )
+        let animate = |key, target: bool| {
+            // Measure from the toggle, even when the rail's previous frame was minutes ago.
+            let progress = ctx.animate_value_with_time(ui.make_persistent_id(key), u8::from(target) as f32, duration);
+            egui::emath::easing::cubic_in_out(progress)
         };
         let expansion = animate("expanded rings", expanded);
         let faces = animate("visible ring faces", !tucked);
@@ -394,7 +393,7 @@ impl Rail {
                     reading.paint(&painter, &self.marks, center + offset * expansion, diameter.min(stride).min(cross));
                     if caption_fits {
                         let (offset, align) = if stacked {
-                            (vec2(0.0, if vertical { 32.0 } else { 19.0 }), Align2::CENTER_CENTER)
+                            (vec2(0.0, if vertical { 31.0 } else { 19.0 }), Align2::CENTER_CENTER)
                         } else {
                             (vec2(9.0, 0.0), Align2::LEFT_CENTER)
                         };
@@ -508,7 +507,8 @@ mod tests {
                     Some(if expanded { crate::preview::Preview::Expanded } else { crate::preview::Preview::Collapsed }),
                     &report,
                 );
-                let input = RawInput { time: Some(f64::from(step) / 60.0), ..Default::default() };
+                let time = f64::from(step) / 60.0 + if step > 0 { 60.0 } else { 0.0 };
+                let input = RawInput { time: Some(time), ..Default::default() };
                 let mut out = ctx.run_ui(input, |ui| {
                     rail.show(ui, &report, &[screen]);
                 });
@@ -675,7 +675,8 @@ mod tests {
         };
         let compact = paint(&mut rail, vec![]);
         assert_eq!(compact.right(), screen.right());
-        let expanded = paint(&mut rail, vec![Event::PointerMoved(pos2(25.0, 20.0))]);
+        paint(&mut rail, vec![Event::PointerMoved(pos2(25.0, 20.0))]);
+        let expanded = paint(&mut rail, vec![]);
         assert!(expanded.width() > compact.width() && expanded.height() > compact.height());
         let press = pos2(38.0, 40.0);
         paint(&mut rail, vec![Event::PointerMoved(press), button(press, true)]);
@@ -689,9 +690,11 @@ mod tests {
         rail.dock.peek = true;
         assert_eq!(paint(&mut rail, vec![Event::PointerMoved(tick)]).width(), tucked.width());
         paint(&mut rail, vec![]);
+        paint(&mut rail, vec![]);
         assert!(paint(&mut rail, vec![]).width() > compact.width());
         assert!(rail.dock.tucked);
-        assert_eq!(paint(&mut rail, vec![Event::PointerGone]).width(), tucked.width());
+        paint(&mut rail, vec![Event::PointerGone]);
+        assert_eq!(paint(&mut rail, vec![]).width(), tucked.width());
         paint(&mut rail, vec![Event::PointerMoved(tick), button(tick, true)]);
         paint(&mut rail, vec![button(tick, false)]);
         assert!(!rail.dock.tucked);
