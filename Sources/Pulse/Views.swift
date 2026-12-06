@@ -191,7 +191,7 @@ struct PercentText: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if beside { Text("00%").hidden() }
+            if beside { Text("00%").hiddenKeepingRoom() }
             Text(text)
         }
         .font(.system(size: 15, weight: .semibold).monospacedDigit())

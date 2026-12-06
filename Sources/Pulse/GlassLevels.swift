@@ -295,6 +295,14 @@ struct LevelPanel<S: Shape>: ViewModifier {
     }
 }
 
+extension View {
+    /// Hidden but keeping its room, and left out of the labels `WallpaperLabelContrast` backs: a hidden text still
+    /// reports its layout, so its backing showed as a ghost of the text ("00%" behind the agents ring's count).
+    func hiddenKeepingRoom() -> some View {
+        hidden().transformPreference(Text.LayoutKey.self) { $0 = [] }
+    }
+}
+
 /// Keep only the pixels immediately behind the letters within a readable brightness range.
 struct WallpaperLabelContrast: View {
     let labels: [Text.LayoutKey.AnchoredLayout]

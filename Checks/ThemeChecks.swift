@@ -32,7 +32,8 @@ enum ThemeChecks {
         checkClassicInBothModes()
         checkAgentPrompt()
         checkBarColours()
-        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Classic identical in both modes, the agent prompt, every theme's bars in the provider's colour at every finish")
+        checkHiddenLabels()
+        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Classic identical in both modes, the agent prompt, every theme's bars in the provider's colour at every finish, no backing behind a hidden label")
     }
 
     /// Settings' Copy Agent Prompt: the guide's whole path in quotes (spaces and all), the name when there is one.
@@ -166,6 +167,31 @@ enum ThemeChecks {
         } }
         assert(drawnLooks >= 100, "every theme in the modes it fits at four finishes: \(drawnLooks)")
         assert(wrong.isEmpty, "bars not in their provider's colour:\n" + wrong.joined(separator: "\n"))
+    }
+
+    /// A label that's hidden to keep its room (the "00%" beside a ring) has no backing at a wallpaper finish: behind
+    /// a one-digit count it showed as a ghost of the placeholder (pulse-13k).
+    @MainActor static func checkHiddenLabels() {
+        _ = NSApplication.shared
+        var saved = AppState.Persisted()
+        saved.glassLevel = .liquid
+        saved.wallpaperDark = "pulse"
+        let theme = PulseTheme(id: "classic-glass", file: PulseThemeFile.builtIn.first { $0.id == "classic-glass" }!.file, builtIn: true)
+        func rail<V: View>(_ label: V) -> NSBitmapImageRep {
+            drawn(label.padding(20).pulseSurface(in: Capsule())
+                .modifier(PanelLook(theme: theme, slot: .dark, saved: saved))
+                .environment(\.colorScheme, .dark), scheme: .dark)
+        }
+        // "7" leaves the right of the placeholder's room empty: there the panel is the one with no label at all
+        let seven = rail(PercentText(text: "7", beside: true))
+        let bare = rail(PercentText(text: "7", beside: true).hidden().transformPreference(Text.LayoutKey.self) { $0 = [] })
+        assert(seven.pixelsWide == bare.pixelsWide && seven.pixelsHigh == bare.pixelsHigh && seven.bitsPerPixel == 32)
+        var changed = 0
+        for y in 0 ..< seven.pixelsHigh { for x in seven.pixelsWide * 11 / 20 ..< seven.pixelsWide {
+            let at = y * seven.bytesPerRow + x * 4
+            if (0 ..< 3).contains(where: { abs(Int(seven.bitmapData![at + $0]) - Int(bare.bitmapData![at + $0])) > 8 }) { changed += 1 }
+        } }
+        assert(changed == 0, "nothing is drawn where the hidden \"00%\" keeps room beside a one-digit count: \(changed) pixels")
     }
 
     // MARK: helpers
