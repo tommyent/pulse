@@ -22,10 +22,13 @@ impl SystemFontTrial {
             return None;
         }
         let bytes = std::fs::read(path).ok()?;
-        let face = FontData::from_owned(bytes);
+        let mut face = FontData::from_owned(bytes);
         if face.variation_axes().is_empty() {
             return None;
         }
+        face.tweak.coords.push(b"wght", 400.0);
+        // One shared proportional face uses the Windows body size (14 logical pixels at 96 DPI).
+        face.tweak.coords.push(b"opsz", 10.5);
         Some(Self { face: Arc::new(face), active: false })
     }
 
@@ -110,6 +113,12 @@ mod tests {
         for flag in [None, Some("0"), Some("true"), Some(""), Some("1")] {
             let trial = SystemFontTrial::load(flag.map(OsStr::new), &path);
             assert_eq!(trial.is_some(), flag == Some("1") && path.is_file());
+            if let Some(trial) = trial {
+                assert_eq!(
+                    trial.face.tweak.coords,
+                    egui::epaint::text::VariationCoords::new([(b"wght", 400.0), (b"opsz", 10.5)])
+                );
+            }
         }
     }
 }
