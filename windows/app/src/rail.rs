@@ -284,14 +284,25 @@ impl Rail {
             self.selected = None;
             return None;
         }
-        let (stride, cross): (f32, f32) = match (tucked, expanded, vertical) {
-            (true, _, _) => (24.0, 9.0),
-            (false, false, _) => (34.0, 40.0),
-            (false, true, true) => (86.0, 66.0),
-            (false, true, false) => (104.0, 62.0),
+        let duration = ui.style().animation_time;
+        #[cfg(windows)]
+        let duration = if crate::platform::reduced_motion() { 0.0 } else { duration };
+        let animate = |key, target| {
+            ctx.animate_bool_with_time_and_easing(
+                ui.make_persistent_id(key),
+                target,
+                duration,
+                egui::emath::easing::cubic_in_out,
+            )
         };
+        let expansion = animate("expanded rings", expanded);
+        let faces = animate("visible ring faces", !tucked);
         let along = if vertical { area.height() } else { area.width() };
-        let stride = stride.min((along - 8.0).max(1.0) / count as f32);
+        let max_stride = (along - 8.0).max(1.0) / count as f32;
+        let full_stride = (if vertical { 86.0_f32 } else { 104.0 }).min(max_stride);
+        let stride =
+            egui::lerp(24.0_f32.min(max_stride)..=egui::lerp(34.0_f32.min(max_stride)..=full_stride, expansion), faces);
+        let cross = egui::lerp(9.0..=egui::lerp(40.0..=if vertical { 66.0 } else { 62.0 }, expansion), faces);
         let length = count as f32 * stride + 8.0;
         let size = if vertical { vec2(cross, length) } else { vec2(length, cross) };
         let mut origin = self
@@ -300,9 +311,6 @@ impl Rail {
             .filter(|p| p.dragged)
             .map_or_else(|| self.dock.origin(area, size), |p| pos2(p.last.x / scale, p.last.y / scale) - p.offset);
         if let Some((from, start)) = self.glide {
-            let duration = ui.style().animation_time;
-            #[cfg(windows)]
-            let duration = if crate::platform::reduced_motion() { 0.0 } else { duration };
             let progress = ((time - start) as f32 / duration.max(0.001)).clamp(0.0, 1.0);
             if duration > 0.0 && progress < 1.0 {
                 origin = pos2(from.x / scale, from.y / scale).lerp(origin, 1.0 - (1.0 - progress).powi(3));
@@ -352,7 +360,9 @@ impl Rail {
                         egui::StrokeKind::Inside,
                     );
                 }
-                if tucked && let Some(n) = reading.percent(ring.outer) {
+                if faces < 1.0
+                    && let Some(n) = reading.percent(ring.outer)
+                {
                     let axis = if vertical { Vec2::Y } else { Vec2::X };
                     let half = (2.0 + 8.0 * n / 100.0).min(stride / 2.0);
                     let tick = axis * half;
@@ -361,14 +371,16 @@ impl Rail {
                     if provider.stale {
                         painter.set_opacity(0.55);
                     }
+                    painter.multiply_opacity(1.0 - faces);
                     painter.line_segment([center - tick, center + tick], Stroke::new(3.0, color));
                     if reading.near_limit() && !ring.longest_limit_spent {
                         painter.circle_filled(center - tick - axis * 4.0, 2.0, Color32::RED);
                     }
-                } else if !tucked {
+                }
+                if faces > 0.0 {
                     // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
-                    let stacked = vertical || stride < 104.0;
-                    let caption_fits = expanded && (vertical || stride >= 42.0);
+                    let stacked = vertical || full_stride < 104.0;
+                    let caption_fits = expansion > 0.0 && (vertical || full_stride >= 42.0);
                     let offset = if !caption_fits {
                         Vec2::ZERO
                     } else if stacked {
@@ -376,14 +388,10 @@ impl Rail {
                     } else {
                         vec2(-22.0, 0.0)
                     };
-                    let diameter: f32 = if !expanded {
-                        28.0
-                    } else if !vertical && stacked {
-                        38.0
-                    } else {
-                        52.0
-                    };
-                    reading.paint(ui.painter(), &self.marks, center + offset, diameter.min(stride));
+                    let diameter = egui::lerp(28.0..=if !vertical && stacked { 38.0 } else { 52.0 }, expansion);
+                    let mut painter = ui.painter().clone();
+                    painter.multiply_opacity(faces);
+                    reading.paint(&painter, &self.marks, center + offset * expansion, diameter.min(stride).min(cross));
                     if caption_fits {
                         let (offset, align) = if stacked {
                             (vec2(0.0, if vertical { 32.0 } else { 19.0 }), Align2::CENTER_CENTER)
@@ -391,7 +399,14 @@ impl Rail {
                             (vec2(9.0, 0.0), Align2::LEFT_CENTER)
                         };
                         let color = Color32::from_white_alpha(if provider.stale { 109 } else { 217 });
-                        ui.painter().text(center + offset, align, reading.caption(), self.caption_font.clone(), color);
+                        painter.multiply_opacity(expansion);
+                        painter.text(
+                            center + offset * expansion,
+                            align,
+                            reading.caption(),
+                            self.caption_font.clone(),
+                            color,
+                        );
                     }
                 }
                 if response.clicked() && !drop_was_drag {
@@ -476,6 +491,48 @@ mod tests {
         assert!(press.velocity(1.0).x < -500.0);
         press.sample(1.3, pos2(72.0, 0.0));
         assert_eq!(press.velocity(1.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn expanding_and_collapsing_keep_each_docked_edge_fixed() {
+        use dock::Edge::*;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        for edge in [Left, Right, Top, Bottom] {
+            let ctx = egui::Context::default();
+            let mut rail = Rail::new(&ctx, None, Dock { edge, ..Dock::default() });
+            let mut widths = Vec::new();
+            for step in 0..40 {
+                let expanded = (1..20).contains(&step);
+                rail.set_preview(
+                    Some(if expanded { crate::preview::Preview::Expanded } else { crate::preview::Preview::Collapsed }),
+                    &report,
+                );
+                let input = RawInput { time: Some(f64::from(step) / 60.0), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    rail.show(ui, &report, &[screen]);
+                });
+                out.textures_delta.clear();
+                let frame = rail.last_frame.unwrap();
+                let gap = match edge {
+                    Left => frame.left() - screen.left(),
+                    Right => screen.right() - frame.right(),
+                    Top => frame.top() - screen.top(),
+                    Bottom => screen.bottom() - frame.bottom(),
+                };
+                assert!(gap.abs() < 0.001);
+                widths.push(if edge.vertical() { frame.width() } else { frame.height() });
+            }
+            assert_eq!(widths[0], widths[39]);
+            assert_eq!(widths[19], if edge.vertical() { 66.0 } else { 62.0 });
+            #[cfg(windows)]
+            if crate::platform::reduced_motion() {
+                assert_eq!(widths[1], widths[19]);
+                continue;
+            }
+            assert!(widths[0] < widths[6] && widths[6] < widths[19]);
+            assert!(widths[39] < widths[26] && widths[26] < widths[19]);
+        }
     }
 
     #[test]
