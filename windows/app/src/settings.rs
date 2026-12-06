@@ -105,7 +105,7 @@ fn caption(ui: &Ui, text: &str) -> RichText {
     RichText::new(text).size(12.0).color(ink)
 }
 
-fn switch(ui: &mut Ui, label: &str, value: &mut bool, label_clicked: bool) -> bool {
+fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked: bool) -> bool {
     let (rect, mut response) = ui.allocate_exact_size(vec2(76.0, 28.0), egui::Sense::click());
     if response.clicked() || label_clicked {
         response.request_focus();
@@ -114,7 +114,11 @@ fn switch(ui: &mut Ui, label: &str, value: &mut bool, label_clicked: bool) -> bo
     }
     response.widget_info(|| egui::WidgetInfo::selected(Role::Switch, ui.is_enabled(), *value, label));
     let dark = ui.visuals().dark_mode;
-    let accent = if dark { Color32::from_rgb(107, 196, 243) } else { Color32::from_rgb(0, 95, 184) };
+    let (accent, knob) = match (look, dark) {
+        (Look::Classic, _) => (Color32::from_rgb(0, 122, 255), Color32::WHITE),
+        (Look::Windows, true) => (Color32::from_rgb(107, 196, 243), Color32::from_gray(26)),
+        (Look::Windows, false) => (Color32::from_rgb(0, 95, 184), Color32::WHITE),
+    };
     let ink = if dark { Color32::from_gray(210) } else { Color32::from_gray(93) };
     let track = egui::Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(40.0, 20.0));
     ui.painter().rect(
@@ -128,7 +132,7 @@ fn switch(ui: &mut Ui, label: &str, value: &mut bool, label_clicked: bool) -> bo
     ui.painter().circle_filled(
         pos2(x, track.center().y),
         if response.hovered() { 7.0 } else { 6.0 },
-        if *value { if dark { Color32::from_gray(26) } else { Color32::WHITE } } else { ink },
+        if *value || look == Look::Classic { knob } else { ink },
     );
     if response.has_focus() {
         ui.painter().rect_stroke(
@@ -148,7 +152,7 @@ fn switch(ui: &mut Ui, label: &str, value: &mut bool, label_clicked: bool) -> bo
     response.changed()
 }
 
-fn toggle_row(ui: &mut Ui, label: &str, description: &str, value: &mut bool) -> bool {
+fn toggle_row(ui: &mut Ui, look: Look, label: &str, description: &str, value: &mut bool) -> bool {
     let mut changed = false;
     row(ui, if description.is_empty() { 32.0 } else { 44.0 }, |ui| {
         let text = if description.is_empty() {
@@ -161,7 +165,7 @@ fn toggle_row(ui: &mut Ui, label: &str, description: &str, value: &mut bool) -> 
             ui.label(block).rect
         };
         let clicked = ui.interact(text, ui.make_persistent_id((label, "label")), egui::Sense::CLICK).clicked();
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| changed = switch(ui, label, value, clicked));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| changed = switch(ui, look, label, value, clicked));
     });
     changed
 }
@@ -318,7 +322,7 @@ impl Settings {
                             self.focus_move = Some((id, dest == last || (up && dest > 0)));
                         }
                         let mut enabled = prefs.is_enabled(id);
-                        if switch(ui, id.display_name(), &mut enabled, clicked) {
+                        if switch(ui, dock.look, id.display_name(), &mut enabled, clicked) {
                             prefs.enabled.retain(|&p| p != id);
                             if enabled {
                                 prefs.enabled.push(id);
@@ -338,7 +342,7 @@ impl Settings {
                             let label = format!("{name} as a separate ring");
                             let changed = Frame::NONE
                                 .inner_margin(Margin { left: 44, ..Default::default() })
-                                .show(ui, |ui| toggle_row(ui, &label, "", &mut show))
+                                .show(ui, |ui| toggle_row(ui, dock.look, &label, "", &mut show))
                                 .inner;
                             if changed {
                                 let key = format!("{}.{name}", id.key());
@@ -357,13 +361,25 @@ impl Settings {
             crate::wake_root(ui.ctx());
         }
         section(ui, group, "Desktop rings", |ui| {
-            toggle_row(ui, "Show desktop rings", "", &mut dock.show);
+            toggle_row(ui, dock.look, "Show desktop rings", "", &mut dock.show);
             divider(ui);
-            toggle_row(ui, "Always on top", "", &mut dock.topmost);
+            toggle_row(ui, dock.look, "Always on top", "", &mut dock.topmost);
             divider(ui);
-            toggle_row(ui, "Show remaining usage", "Display the percentage left in each limit.", &mut dock.remaining);
+            toggle_row(
+                ui,
+                dock.look,
+                "Show remaining usage",
+                "Display the percentage left in each limit.",
+                &mut dock.remaining,
+            );
             divider(ui);
-            toggle_row(ui, "Expand on hover", "Rest the pointer on minimized rings to open them.", &mut dock.peek);
+            toggle_row(
+                ui,
+                dock.look,
+                "Expand on hover",
+                "Rest the pointer on minimized rings to open them.",
+                &mut dock.peek,
+            );
         });
         section(ui, group, "Appearance", |ui| {
             let previous = (dock.look, dock.theme);
@@ -388,7 +404,8 @@ impl Settings {
         });
         #[cfg(windows)]
         section(ui, group, "Startup", |ui| {
-            if toggle_row(ui, "Launch at login", "", &mut self.login) && crate::preview::Preview::requested().is_none()
+            if toggle_row(ui, dock.look, "Launch at login", "", &mut self.login)
+                && crate::preview::Preview::requested().is_none()
             {
                 if let Err(e) = platform::launch_at_login(self.login) {
                     self.message = format!("Couldn’t change launch at login: {e}");
@@ -895,6 +912,35 @@ mod tests {
     }
 
     #[test]
+    fn classic_switch_changes_its_paint_and_keeps_keyboard_activation() {
+        for (look, accent, knob) in [
+            (Look::Classic, Color32::from_rgb(0, 122, 255), Color32::WHITE),
+            (Look::Windows, Color32::from_rgb(107, 196, 243), Color32::from_gray(26)),
+        ] {
+            let ctx = egui::Context::default();
+            ctx.set_theme(egui::Theme::Dark);
+            ctx.enable_accesskit();
+            let mut on = false;
+            let mut render = |input| {
+                let mut out = ctx.run_ui(input, |ui| {
+                    switch(ui, look, "Expand on hover", &mut on, false);
+                });
+                out.textures_delta.clear();
+                out
+            };
+            render(Default::default());
+            render(key(egui::Key::Tab, egui::Modifiers::NONE));
+            let out = render(key(egui::Key::Space, egui::Modifiers::NONE));
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let (_, control) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Switch).unwrap();
+            assert_eq!(control.label(), Some("Expand on hover"));
+            assert_eq!(control.toggled(), Some(true.into()));
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == accent)));
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == knob)));
+        }
+    }
+
+    #[test]
     fn label_and_state_text_both_toggle_without_extra_accessible_controls() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -906,7 +952,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                toggle_row(ui, "Show rings", "Show usage on the desktop.", &mut on);
+                toggle_row(ui, Look::Windows, "Show rings", "Show usage on the desktop.", &mut on);
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
