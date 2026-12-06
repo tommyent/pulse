@@ -46,9 +46,9 @@ fn divider(ui: &mut Ui) {
     ui.painter().hline(rect.x_range(), rect.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
 }
 
-fn caption(ui: &mut Ui, text: &str) {
+fn caption(ui: &Ui, text: &str) -> RichText {
     let ink = Color32::from_gray(if ui.visuals().dark_mode { 188 } else { 96 });
-    ui.label(RichText::new(text).size(12.0).color(ink));
+    RichText::new(text).size(12.0).color(ink)
 }
 
 fn switch(ui: &mut Ui, label: &str, value: &mut bool, label_clicked: bool) -> bool {
@@ -100,12 +100,11 @@ fn toggle_row(ui: &mut Ui, label: &str, description: &str, value: &mut bool) -> 
         let text = if description.is_empty() {
             ui.label(label).rect
         } else {
-            ui.vertical(|ui| {
-                ui.label(label);
-                caption(ui, description);
-            })
-            .response
-            .rect
+            let mut block = egui::text::LayoutJob::default();
+            for text in [RichText::new(format!("{label}\n")), caption(ui, description)] {
+                text.append_to(&mut block, ui.style(), egui::FontSelection::Default, Align::Center);
+            }
+            ui.label(block).rect
         };
         let clicked = ui.interact(text, ui.make_persistent_id((label, "label")), egui::Sense::CLICK).clicked();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| changed = switch(ui, label, value, clicked));
@@ -327,6 +326,7 @@ impl Settings {
             }
         });
         section(ui, "Usage command", |ui| {
+            ui.label(caption(ui, "Agents run this in PowerShell to read your usage."));
             #[cfg(windows)]
             let command =
                 std::env::current_exe().map(|exe| powershell(&exe.with_file_name("pulse.exe").to_string_lossy()));
