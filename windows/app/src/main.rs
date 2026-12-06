@@ -317,6 +317,21 @@ fn command_icon() -> egui::Button<'static> {
     egui::Button::new("").min_size(vec2(32.0, 32.0)).corner_radius(6).frame_when_inactive(false)
 }
 
+fn about_window(ui: &egui::Ui, open: &mut bool, look: dock::Look) {
+    let window = if look == dock::Look::Classic {
+        let title = egui::RichText::new("About Pulse").color(ui.visuals().text_color());
+        egui::Window::new(title).frame(egui::Frame::window(ui.style()).fill(classic::SURFACE))
+    } else {
+        egui::Window::new("About Pulse")
+    };
+    window.open(open).show(ui.ctx(), |ui| {
+        if look == dock::Look::Classic {
+            classic::palette(ui);
+        }
+        ui.label(concat!("Pulse ", env!("CARGO_PKG_VERSION")));
+    });
+}
+
 fn name_command(ui: &egui::Ui, response: egui::Response, name: &str) -> egui::Response {
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
     response.on_hover_ui(|ui| {
@@ -426,6 +441,7 @@ impl eframe::App for Pulse {
                 }
                 Action::PreviewLook(look) => {
                     let mut rail = self.rail.lock().unwrap();
+                    self.repaint_children |= rail.dock.look != look;
                     rail.dock.look = look;
                     ctx.set_theme(rail.dock.effective_theme());
                 }
@@ -540,9 +556,7 @@ impl eframe::App for Pulse {
             self.browser.overview(ui, &report, rail.dock.remaining, &rail.marks);
         });
         if self.about {
-            egui::Window::new("About Pulse").open(&mut self.about).show(&ctx, |ui| {
-                ui.label(concat!("Pulse ", env!("CARGO_PKG_VERSION")));
-            });
+            about_window(ui, &mut self.about, rail.dock.look);
         }
         if rail.dock != before {
             rail.save();
@@ -658,6 +672,50 @@ mod tests {
 
     pub(super) fn focused(tree: &egui::accesskit::TreeUpdate) -> Option<&str> {
         tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, n)| n.label())
+    }
+
+    #[test]
+    fn about_uses_the_selected_surface_in_dark_mode() {
+        let ctx = egui::Context::default();
+        ctx.set_theme(egui::Theme::Dark);
+        let mut open = true;
+        for (i, look) in [dock::Look::Windows, dock::Look::Classic, dock::Look::Windows].into_iter().enumerate() {
+            let mut render = |time| {
+                let input = egui::RawInput { time: Some(time), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    if look == dock::Look::Classic {
+                        classic::palette(ui);
+                    }
+                    about_window(ui, &mut open, look);
+                })
+            };
+            render(i as f64).textures_delta.clear();
+            let mut out = render(i as f64 + 0.5);
+            out.textures_delta.clear();
+            let version = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == concat!("Pulse ", env!("CARGO_PKG_VERSION")) => {
+                        Some(t)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let classic = look == dock::Look::Classic;
+            assert_eq!(version.fallback_color == egui::Color32::from_gray(246), classic);
+            let is_surface = |s: &egui::Shape| {
+                matches!(s, egui::Shape::Rect(r)
+                if r.fill == classic::SURFACE && r.rect.contains_rect(version.visual_bounding_rect()))
+            };
+            assert_eq!(
+                out.shapes.iter().any(|s| match &s.shape {
+                    egui::Shape::Vec(group) => group.iter().any(is_surface),
+                    shape => is_surface(shape),
+                }),
+                classic
+            );
+        }
     }
 
     #[test]

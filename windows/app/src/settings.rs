@@ -585,7 +585,9 @@ fn version_icon(ui: &mut Ui, copied: bool) -> egui::Response {
         let front = egui::Rect::from_min_max(center + vec2(-3.0, -3.0), center + vec2(6.0, 6.5));
         ui.painter().rect_stroke(front, 1.5, stroke, egui::StrokeKind::Middle);
     }
-    button.on_hover_text(if copied { "Copied" } else { "Copy version" })
+    button.on_hover_ui(|ui| {
+        ui.label(if copied { "Copied" } else { "Copy version" });
+    })
 }
 
 fn copy_button(
@@ -646,8 +648,9 @@ mod tests {
             out.platform_output.accesskit_update.unwrap()
         };
         let tree = render(0.0, vec![]);
-        let (button, _) =
+        let (button, node) =
             tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Copy version")).unwrap();
+        assert_eq!(node.description(), None);
         render(1.0, vec![click(*button)]);
         for (time, copied) in [(1.1, true), (3.1, false)] {
             let tree = render(time, vec![]);

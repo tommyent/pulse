@@ -242,6 +242,10 @@ impl Rail {
                     target == home,
                 );
                 self.dock.monitor = Some(target.center());
+                if self.dock.tucked {
+                    self.hover_since = None;
+                    ctx.request_repaint();
+                }
                 self.selected = None;
                 self.glide = Some((press.last - press.offset * scale, time));
                 drop_was_drag = true;
@@ -672,6 +676,36 @@ mod tests {
                 assert_eq!(thickness, if edge.vertical() { 66.0 } else { 62.0 });
             }
         }
+    }
+
+    #[test]
+    fn slow_push_to_retuck_starts_a_fresh_hover_delay() {
+        let ctx = egui::Context::default();
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let mut rail = Rail::new(&ctx, None, Dock { tucked: true, peek: true, ..Dock::default() });
+        pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
+        let tick = rail.last_frame.unwrap().center();
+        pointer_frame(&mut rail, &ctx, &report, 0.1, Some(tick), None);
+        pointer_frame(&mut rail, &ctx, &report, 0.6, None, None);
+        pointer_frame(&mut rail, &ctx, &report, 0.9, None, None);
+        let peek = rail.last_frame.unwrap();
+        assert_eq!(peek.width(), 66.0);
+        let grab = peek.center();
+        pointer_frame(&mut rail, &ctx, &report, 1.0, Some(grab), Some(true));
+        for i in 1..=8 {
+            let point = grab + vec2(4.0 * i as f32, 0.0);
+            pointer_frame(&mut rail, &ctx, &report, 1.0 + f64::from(i) * 0.05, Some(point), None);
+        }
+        let edge = peek.right_center() - vec2(1.0, 0.0);
+        pointer_frame(&mut rail, &ctx, &report, 1.42, Some(edge), Some(false));
+        assert!(rail.dock.tucked);
+        for i in 1..=20 {
+            pointer_frame(&mut rail, &ctx, &report, 1.42 + f64::from(i) / 60.0, None, None);
+        }
+        assert_eq!(rail.last_frame.unwrap().width(), 9.0);
+        pointer_frame(&mut rail, &ctx, &report, 1.90, None, None);
+        pointer_frame(&mut rail, &ctx, &report, 2.15, None, None);
+        assert_eq!(rail.last_frame.unwrap().width(), peek.width());
     }
 
     #[test]
