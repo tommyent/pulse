@@ -31,7 +31,8 @@ enum ThemeChecks {
         checkMigration()
         checkClassicInBothModes()
         checkAgentPrompt()
-        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Classic identical in both modes, the agent prompt")
+        checkBarColours()
+        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Classic identical in both modes, the agent prompt, every theme's bars in the provider's colour at every finish")
     }
 
     /// Settings' Copy Agent Prompt: the guide's whole path in quotes (spaces and all), the name when there is one.
@@ -72,6 +73,99 @@ enum ThemeChecks {
         func luminance(_ c: Color.Resolved) -> Double { 0.2126 * Double(c.linearRed) + 0.7152 * Double(c.linearGreen) + 0.0722 * Double(c.linearBlue) }
         let green = luminance(CopyPromptButton.green.resolve(in: EnvironmentValues()))
         assert(1.05 / (green + 0.05) >= 4.5, "white on the copied green reads: \(1.05 / (green + 0.05)):1")
+    }
+
+    // MARK: what the panels draw
+
+    /// A view as Pulse's panels draw it: in a window that's never shown, so never key, where AppKit's controls render
+    /// (and a native ProgressView is grey). One pixel per point whatever the screen: a Retina picture's shadows and
+    /// blurs take four times as long to draw.
+    @MainActor static func drawn<V: View>(_ view: V, scheme: ColorScheme) -> NSBitmapImageRep {
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        window.contentView = host
+        for _ in 0 ..< 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)); host.layoutSubtreeIfNeeded() }
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width), pixelsHigh: Int(host.bounds.height),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        host.cacheDisplay(in: host.bounds, to: rep)
+        window.close()
+        return rep
+    }
+
+    /// Every built-in and collection theme, in each mode it fits, at Default, Liquid, Glass and Frosted: each
+    /// provider's usage bar is drawn in that provider's colour (pulse-a4i: Classic's were grey in the rail's card).
+    /// The real cards, drawn empty and at 80%: what the fuller bar adds to the picture has to be the accent.
+    @MainActor static func checkBarColours() {
+        _ = NSApplication.shared
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        var themes = PulseThemeFile.builtIn.map { PulseTheme(id: $0.id, file: $0.file, builtIn: true) }
+        for url in try! FileManager.default.contentsOfDirectory(at: repo.appending(path: "themes"), includingPropertiesForKeys: nil)
+        where url.pathExtension == "json" {
+            let id = url.deletingPathExtension().lastPathComponent
+            guard !themes.contains(where: { $0.id == id }) else { continue }
+            guard case .success(let file) = ThemeStore.decode(try! Data(contentsOf: url)) else { fatalError("themes/\(id).json is refused") }
+            themes.append(PulseTheme(id: id, file: file))
+        }
+        assert(themes.count == 25, "Pulse's own five and the collection's twenty: \(themes.count)")
+        let bars: [(id: AccountID, pool: Int)] = [(.claude, 0), (.codex, 0), (.grok, 0), (.antigravity, 0), (.antigravity, 1)]
+        let width = 320, band = 150   // a card's width and the band it's drawn in: a point belongs to one provider's card
+        // Two columns of the same cards, empty on the left and at 80% on the right.
+        func cards(_ theme: PulseTheme, _ slot: ColorScheme, _ finish: GlassLevel?) -> NSBitmapImageRep {
+            var saved = AppState.Persisted()
+            saved.glassLevel = finish
+            saved.wallpaperDark = "pulse"; saved.wallpaperLight = "pulse"   // Pulse's own pictures: the same on every Mac
+            return drawn(HStack(spacing: 0) {
+                ForEach([0.0, 80], id: \.self) { used in
+                    let windows = [UsageWindow(id: "weekly_all", label: "Weekly", percentUsed: used, resetsAt: nil)]
+                    VStack(spacing: 0) {
+                        ForEach(Array(bars.enumerated()), id: \.offset) { _, bar in
+                            UsageCard(snapshot: AccountSnapshot(id: bar.id, displayName: "Sample", planLabel: "", health: .ok,
+                                                                windows: windows, fetchedAt: .now, source: .mock),
+                                      windows: windows, pool: bar.pool, tailEdge: .top)
+                                .frame(width: CGFloat(width), height: CGFloat(band))
+                        }
+                    }
+                }
+            }
+            .environment(\.showsRemaining, false)
+            .modifier(PanelLook(theme: theme, slot: slot, saved: saved))
+            .environment(\.colorScheme, theme.file.scheme), scheme: theme.file.scheme)
+        }
+        var drawnLooks = 0, wrong: [String] = []
+        for theme in themes { for slot in [ColorScheme.dark, .light] where theme.file.appearance.fits(slot) {
+            for finish in [nil] + GlassLevel.allCases.map(Optional.some) {
+                let rep = cards(theme, slot, finish), data = rep.bitmapData!
+                assert(rep.bitsPerPixel == 32 && !rep.bitmapFormat.contains(.alphaFirst) && rep.pixelsWide == 2 * width
+                       && rep.pixelsHigh == band * bars.count, "the picture is the two columns, red first")
+                for (i, bar) in bars.enumerated() {
+                    let accent = NSColor(theme.file.look.accent(bar.id, pool: bar.pool)).usingColorSpace(rep.colorSpace)!
+                    let want = [accent.redComponent, accent.greenComponent, accent.blueComponent].map { Int(min(max($0, 0), 1) * 255) }
+                    var changed = 0, inAccent = 0   // points the fuller bar changed, and those of them in the accent
+                    for y in i * band ..< (i + 1) * band {
+                        for x in 0 ..< width {
+                            let empty = y * rep.bytesPerRow + x * 4, full = empty + width * 4
+                            let r = Int(data[full]), g = Int(data[full + 1]), b = Int(data[full + 2])
+                            guard abs(r - Int(data[empty])) > 8 || abs(g - Int(data[empty + 1])) > 8 || abs(b - Int(data[empty + 2])) > 8 else { continue }
+                            changed += 1
+                            if abs(r - want[0]) <= 20, abs(g - want[1]) <= 20, abs(b - want[2]) <= 20 { inAccent += 1 }
+                        }
+                    }
+                    // a tenth: a Groove bar's fill is shaded at its edges and throws a shadow, and the caption changes too;
+                    // a fifth of what changes is the accent itself in the most shaded one (Blueprint Vellum), four fifths
+                    // in a flat bar, none in a grey one
+                    if changed <= 400 || inAccent * 10 < changed {
+                        wrong.append("\(theme.id), \(slot == .light ? "light" : "dark"), \(finish?.name ?? "Default"): \(bar.id.rawValue)'s bar"
+                                     + " (pool \(bar.pool)): \(inAccent) of the \(changed) points a fuller bar changed are \(want)")
+                    }
+                }
+                drawnLooks += 1
+            }
+        } }
+        assert(drawnLooks >= 100, "every theme in the modes it fits at four finishes: \(drawnLooks)")
+        assert(wrong.isEmpty, "bars not in their provider's colour:\n" + wrong.joined(separator: "\n"))
     }
 
     // MARK: helpers

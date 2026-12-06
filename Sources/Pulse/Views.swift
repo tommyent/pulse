@@ -422,7 +422,6 @@ private struct UsageRows: View {
 }
 
 struct WindowRow: View {
-    @Environment(\.glassSetting) private var glass
     @Environment(\.showsRemaining) private var remaining
     @Environment(\.pulseSkin) private var skin
     let window: UsageWindow
@@ -454,8 +453,8 @@ struct WindowRow: View {
                     GrooveBar(groove: groove, value: value,
                               colour: alert ? skin.alert : dim ? tint.pulseMix(with: groove.secondBarGround.color, by: 0.5) : tint)
                         .accessibilityRepresentation { ProgressView(value: value, total: 100) }   // as Classic's bar reads
-                } else if glass != nil {
-                    // The native progress bar drops the provider's colour when the panel is inactive.
+                } else {
+                    // Drawn, never a native ProgressView: that one is grey in a window that isn't key, and Pulse's panels rarely are.
                     GeometryReader { geometry in
                         Capsule().fill(fill)
                             .frame(width: geometry.size.width * value / 100)
@@ -463,10 +462,6 @@ struct WindowRow: View {
                     .background(skin.track.color, in: Capsule())
                     .frame(height: 6)
                     .accessibilityRepresentation { ProgressView(value: value, total: 100) }
-                } else {
-                    ProgressView(value: value, total: 100)
-                        .tint(fill)
-                        .frame(height: 6)
                 }
                 HStack {
                     Text(reading.caption).font(.caption)

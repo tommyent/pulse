@@ -58,3 +58,22 @@ index 19aafbc..9779a38 100644
      var glyph: String {
          switch self {
          case .claude: "asterisk"
+diff --git a/Sources/Pulse/Views.swift b/Sources/Pulse/Views.swift
+--- a/Sources/Pulse/Views.swift
++++ b/Sources/Pulse/Views.swift
+@@ -319,9 +319,12 @@ struct WindowRow: View {
+                 .foregroundStyle(Color.primary)
+             if let p = window.percentUsed {
+                 let left = window.showsLeft(remaining)
+-                ProgressView(value: max(0, min(left ? 100 - p : p, 100)), total: 100)
+-                .tint(window.isNearLimit ? .red : tint)
+-                .frame(height: 6)
++                GeometryReader { geometry in
++                    Capsule().fill(window.isNearLimit ? Color.red : tint)
++                        .frame(width: geometry.size.width * max(0, min(left ? 100 - p : p, 100)) / 100)
++                }
++                .background(PulsePalette.track, in: Capsule())
++                .frame(height: 6)
+                 HStack {
+                     Text(left ? "\(100 - Int(p))% Left" : "\(Int(p))% Used").font(.caption)
+                         .foregroundStyle(window.isNearLimit ? Color.red : PulsePalette.secondary)
