@@ -492,7 +492,7 @@ impl eframe::App for Pulse {
                 ui.label(error);
             }
             self.alert.lock().unwrap().tray_dismiss(ui);
-            self.browser.overview(ui, &report, rail.dock.remaining);
+            self.browser.overview(ui, &report, rail.dock.remaining, &rail.marks);
         });
         if self.about {
             egui::Window::new("About Pulse").open(&mut self.about).show(&ctx, |ui| {
@@ -740,10 +740,11 @@ mod tests {
             let service = StubService::new(scenario, Duration::ZERO);
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
+            let marks = ring::Marks::load(&ctx);
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let report = service.report(SystemTime::now());
                 usage::refresh_button(ui, report.refreshing, command_icon());
-                usage::Browser::default().overview(ui, &report, false);
+                usage::Browser::default().overview(ui, &report, false, &marks);
             });
             output.textures_delta.clear(); // The headless renderer only inspects the accessibility tree.
             let tree = output.platform_output.accesskit_update.unwrap();

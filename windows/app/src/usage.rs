@@ -101,7 +101,7 @@ impl Browser {
         Some(refresh)
     }
 
-    pub fn overview(&mut self, ui: &mut egui::Ui, report: &UsageReport, remaining: bool) {
+    pub fn overview(&mut self, ui: &mut egui::Ui, report: &UsageReport, remaining: bool, marks: &ring::Marks) {
         let restore = self.return_to.take();
         if let Some(notice) = &report.notice {
             ui.label(notice);
@@ -113,24 +113,36 @@ impl Browser {
             for p in &report.providers {
                 ui.add_space(8.0);
                 ui.separator();
+                let title = format!("{} Usage", p.name);
+                let mut card_action = |button: egui::Response, r: &pulse_core::Ring| {
+                    self.focus_entry(&button);
+                    let reading = ring::Reading { provider: p, ring: r, remaining };
+                    button.ctx.accesskit_node_builder(button.id, |n| n.set_description(reading.description()));
+                    if restore.as_ref().is_some_and(|(id, pool)| *id == p.id && *pool == r.pool) {
+                        button.request_focus();
+                        button.scroll_to_me(None);
+                    }
+                    if button.clicked() {
+                        self.open(p.id, r.pool.clone());
+                        button.ctx.request_repaint();
+                    }
+                };
                 ui.horizontal_wrapped(|ui| {
-                    for r in &p.rings {
-                        let reading = ring::Reading { provider: p, ring: r, remaining };
-                        let name = reading.name();
-                        let button = ui.push_id((p.id, &r.pool), |ui| ui.button(&name)).inner;
-                        self.focus_entry(&button);
-                        ui.ctx().accesskit_node_builder(button.id, |n| {
-                            n.set_label(format!("Open {name} usage card"));
-                            n.set_description(reading.description());
-                        });
-                        if restore.as_ref().is_some_and(|(id, pool)| *id == p.id && *pool == r.pool) {
-                            button.request_focus();
-                            button.scroll_to_me(None);
-                        }
-                        if button.clicked() {
-                            self.open(p.id, r.pool.clone());
-                            ui.ctx().request_repaint();
-                        }
+                    let (icon, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
+                    marks.paint(ui.painter(), p.id, None, icon.center(), 16.0, ui.visuals().text_color());
+                    let target = p.rings.iter().find(|r| r.pool.is_none());
+                    let sense = if target.is_some() { egui::Sense::click() } else { egui::Sense::hover() };
+                    let text = egui::RichText::new(&title).size(16.0).strong();
+                    let heading =
+                        ui.push_id(p.id, |ui| ui.add(egui::Label::new(text).sense(sense).selectable(false))).inner;
+                    ui.ctx().accesskit_node_builder(heading.id, |n| {
+                        n.set_role(egui::Role::Heading);
+                        n.set_level(2);
+                        n.set_label(&title);
+                        n.clear_value();
+                    });
+                    if let Some(r) = target {
+                        card_action(heading.on_hover_text("Open usage card"), r);
                     }
                     if let Some(plan) = &p.plan {
                         ui.weak(plan);
@@ -139,6 +151,18 @@ impl Browser {
                         ui.weak(age);
                     }
                 });
+                if p.rings.iter().any(|r| r.pool.is_some()) {
+                    ui.horizontal_wrapped(|ui| {
+                        for r in &p.rings {
+                            if let Some(pool) = &r.pool {
+                                let button = ui.push_id((p.id, pool), |ui| ui.link(pool)).inner;
+                                ui.ctx()
+                                    .accesskit_node_builder(button.id, |n| n.set_label(format!("{title} · {pool}")));
+                                card_action(button, r);
+                            }
+                        }
+                    });
+                }
                 rows(ui, p, None, remaining);
             }
             crate::scroll_to_keyboard_focus(ui);
@@ -297,9 +321,12 @@ fn card_contents(
             let text_width = (ui.available_width() - 2.0 * (action_size.x + ui.spacing().item_spacing.x)).max(1.0);
             ui.allocate_ui_with_layout(vec2(text_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(text_width);
-                crate::heading(ui, &reading.name());
-                let detail =
-                    [p.plan.as_deref(), p.age_label.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                crate::heading(ui, &format!("{} Usage", p.name));
+                let detail = [pool.as_deref(), p.plan.as_deref(), p.age_label.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" · ");
                 if !detail.is_empty() {
                     ui.small(detail);
                 }
@@ -414,7 +441,7 @@ mod tests {
         let render = |busy, events| {
             let input = egui::RawInput {
                 events,
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(308.0, 480.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(252.0, 480.0))),
                 ..Default::default()
             };
             let mut actions = (false, false);
@@ -427,11 +454,11 @@ mod tests {
             let named = |s| tree.nodes.iter().find(|(_, n)| n.label() == Some(s)).unwrap();
             let (refresh, r) = named("Refresh");
             let (close, c) = named("Close");
-            let title = named(&reading.name()).1.bounds().unwrap();
+            let title = named("Antigravity Usage").1.bounds().unwrap();
             let rb = r.bounds().unwrap();
             let cb = c.bounds().unwrap();
             assert_eq!(r.is_disabled(), busy);
-            assert!(title.x1 <= rb.x0 && rb.x1 <= cb.x0 && cb.x1 <= 308.5, "{title:?} {rb:?} {cb:?}");
+            assert!(title.x1 <= rb.x0 && rb.x1 <= cb.x0 && cb.x1 <= 252.5, "{title:?} {rb:?} {cb:?}");
             assert!(rb.y0 < title.y1 && cb.y0 < title.y1);
             ((*refresh, *close, rb, cb), actions)
         };
@@ -479,14 +506,15 @@ mod tests {
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         let mut browser = Browser::default();
         browser.focus_overview();
+        let marks = ring::Marks::load(&ctx);
         let mut render = |input| {
-            let mut out = ctx.run_ui(input, |ui| browser.overview(ui, &report, true));
+            let mut out = ctx.run_ui(input, |ui| browser.overview(ui, &report, true, &marks));
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
         let before = render(egui::RawInput { focused: false, ..Default::default() });
-        let first = "Open Claude usage card";
-        let second = "Open Codex usage card";
+        let first = "Claude Usage";
+        let second = "Codex Usage";
         assert_ne!(focused(&before), Some(first));
         assert_eq!(focused(&render(Default::default())), Some(first));
         assert_eq!(focused(&render(key(egui::Key::Tab, egui::Modifiers::NONE))), Some(second));
@@ -503,7 +531,7 @@ mod tests {
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
                 if browser.selected_card(ui, &report, true, &marks).is_none() {
-                    browser.overview(ui, &report, true);
+                    browser.overview(ui, &report, true, &marks);
                 }
             });
             out.textures_delta.clear();
@@ -513,10 +541,14 @@ mod tests {
         for p in &report.providers {
             for r in &p.rings {
                 let reading = ring::Reading { provider: p, ring: r, remaining: true };
-                let name = format!("Open {} usage card", reading.name());
+                let title = format!("{} Usage", p.name);
+                assert!(tree.nodes.iter().any(|(_, n)| n.role() == egui::Role::Heading
+                    && n.level() == Some(2)
+                    && n.label() == Some(&title)));
+                let name = r.pool.as_ref().map_or_else(|| title.clone(), |pool| format!("{title} · {pool}"));
                 let node = tree.nodes.iter().find(|(_, n)| n.label() == Some(&name)).unwrap();
                 assert_eq!(node.1.description(), Some(reading.description().as_str()));
-                assert_eq!(node.1.role(), egui::accesskit::Role::Button);
+                assert!(node.1.supports_action(egui::accesskit::Action::Click));
                 for _ in 0..100 {
                     tree = render(key(egui::Key::Tab, egui::Modifiers::NONE));
                     if focused(&tree) == Some(&name) {
@@ -528,12 +560,9 @@ mod tests {
                 tree = render(Default::default());
                 assert_eq!(focused(&tree), Some("Close"));
                 assert!(
-                    tree.nodes.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Heading
-                        && n.label() == Some(reading.name().as_str()))
-                );
-                assert!(
-                    tree.nodes.iter().any(|(_, n)| n.value() == Some(reading.name().as_str())
-                        || n.label() == Some(reading.name().as_str()))
+                    tree.nodes
+                        .iter()
+                        .any(|(_, n)| n.role() == egui::accesskit::Role::Heading && n.label() == Some(title.as_str()))
                 );
                 for w in p
                     .windows
@@ -613,11 +642,12 @@ mod tests {
         for scoped in [true, false] {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
+            let marks = ring::Marks::load(&ctx);
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 if scoped {
                     rows(ui, p, Some(&p.rings[0].pool), false);
                 } else {
-                    Browser::default().overview(ui, &report, false);
+                    Browser::default().overview(ui, &report, false, &marks);
                 }
             });
             output.textures_delta.clear();
