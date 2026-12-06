@@ -2,13 +2,18 @@ use super::{DefSubclassProc, Hwnd, RemoveWindowSubclass, SetWindowSubclass, wind
 use accesskit_windows::{Adapter, HWND, LPARAM, WPARAM};
 use eframe::egui::{
     Context, Event, RawInput, ViewportId, ViewportIdMap,
-    accesskit::{ActionRequest, ActivationHandler, Live, TreeUpdate},
+    accesskit::{ActionRequest, ActivationHandler, TreeUpdate},
 };
 use std::{cell::RefCell, sync::mpsc};
 
 #[link(name = "user32")]
 unsafe extern "system" {
     fn NotifyWinEvent(event: u32, hwnd: Hwnd, object: i32, child: i32);
+}
+
+#[link(name = "uiautomationcore")]
+unsafe extern "system" {
+    fn UiaClientsAreListening() -> i32;
 }
 
 #[derive(Default)]
@@ -59,31 +64,41 @@ impl crate::accessibility::Windows for WindowAccessibility {
     }
 
     fn publish(&mut self, id: ViewportId, tree: TreeUpdate) {
-        let Some((events, first_show)) = WINDOWS.with_borrow_mut(|windows| {
+        let Some((baseline_events, events, first_show)) = WINDOWS.with_borrow_mut(|windows| {
             let window = windows.get_mut(&id)?;
-            let first_show = (!window.published).then(|| {
-                let live = tree.nodes.iter().any(|(_, n)| n.live() == Some(Live::Assertive));
-                (window.hwnd, live)
-            });
+            let first_show = (!window.published).then_some(window.hwnd);
             window.published = true;
+            let mut baseline_events = None;
+            if first_show.is_some()
+                && unsafe { UiaClientsAreListening() } != 0
+                && let Some(baseline) = crate::accessibility::before_first_announcement(&tree)
+            {
+                window.initial.0 = Some(baseline);
+                baseline_events = window.adapter.update_if_active(|| window.initial.0.take().unwrap());
+                if window.initial.0.is_some() {
+                    // A nonactivating alert can precede Narrator's first query. Initialize its UIA
+                    // root locally; only an actual WM_GETOBJECT caller needs a marshaled LRESULT.
+                    const UIA_ROOT_OBJECT_ID: isize = -25;
+                    drop(window.adapter.handle_wm_getobject(
+                        WPARAM(0),
+                        LPARAM(UIA_ROOT_OBJECT_ID),
+                        &mut window.initial,
+                    ));
+                }
+            }
             // egui sends a complete tree each pass. Keep the latest for the first WM_GETOBJECT.
             window.initial.0 = Some(tree);
             let events = window.adapter.update_if_active(|| window.initial.0.take().unwrap());
-            Some((events, first_show))
+            Some((baseline_events, events, first_show))
         }) else {
             return;
         };
         // UI Automation can synchronously re-enter window_proc during either notification.
-        if let Some(events) = events {
-            events.raise();
+        if let Some(hwnd) = first_show {
+            unsafe { NotifyWinEvent(0x8002, hwnd, -4, 0) }; // EVENT_OBJECT_SHOW, OBJID_CLIENT
         }
-        if let Some((hwnd, live)) = first_show {
-            unsafe {
-                NotifyWinEvent(0x8002, hwnd, -4, 0); // EVENT_OBJECT_SHOW, OBJID_CLIENT
-                if live {
-                    NotifyWinEvent(0x8019, hwnd, -4, 0); // EVENT_OBJECT_LIVEREGIONCHANGED
-                }
-            }
+        for events in [baseline_events, events].into_iter().flatten() {
+            events.raise();
         }
     }
 }

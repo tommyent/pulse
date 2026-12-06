@@ -44,7 +44,7 @@ fn scroll_to_keyboard_focus(ui: &egui::Ui) {
     }
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
+fn heading(ui: &mut egui::Ui, text: &str) -> egui::Id {
     let title = ui.heading(text);
     ui.ctx().accesskit_node_builder(title.id, |node| {
         node.set_role(egui::accesskit::Role::Heading);
@@ -52,6 +52,7 @@ fn heading(ui: &mut egui::Ui, text: &str) {
         node.clear_value();
         node.set_level(1);
     });
+    title.id
 }
 
 fn request_pending_layout(ctx: &egui::Context) {
@@ -212,6 +213,7 @@ fn main() -> eframe::Result {
                 about: false,
                 quitting: false,
                 tray_popup_focused: None,
+                tray_anchor: None,
             }))
         }),
     )
@@ -231,6 +233,7 @@ struct Pulse {
     about: bool,
     quitting: bool,
     tray_popup_focused: Option<bool>,
+    tray_anchor: Option<Rect>,
 }
 
 fn screens(frame: &eframe::Frame) -> Vec<Rect> {
@@ -262,6 +265,22 @@ fn popup_origin(icon: Rect, size: egui::Vec2, area: Rect) -> egui::Pos2 {
         p = pos2(icon.left() - size.x - 3.0, icon.center().y - size.y / 2.0);
     }
     usage::clamp_origin(p, size, area)
+}
+
+fn restored_popup_origin(
+    anchor: &mut Option<Rect>,
+    viewport: &egui::ViewportInfo,
+    scale: f32,
+    screens: &[Rect],
+) -> Option<egui::Pos2> {
+    let icon = (*anchor)?;
+    if viewport.minimized == Some(true) {
+        return None;
+    }
+    let size = viewport.outer_rect?.size();
+    let area = dock::monitor_at(screens, icon.center())?;
+    *anchor = None;
+    Some(popup_origin(dock::logical_rect(icon, scale), size, dock::logical_rect(area, scale)))
 }
 
 fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatch: &Dispatch) {
@@ -302,19 +321,12 @@ impl eframe::App for Pulse {
                     if let Some((id, pool)) = card {
                         self.browser.open(id, pool);
                     }
-                    if let Some(icon) = anchor
-                        && let Some(area) = dock::monitor_at(&screens(frame), icon.center())
-                    {
-                        let scale = ctx.pixels_per_point();
-                        let size =
-                            ctx.input(|i| i.viewport().outer_rect.map(|r| r.size())).unwrap_or(vec2(380.0, 520.0));
-                        let p = popup_origin(dock::logical_rect(icon, scale), size, dock::logical_rect(area, scale));
-                        ctx.send_viewport_cmd(Cmd::OuterPosition(p));
-                    }
+                    self.tray_anchor = anchor;
                     self.tray_popup_focused = Some(false);
                     ctx.send_viewport_cmd(Cmd::Visible(true));
                     ctx.send_viewport_cmd(Cmd::Minimized(false));
                     ctx.send_viewport_cmd(Cmd::Focus);
+                    ctx.request_repaint();
                 }
                 Action::Settings => {
                     self.settings.get_or_insert_with(|| Arc::new(Mutex::new(settings::Settings::new())));
@@ -337,6 +349,7 @@ impl eframe::App for Pulse {
             ctx.send_viewport_cmd(Cmd::CancelClose);
             ctx.send_viewport_cmd(Cmd::Visible(false));
             self.tray_popup_focused = None;
+            self.tray_anchor = None;
         }
         if let Some(was_focused) = &mut self.tray_popup_focused {
             match ctx.input(|i| i.viewport().focused) {
@@ -344,8 +357,17 @@ impl eframe::App for Pulse {
                 Some(false) if *was_focused => {
                     ctx.send_viewport_cmd(Cmd::Visible(false));
                     self.tray_popup_focused = None;
+                    self.tray_anchor = None;
                 }
                 _ => {}
+            }
+        }
+        if self.tray_anchor.is_some() {
+            let screens = screens(frame);
+            let origin = ctx
+                .input(|i| restored_popup_origin(&mut self.tray_anchor, i.viewport(), i.pixels_per_point(), &screens));
+            if let Some(p) = origin {
+                ctx.send_viewport_cmd(Cmd::OuterPosition(p));
             }
         }
     }
@@ -538,6 +560,21 @@ mod tests {
         assert!(output.viewport_commands[&Id::ROOT].iter().any(|cmd| matches!(cmd, Cmd::RequestPaintWhileHidden)));
         let output = ctx.run_logic(&Default::default(), request_pending_layout);
         assert!(output.viewport_commands.is_empty());
+    }
+
+    #[test]
+    fn tray_click_waits_for_the_restored_outer_size_then_moves_once() {
+        let screens = [Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0))];
+        let mut anchor = Some(Rect::from_center_size(pos2(1800.0, 1100.0), vec2(24.0, 24.0)));
+        let old = Rect::from_min_size(pos2(48.0, 44.0), vec2(600.0, 400.0));
+        let mut viewport = egui::ViewportInfo { minimized: Some(true), outer_rect: Some(old), ..Default::default() };
+        assert_eq!(restored_popup_origin(&mut anchor, &viewport, 1.5, &screens), None);
+        viewport.minimized = Some(false);
+        viewport.outer_rect = None;
+        assert_eq!(restored_popup_origin(&mut anchor, &viewport, 1.5, &screens), None);
+        viewport.outer_rect = Some(old);
+        assert_eq!(restored_popup_origin(&mut anchor, &viewport, 1.5, &screens), Some(pos2(680.0, 320.0)));
+        assert_eq!(restored_popup_origin(&mut anchor, &viewport, 1.5, &screens), None);
     }
 
     #[test]

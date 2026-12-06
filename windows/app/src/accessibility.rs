@@ -4,6 +4,14 @@ use eframe::egui::{
 };
 use std::sync::mpsc;
 
+// AccessKit raises LiveRegionChanged on a tree update, including a change from Off to Assertive.
+pub fn before_first_announcement(tree: &TreeUpdate) -> Option<TreeUpdate> {
+    let index = tree.nodes.iter().position(|(_, node)| node.live() == Some(egui::accesskit::Live::Assertive))?;
+    let mut baseline = tree.clone();
+    baseline.nodes[index].1.set_live(egui::accesskit::Live::Off);
+    Some(baseline)
+}
+
 pub struct Actions {
     ctx: Context,
     viewport: ViewportId,

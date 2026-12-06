@@ -57,7 +57,7 @@ impl Alert {
             beep();
         }
         egui::CentralPanel::default().show(ui, |ui| {
-            crate::heading(ui, "Usage limit alert");
+            let heading = crate::heading(ui, "Usage limit alert");
             let dismiss = self.dismiss_button(ui, "Dismiss", now);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let mut announcement = Vec::new();
@@ -76,9 +76,9 @@ impl Alert {
                         announcement.push(reset.clone());
                     }
                 }
-                ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |node| {
+                ui.ctx().accesskit_node_builder(heading, |node| {
                     node.set_live(egui::accesskit::Live::Assertive);
-                    node.set_label(announcement.join(". "));
+                    node.set_label(format!("Usage limit alert. {}", announcement.join(". ")));
                 });
             });
             if dismiss {
@@ -137,6 +137,16 @@ mod tests {
         w.percent_used = Some(98.0);
         alert.merge(ProviderId::Claude, vec![w.clone()]);
         let tree = draw(&mut alert, 0, vec![]);
+        let baseline = crate::accessibility::before_first_announcement(&tree).expect("first alert is live");
+        let live = egui::accesskit::Live::Assertive;
+        let (id, heading) = tree.nodes.iter().find(|(_, n)| n.live() == Some(live)).unwrap();
+        assert_eq!(heading.role(), egui::accesskit::Role::Heading);
+        assert!(heading.label().unwrap().contains("Claude · Current session · 98% used"));
+        assert!(heading.label().unwrap().contains(w.reset_label.as_deref().unwrap()));
+        let (_, quiet) = baseline.nodes.iter().find(|(node, _)| node == id).unwrap();
+        assert_eq!(quiet.label(), heading.label());
+        assert_eq!(quiet.live(), Some(egui::accesskit::Live::Off));
+        assert!(crate::accessibility::before_first_announcement(&baseline).is_none());
         let (button, node) = tree.nodes.iter().find(|(_, n)| n.label() == Some("Dismiss")).unwrap();
         assert!(node.is_disabled());
         w.percent_used = Some(99.0);
