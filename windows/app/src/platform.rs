@@ -1,6 +1,17 @@
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
+#[cfg(any(windows, test))]
+fn clipboard_input(text: &str) -> Vec<u8> {
+    std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn clipboard_has_utf16_signature_and_unicode_text() {
+    assert_eq!(clipboard_input("A✓"), [0xff, 0xfe, 65, 0, 0x13, 0x27]);
+}
+
 #[cfg(not(windows))]
 pub fn beep() {
     #[cfg(target_os = "macos")]
@@ -21,7 +32,7 @@ pub fn copy_text(text: &str) -> io::Result<()> {
         use std::os::windows::process::CommandExt;
         let mut command = Command::new("clip.exe");
         command.creation_flags(0x08000000);
-        (command, text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>())
+        (command, clipboard_input(text))
     };
     #[cfg(not(windows))]
     let (mut command, bytes) = (Command::new("/usr/bin/pbcopy"), text.as_bytes().to_vec());
@@ -44,6 +55,18 @@ mod win {
         ptr,
     };
     type Hwnd = *mut c_void;
+    type Subclass = unsafe extern "system" fn(Hwnd, u32, usize, isize, usize, usize) -> isize;
+    #[link(name = "comctl32")]
+    unsafe extern "system" {
+        fn SetWindowSubclass(hwnd: Hwnd, proc: Subclass, id: usize, data: usize) -> i32;
+        fn GetWindowSubclass(hwnd: Hwnd, proc: Subclass, id: usize, data: *mut usize) -> i32;
+        fn RemoveWindowSubclass(hwnd: Hwnd, proc: Subclass, id: usize) -> i32;
+        fn DefSubclassProc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(hwnd: Hwnd, attribute: u32, value: *const i32, bytes: u32) -> i32;
+    }
     const HKCU: Hwnd = -2147483647isize as Hwnd;
     const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -72,6 +95,9 @@ mod win {
         fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, len: i32) -> i32;
         fn GetWindowLongW(hwnd: Hwnd, index: i32) -> i32;
         fn SetWindowLongW(hwnd: Hwnd, index: i32, value: i32) -> i32;
+        fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
+        fn GetCursorPos(point: *mut [i32; 2]) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -96,12 +122,6 @@ mod win {
     }
 
     pub fn watch_taskbar_theme(hwnd: Hwnd, ctx: &eframe::egui::Context) {
-        type Proc = unsafe extern "system" fn(Hwnd, u32, usize, isize, usize, usize) -> isize;
-        #[link(name = "comctl32")]
-        unsafe extern "system" {
-            fn SetWindowSubclass(hwnd: Hwnd, proc: Proc, id: usize, data: usize) -> i32;
-            fn DefSubclassProc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize;
-        }
         thread_local! { static CONTEXT: std::cell::RefCell<Option<eframe::egui::Context>> = const { std::cell::RefCell::new(None) }; }
         unsafe extern "system" fn changed(hwnd: Hwnd, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
             if msg == 0x001a {
@@ -111,6 +131,9 @@ mod win {
                     }
                 });
             } else if msg == 0x0082 {
+                unsafe {
+                    RemoveWindowSubclass(hwnd, changed, 1);
+                }
                 CONTEXT.with_borrow_mut(|ctx| *ctx = None);
             }
             unsafe { DefSubclassProc(hwnd, msg, w, l) }
@@ -132,6 +155,27 @@ mod win {
         }
     }
 
+    pub fn cursor() -> Option<eframe::egui::Pos2> {
+        let mut point = [0; 2];
+        (unsafe { GetCursorPos(&raw mut point) } != 0).then(|| eframe::egui::pos2(point[0] as f32, point[1] as f32))
+    }
+
+    // A no-activate card doesn't receive keyboard or outside button events.
+    pub fn card_buttons_down() -> (bool, bool) {
+        unsafe { (GetAsyncKeyState(0x1b) < 0, GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0) }
+    }
+
+    unsafe extern "system" fn overlay_frame(hwnd: Hwnd, msg: u32, w: usize, l: isize, id: usize, _: usize) -> isize {
+        match msg {
+            0x0083 if w != 0 => return 0, // WM_NCCALCSIZE: the whole borderless window is client area.
+            0x0082 => unsafe {
+                RemoveWindowSubclass(hwnd, overlay_frame, id);
+            },
+            _ => {}
+        }
+        unsafe { DefSubclassProc(hwnd, msg, w, l) }
+    }
+
     // winit's active flag affects the initial show. Keep clicks on an overlay from activating it later.
     pub fn nonactivating(title: &str) {
         unsafe extern "system" fn visit(hwnd: Hwnd, data: isize) -> i32 {
@@ -142,11 +186,25 @@ mod win {
                 return 1;
             }
             let style = unsafe { GetWindowLongW(hwnd, -20) };
-            let updated = (style | 0x08000000 | 0x80) & !0x40000;
+            // The DirectComposition visual supplies pixels, including alpha, without a redirected GDI bitmap.
+            let updated = (style | 0x08000000 | 0x80 | 0x00200000) & !0x40000;
+            let mut data = 0;
+            let new_frame = unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) } == 0;
+            if new_frame {
+                unsafe {
+                    SetWindowSubclass(hwnd, overlay_frame, 1, 0);
+                    DwmSetWindowAttribute(hwnd, 2, &1, 4); // Disable DWM non-client rendering.
+                }
+            }
             if updated != style {
                 unsafe {
                     SetWindowLongW(hwnd, -20, updated);
                 }
+            }
+            if new_frame || updated != style {
+                unsafe {
+                    SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37);
+                } // FRAMECHANGED without moving or activating
             }
             0
         }

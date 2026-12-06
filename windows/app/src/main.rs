@@ -72,20 +72,46 @@ fn tray_icon(light: bool) -> Result<tray_icon::Icon, tray_icon::BadIcon> {
     tray_icon::Icon::from_rgba(ico.rgba, ico.width, ico.height)
 }
 
+fn stub_scenario(windows: bool, choice: Option<&std::ffi::OsStr>) -> Option<Scenario> {
+    if windows && choice.is_none() {
+        return None;
+    }
+    Some(choice.and_then(|value| value.to_str()).and_then(Scenario::from_name).unwrap_or(Scenario::Typical))
+}
+
 fn main() -> eframe::Result {
+    let choice = std::env::var_os("PULSE_STUB");
+    let service: Arc<dyn UsageService> = match stub_scenario(cfg!(windows), choice.as_deref()) {
+        Some(scenario) => Arc::new(StubService::new(scenario, Duration::from_secs(1))),
+        None => match pulse_core::LiveService::open(Arc::new(pulse_core::UreqClient::new())) {
+            Ok(service) => Arc::new(service),
+            Err(pulse_core::OpenError::AlreadyRunning) => return Ok(()),
+            Err(error) => return Err(eframe::Error::AppCreation(Box::new(error))),
+        },
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Pulse usage")
+            .with_transparent(true)
             .with_taskbar(false)
             .with_inner_size([380.0, 520.0])
             .with_min_inner_size([280.0, 220.0])
             .with_icon(eframe::icon_data::from_png_bytes(ICON).expect("bundled Pulse icon")),
+        #[cfg(windows)]
+        wgpu_options: {
+            // The default adapter selection prefers hardware and also accepts the Windows software adapter.
+            let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+            setup.instance_descriptor.backends = wgpu::Backends::DX12;
+            setup.instance_descriptor.backend_options.dx12.presentation_system =
+                wgpu::Dx12SwapchainKind::DxgiFromVisual;
+            eframe::WgpuConfiguration { wgpu_setup: setup.into(), ..Default::default() }
+        },
         ..Default::default()
     };
     eframe::run_native(
         "Pulse",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             let (sender, events) = mpsc::channel();
             let dispatch = Dispatch { sender, ctx: cc.egui_ctx.clone() };
             let menu = Menu::with_items(&[
@@ -131,11 +157,6 @@ fn main() -> eframe::Result {
                 "quit" => d.send(Action::Quit),
                 _ => {}
             })));
-            let scenario = std::env::var("PULSE_STUB")
-                .ok()
-                .and_then(|name| Scenario::from_name(&name))
-                .unwrap_or(Scenario::Typical);
-            let service: Arc<dyn UsageService> = Arc::new(StubService::new(scenario, Duration::from_secs(1)));
             let d = dispatch.clone();
             service.set_listener(Box::new(move |event| {
                 if let Event::NearLimit { provider, windows } = event {
@@ -398,6 +419,14 @@ impl eframe::App for Pulse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_windows_without_a_fixture_uses_live_readings() {
+        assert_eq!(stub_scenario(false, None), Some(Scenario::Typical));
+        assert_eq!(stub_scenario(true, None), None);
+        assert_eq!(stub_scenario(true, Some("near-limit".as_ref())), Some(Scenario::NearLimit));
+        assert_eq!(stub_scenario(true, Some("typo".as_ref())), Some(Scenario::Typical));
+    }
 
     pub(super) fn click(target_node: egui::accesskit::NodeId) -> egui::Event {
         use egui::accesskit::{Action, ActionRequest, TreeId};

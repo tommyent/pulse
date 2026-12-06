@@ -29,7 +29,8 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
         if w.kind == WindowKind::Share {
             ui.small(w.share_label.as_deref().unwrap_or("Unavailable"));
         } else if let Some(shown) = w.percent_shown(remaining) {
-            let index = p.rings.iter().find(|r| r.pool == w.pool).map_or(0, |r| r.color_index);
+            // The tray includes windows even when their ring is hidden. Keep their original pool color.
+            let index = usize::from(p.windows.first().is_some_and(|first| first.pool != w.pool));
             let fill = if w.near_limit { ui.visuals().error_fg_color } else { ring::accent(p.id, index) };
             ui.add(egui::ProgressBar::new((shown / 100.0) as f32).desired_height(6.0).fill(fill));
             if let Some(whole) = w.whole_percent(remaining) {
@@ -92,6 +93,29 @@ impl CardPlacement {
     }
 }
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Default)]
+struct CardDismiss {
+    outside_since: Option<f64>,
+    escape_down: bool,
+    mouse_down: bool,
+}
+
+#[cfg(any(windows, test))]
+impl CardDismiss {
+    fn update(&mut self, outside: bool, escape: bool, mouse: bool, now: f64) -> bool {
+        let pressed = (escape && !self.escape_down) || (outside && mouse && !self.mouse_down);
+        self.escape_down = escape;
+        self.mouse_down = mouse;
+        if outside {
+            pressed || now - *self.outside_since.get_or_insert(now) >= 0.25
+        } else {
+            self.outside_since = None;
+            pressed
+        }
+    }
+}
+
 pub fn card(
     ctx: &egui::Context,
     reading: ring::Reading<'_>,
@@ -111,6 +135,22 @@ pub fn card(
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse usage card");
         let mut close = ui.ctx().input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
+        #[cfg(windows)]
+        if let Some(cursor) = crate::platform::cursor()
+            && let Some(frame) = ui.ctx().input(|i| i.viewport().inner_rect)
+        {
+            let cursor = cursor / ui.ctx().pixels_per_point();
+            let outside = !placement.rail.expand(4.0).contains(cursor) && !frame.expand(4.0).contains(cursor);
+            let id = egui::Id::unique("card pointer exit");
+            let (escape, mouse) = crate::platform::card_buttons_down();
+            let now = ui.ctx().input(|i| i.time);
+            close |=
+                ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<CardDismiss>(id).update(outside, escape, mouse, now));
+            if close {
+                ui.ctx().data_mut(|d| d.remove::<CardDismiss>(id));
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
         let mut refresh = false;
         egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(12)).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -150,6 +190,18 @@ mod tests {
     use super::*;
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn card_dismissal_allows_crossing_the_gap_and_detects_escape_or_an_outside_press() {
+        let mut dismiss = CardDismiss::default();
+        assert!(!dismiss.update(false, false, true, 0.0));
+        assert!(!dismiss.update(true, false, true, 0.1));
+        assert!(!dismiss.update(false, false, false, 0.2));
+        assert!(dismiss.update(true, false, true, 0.3));
+        assert!(dismiss.update(false, true, false, 0.4));
+        assert!(!dismiss.update(true, false, false, 0.5));
+        assert!(dismiss.update(true, false, false, 0.8));
+    }
 
     #[test]
     fn antigravity_card_shows_one_pool_and_overview_includes_hidden_rings() {

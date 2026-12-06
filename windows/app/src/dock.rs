@@ -45,6 +45,7 @@ pub struct Dock {
     pub topmost: bool,
     pub peek: bool,
     pub theme: eframe::egui::ThemePreference,
+    pub monitor: Option<Pos2>,
 }
 
 impl Default for Dock {
@@ -58,6 +59,7 @@ impl Default for Dock {
             topmost: true,
             peek: false,
             theme: Default::default(),
+            monitor: None,
         }
     }
 }
@@ -79,16 +81,31 @@ impl Dock {
 
     // Geometry and velocity here are logical points; the viewport boundary converts physical monitor coordinates.
     pub fn drop_at(&mut self, area: Rect, point: Pos2, delta: Vec2, velocity: Vec2, same_monitor: bool) {
-        let nearest = [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom]
-            .into_iter()
-            .min_by(|a, b| a.distance(area, point).total_cmp(&b.distance(area, point)))
-            .unwrap();
-        let flick = velocity.length() >= 850.0 && delta.length() >= 14.0;
-        let edge = if flick { Edge::toward(velocity) } else { nearest };
-        self.tucked = same_monitor
-            && edge == self.edge
-            && Edge::toward(delta) == edge
-            && (edge.distance(area, point) <= 3.0 || flick);
+        let point = area.clamp(point);
+        let edges = [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom];
+        let share = |e: Edge| e.distance(area, point) / if e.vertical() { area.width() } else { area.height() };
+        let nearest = edges.into_iter().min_by(|a, b| share(*a).total_cmp(&share(*b))).unwrap();
+        let mut pinned = edges.into_iter().filter(|e| e.distance(area, point) <= 3.0);
+        let coast = area.clamp(point + velocity * 0.1);
+        let along = Edge::toward(velocity).vertical() != self.edge.vertical();
+        let in_band = same_monitor && self.edge.distance(area, point) <= 160.0;
+        let (edge, point, tuck) = if let Some(first) = pinned.next() {
+            let corner = pinned.next().is_some();
+            let edge = if same_monitor && self.edge.distance(area, point) <= 3.0 { self.edge } else { first };
+            (edge, point, !corner && same_monitor && edge == self.edge && Edge::toward(delta) == edge)
+        } else if velocity.length() < 500.0 {
+            (nearest, coast, false)
+        } else if in_band && along {
+            (self.edge, coast, false)
+        } else {
+            let toward_x = if velocity.x < 0.0 { Edge::Left } else { Edge::Right };
+            let toward_y = if velocity.y < 0.0 { Edge::Top } else { Edge::Bottom };
+            let tx = toward_x.distance(area, point) / velocity.x.abs();
+            let ty = toward_y.distance(area, point) / velocity.y.abs();
+            let (edge, t) = if tx < ty { (toward_x, tx) } else { (toward_y, ty) };
+            (edge, area.clamp(point + velocity * t), in_band && edge == self.edge && !along)
+        };
+        self.tucked = tuck;
         self.edge = edge;
         self.fraction = if edge.vertical() {
             (point.y - area.top()) / area.height()
@@ -99,8 +116,9 @@ impl Dock {
     }
 
     pub fn encode(&self) -> String {
+        let monitor = self.monitor.map_or_else(String::new, |p| format!(" {} {}", p.x, p.y));
         format!(
-            "{:?} {} {} {} {} {} {} {:?}\n",
+            "{:?} {} {} {} {} {} {} {:?}{monitor}\n",
             self.edge, self.fraction, self.tucked, self.remaining, self.show, self.topmost, self.peek, self.theme
         )
     }
@@ -135,6 +153,13 @@ impl Dock {
                 "Dark" => eframe::egui::ThemePreference::Dark,
                 _ => return None,
             };
+            if let Some(x) = fields.next() {
+                let point = pos2(x.parse().ok()?, fields.next()?.parse().ok()?);
+                if !point.is_finite() {
+                    return None;
+                }
+                dock.monitor = Some(point);
+            }
         }
         Some(dock)
     }
@@ -153,9 +178,23 @@ pub fn prefs_path() -> std::io::Result<PathBuf> {
 
 pub fn save(path: &std::path::Path, dock: Dock) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().expect("settings directory"))?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&temp, dock.encode())?;
-    std::fs::rename(temp, path)
+    let temp = path.with_added_extension(format!("{}.tmp", std::process::id()));
+    let result = std::fs::write(&temp, dock.encode()).and_then(|()| {
+        let mut attempt = 0;
+        loop {
+            match std::fs::rename(&temp, path) {
+                Err(e) if cfg!(windows) && attempt < 10 && matches!(e.raw_os_error(), Some(5 | 32)) => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                result => return result,
+            }
+        }
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
 }
 
 pub fn monitor_at(screens: &[Rect], point: Pos2) -> Option<Rect> {
@@ -224,11 +263,40 @@ mod tests {
         save(&path, Dock::default()).unwrap();
         let changed = Dock { edge: Edge::Left, fraction: 0.75, tucked: true, remaining: true, ..Dock::default() };
         assert_eq!(Dock::decode("Left 0.75 true true"), Some(changed));
-        let changed =
-            Dock { show: false, topmost: false, peek: true, theme: eframe::egui::ThemePreference::Light, ..changed };
+        let changed = Dock {
+            show: false,
+            topmost: false,
+            peek: true,
+            theme: eframe::egui::ThemePreference::Light,
+            monitor: Some(pos2(-1240.0, 700.0)),
+            ..changed
+        };
         save(&path, changed).unwrap();
         assert_eq!(Dock::decode(&std::fs::read_to_string(&path).unwrap()), Some(changed));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn widescreen_drops_edge_slides_and_corner_pushes() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(3000.0, 900.0));
+        let mut dock = Dock::default();
+        dock.drop_at(area, pos2(800.0, 450.0), Vec2::ZERO, Vec2::ZERO, true);
+        assert_eq!(dock.edge, Edge::Left);
+        dock.drop_at(area, pos2(20.0, 650.0), vec2(5.0, 250.0), vec2(20.0, 1200.0), true);
+        assert_eq!(dock.edge, Edge::Left);
+        assert!(!dock.tucked);
+        dock.drop_at(area, pos2(1.0, 1.0), vec2(-150.0, -10.0), Vec2::ZERO, true);
+        assert_eq!(dock.edge, Edge::Left);
+        assert!(!dock.tucked);
+    }
+
+    #[test]
+    fn a_failed_replacement_cleans_up_its_temporary_file() {
+        let path = std::env::current_exe().unwrap().with_extension(format!("{}.test-directory", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        assert!(save(&path, Dock::default()).is_err());
+        assert!(!path.with_added_extension(format!("{}.tmp", std::process::id())).exists());
+        std::fs::remove_dir(path).unwrap();
     }
 
     #[test]

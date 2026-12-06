@@ -109,20 +109,21 @@ impl Reading<'_> {
         if self.provider.stale {
             face.set_opacity(0.55);
         }
+        let visuals = &painter.ctx().global_style().visuals;
         if self.ring.disc.is_some() {
             let radius = size * 0.26;
-            face.circle_filled(center, radius, Color32::from_gray(45));
+            face.circle_filled(center, radius, visuals.extreme_bg_color);
             let level = self.percent(self.ring.disc).unwrap_or_default() / 100.0;
             let mut clip = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
             clip.min.y = clip.max.y - clip.height() * level;
-            face.with_clip_rect(clip).circle_filled(center, radius, Color32::from_gray(108));
+            face.with_clip_rect(clip).circle_filled(center, radius, visuals.widgets.hovered.bg_fill);
         }
         let tracks =
             std::iter::once((self.ring.outer, 0.44, 0.12)).chain(self.ring.inner.map(|i| (Some(i), 0.32, 0.065)));
         for (index, radius, width) in tracks {
             let radius = size * radius;
             let width = size * width;
-            face.circle_stroke(center, radius, Stroke::new(width, Color32::from_gray(60)));
+            face.circle_stroke(center, radius, Stroke::new(width, visuals.widgets.inactive.bg_fill));
             let Some(n) = self.percent(index).filter(|n| *n > 0.0) else { continue };
             let sweep = TAU * n / 100.0;
             let steps = (sweep * radius / 2.0).ceil().max(1.0) as usize;

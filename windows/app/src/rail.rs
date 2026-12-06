@@ -4,6 +4,7 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Role, Sense, Stroke, Ui, Vec2, ViewportCommand, ViewportId, pos2, vec2,
 };
 use pulse_core::{ProviderId, UsageReport};
+use std::collections::VecDeque;
 use std::time::Duration;
 
 pub fn id() -> ViewportId {
@@ -27,16 +28,29 @@ struct Press {
     start: Pos2,
     last: Pos2,
     offset: Vec2,
-    time: f64,
-    velocity: Vec2,
+    samples: VecDeque<(f64, Pos2)>,
     dragged: bool,
+}
+
+impl Press {
+    fn sample(&mut self, time: f64, point: Pos2) {
+        self.samples.push_back((time, point));
+        while self.samples.front().is_some_and(|(t, _)| time - t > 0.08) {
+            self.samples.pop_front();
+        }
+    }
+
+    fn velocity(&self, scale: f32) -> Vec2 {
+        let Some(&(first, from)) = self.samples.front() else { return Vec2::ZERO };
+        let &(last, to) = self.samples.back().unwrap();
+        if last - first > 0.005 { (to - from) / ((last - first) as f32 * scale) } else { Vec2::ZERO }
+    }
 }
 
 pub struct Rail {
     pub dock: Dock,
     pub save_error: Option<String>,
     marks: Marks,
-    monitor: Option<Pos2>,
     press: Option<Press>,
     glide: Option<(Pos2, f64)>,
     last_frame: Option<Rect>,
@@ -45,12 +59,12 @@ pub struct Rail {
 }
 
 impl Rail {
-    pub fn new(ctx: &egui::Context, monitor: Option<Pos2>, dock: Dock) -> Self {
+    pub fn new(ctx: &egui::Context, monitor: Option<Pos2>, mut dock: Dock) -> Self {
+        dock.monitor = dock.monitor.or(monitor);
         Self {
             dock,
             save_error: None,
             marks: Marks::load(ctx),
-            monitor,
             press: None,
             glide: None,
             last_frame: None,
@@ -96,7 +110,7 @@ impl Rail {
         let actual = ui.max_rect();
         let pixel = |p: Pos2| pos2(p.x * scale, p.y * scale);
         let fallback = pixel(frame.center());
-        let Some(home) = monitor_at(screens, self.monitor.unwrap_or(fallback)) else { return false };
+        let Some(home) = monitor_at(screens, self.dock.monitor.unwrap_or(fallback)) else { return false };
         let hover = ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| actual.contains(p)));
         let mut peeking = false;
         if self.dock.tucked && self.dock.peek && hover {
@@ -111,32 +125,29 @@ impl Rail {
         let expanded = (!self.dock.tucked || peeking || self.selected.is_some())
             && (hover || self.press.is_some() || self.selected.is_some());
         let global = pointer.map(|p| pixel(frame.min + (p - actual.min)));
+        #[cfg(all(windows, not(test)))]
+        let global = if pressed || down || released { crate::platform::cursor().or(global) } else { global };
         if pressed && let (Some(point), Some(local)) = (global, pointer) {
             self.glide = None;
             self.press = Some(Press {
                 start: point,
                 last: point,
                 offset: local - actual.min,
-                time,
-                velocity: Vec2::ZERO,
+                samples: VecDeque::new(),
                 dragged: false,
             });
         }
         let mut drop_was_drag = false;
         if let Some(press) = &mut self.press {
-            if let Some(point) = global
-                && point != press.last
-            {
-                let dt = (time - press.time).max(0.001) as f32;
-                press.velocity = (point - press.last) / (scale * dt);
+            if let Some(point) = global {
+                press.sample(time, point);
                 press.dragged |= point.distance(press.start) >= scale * 4.0;
                 press.last = point;
-                press.time = time;
             }
             if released && press.dragged {
                 let target = monitor_at(screens, press.last).unwrap_or(home);
                 let point = pos2(press.last.x / scale, press.last.y / scale);
-                let velocity = if time - press.time < 0.12 { press.velocity } else { Vec2::ZERO };
+                let velocity = press.velocity(scale);
                 self.dock.drop_at(
                     dock::logical_rect(target, scale),
                     point,
@@ -144,7 +155,7 @@ impl Rail {
                     velocity,
                     target == home,
                 );
-                self.monitor = Some(target.center());
+                self.dock.monitor = Some(target.center());
                 self.selected = None;
                 self.glide = Some((press.last - press.offset * scale, time));
                 drop_was_drag = true;
@@ -153,7 +164,8 @@ impl Rail {
         if !down {
             self.press = None;
         }
-        let area = dock::logical_rect(monitor_at(screens, self.monitor.unwrap_or(fallback)).unwrap_or(home), scale);
+        let area =
+            dock::logical_rect(monitor_at(screens, self.dock.monitor.unwrap_or(fallback)).unwrap_or(home), scale);
         let vertical = self.dock.edge.vertical();
         let tucked = self.dock.tucked && !peeking && self.selected.is_none();
         let count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
@@ -225,27 +237,41 @@ impl Rail {
                         egui::StrokeKind::Inside,
                     );
                 }
-                if tucked {
-                    let half = 2.0 + 8.0 * reading.percent(ring.outer).unwrap_or_default() / 100.0;
-                    let tick = if vertical { vec2(0.0, half) } else { vec2(half, 0.0) };
+                if tucked && let Some(n) = reading.percent(ring.outer) {
+                    let axis = if vertical { Vec2::Y } else { Vec2::X };
+                    let half = (2.0 + 8.0 * n / 100.0).min(stride / 2.0);
+                    let tick = axis * half;
                     let color = if ring.longest_limit_spent { Color32::RED } else { reading.color() };
-                    ui.painter().line_segment([center - tick, center + tick], Stroke::new(3.0, color));
-                    if reading.near_limit() {
-                        ui.painter().circle_filled(center + tick, 2.0, Color32::RED);
+                    let mut painter = ui.painter().clone();
+                    if provider.stale {
+                        painter.set_opacity(0.55);
                     }
-                } else {
-                    let offset = if !expanded {
+                    painter.line_segment([center - tick, center + tick], Stroke::new(3.0, color));
+                    if reading.near_limit() && !ring.longest_limit_spent {
+                        painter.circle_filled(center - tick - axis * 4.0, 2.0, Color32::RED);
+                    }
+                } else if !tucked {
+                    // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
+                    let stacked = vertical || stride < 104.0;
+                    let caption_fits = expanded && (vertical || stride >= 42.0);
+                    let offset = if !caption_fits {
                         Vec2::ZERO
-                    } else if vertical {
+                    } else if stacked {
                         vec2(0.0, -9.5)
                     } else {
                         vec2(-22.0, 0.0)
                     };
-                    let diameter: f32 = if expanded { 52.0 } else { 28.0 };
+                    let diameter: f32 = if !expanded {
+                        28.0
+                    } else if !vertical && stacked {
+                        38.0
+                    } else {
+                        52.0
+                    };
                     reading.paint(ui.painter(), &self.marks, center + offset, diameter.min(stride));
-                    if expanded {
-                        let (offset, align) = if vertical {
-                            (vec2(0.0, 26.0), Align2::CENTER_CENTER)
+                    if caption_fits {
+                        let (offset, align) = if stacked {
+                            (vec2(0.0, if vertical { 26.0 } else { 19.0 }), Align2::CENTER_CENTER)
                         } else {
                             (vec2(9.0, 0.0), Align2::LEFT_CENTER)
                         };
@@ -293,6 +319,50 @@ mod tests {
     use egui::{Event, Modifiers, PointerButton, RawInput};
     use pulse_core::{Scenario, StubService, UsageService};
     use std::time::SystemTime;
+
+    #[test]
+    fn release_velocity_ignores_jitter_and_a_paused_throw() {
+        let mut press = Press {
+            start: Pos2::ZERO,
+            last: Pos2::ZERO,
+            offset: Vec2::ZERO,
+            samples: Default::default(),
+            dragged: true,
+        };
+        press.sample(1.0, pos2(150.0, 0.0));
+        press.sample(1.001, pos2(152.0, 0.0));
+        assert_eq!(press.velocity(1.0), Vec2::ZERO);
+        press.sample(1.051, pos2(72.0, 0.0));
+        assert!(press.velocity(1.0).x < -500.0);
+        press.sample(1.3, pos2(72.0, 0.0));
+        assert_eq!(press.velocity(1.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn tucked_rail_draws_only_known_ticks_and_only_distinct_limit_badges() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        for scenario in [Scenario::FirstLaunch, Scenario::NearLimit, Scenario::Trouble] {
+            let ctx = egui::Context::default();
+            let mut rail = Rail::new(&ctx, None, Dock { tucked: true, ..Dock::default() });
+            let report = StubService::new(scenario, Duration::ZERO).report(SystemTime::now());
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                rail.show(ui, &report, &[screen]);
+            });
+            out.textures_delta.clear();
+            let mut ticks = 0;
+            let mut dots = 0;
+            for p in &report.providers {
+                for r in &p.rings {
+                    if r.outer.and_then(|i| p.windows[i].percent_used).is_some() {
+                        ticks += 1;
+                        dots += usize::from(r.near_limit && !r.longest_limit_spent);
+                    }
+                }
+            }
+            assert_eq!(out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::LineSegment { .. })).count(), ticks);
+            assert_eq!(out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Circle(_))).count(), dots);
+        }
+    }
 
     #[test]
     fn hover_push_to_tuck_and_click_to_restore() {
