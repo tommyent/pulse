@@ -134,6 +134,7 @@ pub struct Rail {
     press: Option<Press>,
     glide: Option<(Pos2, f64)>,
     last_frame: Option<Rect>,
+    window_frame: Option<Rect>,
     selected: Option<SelectedCard>,
     hover_since: Option<f64>,
 }
@@ -151,6 +152,7 @@ impl Rail {
             press: None,
             glide: None,
             last_frame: None,
+            window_frame: None,
             selected: None,
             hover_since: None,
         }
@@ -172,6 +174,7 @@ impl Rail {
         self.press = None;
         self.glide = None;
         self.last_frame = None;
+        self.window_frame = None;
     }
 
     pub fn preview_expanded(&self) -> Option<bool> {
@@ -222,7 +225,11 @@ impl Rail {
         let pixel = |p: Pos2| pos2(p.x * scale, p.y * scale);
         let fallback = pixel(frame.center());
         let home = monitor_at(screens, self.dock.monitor.unwrap_or(fallback))?;
-        let hover = ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| actual.contains(p)));
+        let hover = ctx.input(|i| {
+            i.pointer
+                .hover_pos()
+                .is_some_and(|p| self.last_frame.unwrap_or(frame).contains(frame.min + (p - actual.min)))
+        });
         let mut peeking = false;
         if self.dock.tucked && self.dock.peek && hover {
             let elapsed = time - *self.hover_since.get_or_insert(time);
@@ -240,12 +247,15 @@ impl Rail {
         let global = pointer.map(|p| pixel(frame.min + (p - actual.min)));
         #[cfg(all(windows, not(test)))]
         let global = if pressed || down || released { crate::platform::cursor().or(global) } else { global };
-        if pressed && let (Some(point), Some(local)) = (global, pointer) {
+        if pressed
+            && hover
+            && let Some(point) = global
+        {
             self.glide = None;
             self.press = Some(Press {
                 start: point,
                 last: point,
-                offset: local - actual.min,
+                offset: pos2(point.x / scale, point.y / scale) - self.last_frame.unwrap_or(frame).min,
                 samples: VecDeque::new(),
                 dragged: false,
             });
@@ -299,11 +309,16 @@ impl Rail {
         let along = if vertical { area.height() } else { area.width() };
         let max_stride = (along - 8.0).max(1.0) / count as f32;
         let full_stride = (if vertical { 86.0_f32 } else { 104.0 }).min(max_stride);
-        let stride =
-            egui::lerp(24.0_f32.min(max_stride)..=egui::lerp(34.0_f32.min(max_stride)..=full_stride, expansion), faces);
-        let cross = egui::lerp(9.0..=egui::lerp(40.0..=if vertical { 66.0 } else { 62.0 }, expansion), faces);
-        let length = count as f32 * stride + 8.0;
-        let size = if vertical { vec2(cross, length) } else { vec2(length, cross) };
+        let rail_size = |expansion, faces| {
+            let stride = egui::lerp(
+                24.0_f32.min(max_stride)..=egui::lerp(34.0_f32.min(max_stride)..=full_stride, expansion),
+                faces,
+            );
+            let cross = egui::lerp(9.0..=egui::lerp(40.0..=if vertical { 66.0 } else { 62.0 }, expansion), faces);
+            let length = count as f32 * stride + 8.0;
+            (if vertical { vec2(cross, length) } else { vec2(length, cross) }, stride, cross)
+        };
+        let (size, stride, cross) = rail_size(expansion, faces);
         let mut origin = self
             .press
             .as_ref()
@@ -319,16 +334,26 @@ impl Rail {
             }
         }
         let desired = Rect::from_min_size(origin, size);
-        if self.last_frame.is_none_or(|r| (r.size() - size).length() > 0.05) {
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
+        // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
+        let window = if size != target && self.press.is_none() && self.glide.is_none() {
+            let room = self.window_frame.unwrap_or(desired).size().max(target).max(size);
+            Rect::from_min_size(self.dock.origin(area, room), room)
+        } else {
+            desired
+        };
+        if self.window_frame.is_none_or(|r| (r.size() - window.size()).length() > 0.05) {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(window.size()));
         }
-        if self.last_frame.map(|r| r.min) != Some(origin) {
-            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(origin));
+        if self.window_frame.map(|r| r.min) != Some(window.min) {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(window.min));
         }
+        self.window_frame = Some(window);
         self.last_frame = Some(desired);
-        let bounds = Rect::from_min_size(actual.min, size);
-        // The native resize arrives after this paint. Keep the corners inside the current window.
-        ui.painter().rect_filled(actual, actual.size().min_elem() / 2.0, SURFACE);
+        let offset = self.dock.origin(area, size) - self.dock.origin(area, actual.size());
+        let bounds = Rect::from_min_size(actual.min + offset, size);
+        let surface = bounds.intersect(actual);
+        ui.painter().rect_filled(surface, surface.size().min_elem() / 2.0, SURFACE);
         let mut index = 0;
         let mut card = None;
         let mut open_card = None;
@@ -433,7 +458,7 @@ impl Rail {
                 index += 1;
             }
         }
-        paint_rail_finish(ui, actual, &self.gloss);
+        paint_rail_finish(ui, surface, &self.gloss);
         ctx.request_repaint_after(Duration::from_secs(60));
         if open_card.is_some() {
             return open_card;
@@ -508,12 +533,33 @@ mod tests {
                     &report,
                 );
                 let time = f64::from(step) / 60.0 + if step > 0 { 60.0 } else { 0.0 };
-                let input = RawInput { time: Some(time), ..Default::default() };
+                let compact = if edge.vertical() { vec2(40.0, 178.0) } else { vec2(178.0, 40.0) };
+                let host = rail.window_frame.unwrap_or(Rect::from_min_size(rail.dock.origin(screen, compact), compact));
+                let mut input = RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, host.size())),
+                    ..Default::default()
+                };
+                input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(host);
                 let mut out = ctx.run_ui(input, |ui| {
                     rail.show(ui, &report, &[screen]);
                 });
                 out.textures_delta.clear();
                 let frame = rail.last_frame.unwrap();
+                if step == 6 || step == 26 {
+                    let surface = out
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(rect) if rect.fill == SURFACE => {
+                                Some(rect.rect.translate(host.min.to_vec2()))
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    assert!((surface.min - frame.min).length() < 0.001);
+                    assert!((surface.max - frame.max).length() < 0.001);
+                }
                 let gap = match edge {
                     Left => frame.left() - screen.left(),
                     Right => screen.right() - frame.right(),
@@ -651,7 +697,20 @@ mod tests {
         let mut rail = Rail::new(&ctx, Some(screen.center()), Dock::default());
         let mut frame = Rect::from_min_size(pos2(1160.0, 360.0), vec2(40.0, 178.0));
         let mut time = 0.0;
-        let mut paint = |rail: &mut Rail, events| {
+        let mut stationary = None;
+        let mut paint = |rail: &mut Rail, mut events: Vec<Event>| {
+            if events.is_empty()
+                && let Some(point) = stationary
+            {
+                events.push(Event::PointerMoved(point - frame.min.to_vec2()));
+            }
+            for event in &events {
+                match event {
+                    Event::PointerMoved(p) => stationary = Some(*p + frame.min.to_vec2()),
+                    Event::PointerGone => stationary = None,
+                    _ => {}
+                }
+            }
             let mut input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, frame.size())),
                 time: Some(time),
@@ -663,9 +722,9 @@ mod tests {
                 rail.show(ui, &report, &[screen]);
             });
             output.textures_delta.clear();
-            frame = rail.last_frame.unwrap();
+            frame = rail.window_frame.unwrap();
             time += 0.25;
-            frame
+            rail.last_frame.unwrap()
         };
         let button = |pos, pressed| Event::PointerButton {
             pos,
@@ -695,6 +754,7 @@ mod tests {
         assert!(rail.dock.tucked);
         paint(&mut rail, vec![Event::PointerGone]);
         assert_eq!(paint(&mut rail, vec![]).width(), tucked.width());
+        paint(&mut rail, vec![]);
         paint(&mut rail, vec![Event::PointerMoved(tick), button(tick, true)]);
         paint(&mut rail, vec![button(tick, false)]);
         assert!(!rail.dock.tucked);
