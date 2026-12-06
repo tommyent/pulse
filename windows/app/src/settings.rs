@@ -179,6 +179,10 @@ impl Settings {
         egui::CentralPanel::default().frame(panel).show(ui, |ui| {
             ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            let scroll = &mut ui.spacing_mut().scroll;
+            scroll.floating_width = 4.0;
+            scroll.dormant_handle_opacity = scroll.active_handle_opacity;
+            let gutter = Margin { right: (scroll.bar_width + scroll.bar_inner_margin).ceil() as i8, ..Margin::ZERO };
             if ui.visuals().dark_mode {
                 let visuals = ui.visuals_mut();
                 visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(236);
@@ -187,10 +191,11 @@ impl Settings {
                 visuals.widgets.hovered.weak_bg_fill = Color32::from_gray(84);
                 visuals.widgets.hovered.bg_fill = Color32::from_gray(84);
             }
-            let content = egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                self.controls(ui, service, dock, marks);
-                crate::scroll_to_keyboard_focus(ui);
-            });
+            let content =
+                egui::ScrollArea::vertical().content_margin(gutter).auto_shrink([false, true]).show(ui, |ui| {
+                    self.controls(ui, service, dock, marks);
+                    crate::scroll_to_keyboard_focus(ui);
+                });
             let (outer, inner, monitor) =
                 ui.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().monitor_size));
             let scale = ui.ctx().pixels_per_point();
@@ -805,6 +810,76 @@ mod tests {
             assert_eq!(node.1.toggled(), Some(expected.into()));
             assert!(!tree.nodes.iter().any(|(_, n)| matches!(n.value().or(n.label()), Some("On" | "Off"))));
         }
+    }
+
+    #[test]
+    fn settings_has_an_idle_scroll_thumb_and_keeps_cards_clear_of_its_gutter() {
+        let ctx = egui::Context::default();
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let marks = Marks::load(&ctx);
+        let mut settings = Settings::new();
+        let mut time = 0.0;
+        let mut paint = |height, events| {
+            time += 1.0;
+            let input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(WIDTH, height))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut Dock::default(), &marks, &[]));
+            out.textures_delta.clear();
+            let mut cards = Vec::new();
+            let mut thumb = None;
+            for shape in out.shapes {
+                if let egui::Shape::Rect(r) = shape.shape {
+                    if r.corner_radius == egui::CornerRadius::same(8)
+                        && r.stroke.width == 1.0
+                        && r.rect.width() > WIDTH / 2.0
+                    {
+                        assert!(shape.clip_rect.right() >= r.rect.right());
+                        cards.push(r.rect.right());
+                    } else if r.rect.right() >= WIDTH - 13.0
+                        && r.rect.width() <= 10.0
+                        && r.rect.height() > 20.0
+                        && r.rect.height() < height - 24.0
+                        && r.fill.a() > 0
+                    {
+                        thumb = Some(r.rect);
+                    }
+                }
+            }
+            assert!(!cards.is_empty());
+            let right = cards[0];
+            assert!(cards.iter().all(|x| (*x - right).abs() < 0.01));
+            (right, thumb)
+        };
+        let (right, none) = paint(1600.0, vec![]);
+        assert!(none.is_none());
+        for _ in 0..3 {
+            paint(540.0, vec![]);
+        }
+        let (before, idle) = paint(540.0, vec![]);
+        let idle = idle.expect("visible overflow thumb before any pointer input");
+        assert_eq!(right, before);
+        assert!(right < idle.left());
+        paint(
+            540.0,
+            vec![
+                egui::Event::PointerMoved(pos2(150.0, 240.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -160.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ],
+        );
+        let (after, moved) = paint(540.0, vec![]);
+        assert_eq!(right, after);
+        let moved = moved.unwrap();
+        assert!(moved.top() > idle.top() && moved.left() > right);
     }
 
     #[test]
