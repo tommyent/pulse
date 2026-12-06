@@ -14,12 +14,21 @@ unsafe extern "system" {
     fn IsWindowVisible(hwnd: Hwnd) -> i32;
 }
 
-#[derive(Default)]
-struct InitialTree(Option<TreeUpdate>);
+struct InitialTree {
+    latest: Option<TreeUpdate>,
+    first: crate::accessibility::FirstLiveRegion,
+    ctx: Context,
+    id: ViewportId,
+    visible: bool,
+}
 
 impl ActivationHandler for InitialTree {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        self.0.take()
+        let mut tree = self.latest.take()?;
+        if self.first.prepare(&mut tree, self.visible) {
+            self.ctx.request_repaint_of(self.id);
+        }
+        Some(tree)
     }
 }
 
@@ -57,7 +66,19 @@ impl crate::accessibility::Windows for WindowAccessibility {
             WINDOWS.with_borrow_mut(|windows| {
                 windows.insert(
                     id,
-                    Window { hwnd, adapter, initial: InitialTree::default(), actions, announced_show: false },
+                    Window {
+                        hwnd,
+                        adapter,
+                        initial: InitialTree {
+                            latest: None,
+                            first: Default::default(),
+                            ctx: ctx.clone(),
+                            id,
+                            visible: false,
+                        },
+                        actions,
+                        announced_show: false,
+                    },
                 );
             });
         }
@@ -66,13 +87,14 @@ impl crate::accessibility::Windows for WindowAccessibility {
     fn publish(&mut self, id: ViewportId, tree: TreeUpdate) {
         let Some((events, first_show)) = WINDOWS.with_borrow_mut(|windows| {
             let window = windows.get_mut(&id)?;
-            let first_show = (!window.announced_show && unsafe { IsWindowVisible(window.hwnd) } != 0).then(|| {
+            window.initial.visible = unsafe { IsWindowVisible(window.hwnd) } != 0;
+            let first_show = (!window.announced_show && window.initial.visible).then(|| {
                 window.announced_show = true;
-                (window.hwnd, crate::accessibility::first_announcement(&tree).map(str::to_owned))
+                (window.hwnd, crate::accessibility::first_announcement(&tree).is_some())
             });
             // egui sends a complete tree each pass. Keep the latest for the first WM_GETOBJECT.
-            window.initial.0 = Some(tree);
-            let events = window.adapter.update_if_active(|| window.initial.0.take().unwrap());
+            window.initial.latest = Some(tree);
+            let events = window.adapter.update_if_active(|| window.initial.request_initial_tree().unwrap());
             Some((events, first_show))
         }) else {
             return;
@@ -81,10 +103,11 @@ impl crate::accessibility::Windows for WindowAccessibility {
         if let Some(events) = events {
             events.raise();
         }
-        if let Some((hwnd, message)) = first_show {
+        if let Some((hwnd, alert)) = first_show {
             unsafe { NotifyWinEvent(0x8002, hwnd, -4, 0) }; // EVENT_OBJECT_SHOW, OBJID_CLIENT
-            if let Some(message) = message {
-                notification::announce(hwnd, message);
+            if alert {
+                unsafe { NotifyWinEvent(0x0002, hwnd, -4, 0) }; // EVENT_SYSTEM_ALERT, OBJID_CLIENT
+                notification::connect(hwnd);
             }
         }
     }

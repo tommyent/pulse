@@ -228,7 +228,7 @@ pub fn card(
         }
         let mut refresh = false;
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).corner_radius(crate::OVERLAY_RADIUS).inner_margin(12))
+            .frame(egui::Frame::central_panel(ui.style()).corner_radius(18).inner_margin(12))
             .show(ui, |ui| {
                 let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false);
                 close |= dismissed;

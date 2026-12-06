@@ -10,6 +10,29 @@ pub fn first_announcement(tree: &TreeUpdate) -> Option<&str> {
     })
 }
 
+/// AccessKit does not raise live-region events when it initializes a provider tree.
+/// Publish the named heading first, then turn on its live setting in an active update.
+#[derive(Default)]
+pub struct FirstLiveRegion {
+    primed: bool,
+}
+
+impl FirstLiveRegion {
+    pub fn prepare(&mut self, tree: &mut TreeUpdate, visible: bool) -> bool {
+        if self.primed {
+            return false;
+        }
+        for (_, node) in &mut tree.nodes {
+            if node.live() == Some(egui::accesskit::Live::Assertive) {
+                node.clear_live();
+                self.primed = visible;
+                return visible;
+            }
+        }
+        false
+    }
+}
+
 pub struct Actions {
     ctx: Context,
     viewport: ViewportId,

@@ -7,9 +7,14 @@ use std::time::{Duration, Instant};
 pub struct Alert {
     entries: BTreeMap<(ProviderId, String), Window>,
     shown: Option<Instant>,
+    pub announce_in_usage: bool,
 }
 
 impl Alert {
+    fn frame(style: &egui::Style) -> egui::Frame {
+        egui::Frame::central_panel(style).corner_radius(26).inner_margin(egui::Margin::symmetric(18, 14))
+    }
+
     pub fn merge(&mut self, id: ProviderId, windows: Vec<Window>) {
         for w in windows {
             self.entries.insert((id, w.id.clone()), w);
@@ -30,8 +35,28 @@ impl Alert {
         })
     }
 
+    fn announcement(&self, remaining: bool) -> String {
+        let mut text = String::from("Usage limit alert");
+        for line in self.lines(remaining) {
+            text.push_str(". ");
+            text.push_str(line.text());
+        }
+        text
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn usage_live_region(&self, ui: &egui::Ui, remaining: bool) {
+        ui.ctx().accesskit_node_builder(ui.make_persistent_id("limit announcements"), |node| {
+            node.set_role(egui::Role::Alert);
+            node.set_live(egui::accesskit::Live::Assertive);
+            if self.announce_in_usage && self.is_open() {
+                node.set_label(self.announcement(remaining));
+            }
+        });
+    }
+
     pub fn size(&self, ui: &egui::Ui, remaining: bool, available: egui::Vec2) -> egui::Vec2 {
-        let margin = egui::Frame::central_panel(ui.style()).total_margin().sum();
+        let margin = Self::frame(ui.style()).total_margin().sum();
         let wrap_width = (available.x.min(360.0) - margin.x).max(1.0);
         let measure = |text: egui::RichText, style| {
             egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), wrap_width, style).size()
@@ -41,7 +66,7 @@ impl Alert {
         let button = (measure("Dismiss".into(), egui::TextStyle::Button) + 2.0 * spacing.button_padding)
             .max(spacing.interact_size);
         let mut width = heading.x.max(button.x);
-        let mut height = heading.y + spacing.item_spacing.y + button.y;
+        let mut height = heading.y + 2.0 * spacing.item_spacing.y + 8.0 + button.y;
         for line in self.lines(remaining) {
             let size = measure(line, egui::TextStyle::Body);
             width = width.max(size.x);
@@ -62,6 +87,7 @@ impl Alert {
     fn dismiss(&mut self, ctx: &egui::Context) {
         self.entries.clear();
         self.shown = None;
+        self.announce_in_usage = false;
         crate::wake_root(ctx);
     }
 
@@ -86,26 +112,34 @@ impl Alert {
             self.shown = Some(now);
             beep();
         }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).corner_radius(crate::OVERLAY_RADIUS))
-            .show(ui, |ui| {
-                let heading = crate::heading(ui, "Usage limit alert");
-                let dismiss = self.dismiss_button(ui, "Dismiss", now);
-                egui::ScrollArea::vertical().min_scrolled_height(0.0).show(ui, |ui| {
-                    let mut announcement = Vec::new();
+        egui::CentralPanel::default().frame(Self::frame(ui.style())).show(ui, |ui| {
+            let heading = crate::heading(ui, "Usage limit alert");
+            ui.add_space(4.0);
+            let footer = ui.spacing().interact_size.y + ui.spacing().item_spacing.y + 4.0;
+            egui::ScrollArea::vertical()
+                .min_scrolled_height(0.0)
+                .max_height((ui.available_height() - footer).max(1.0))
+                .show(ui, |ui| {
                     for line in self.lines(remaining) {
-                        announcement.push(line.text().to_owned());
                         ui.label(line);
                     }
                     ui.ctx().accesskit_node_builder(heading, |node| {
-                        node.set_live(egui::accesskit::Live::Assertive);
-                        node.set_label(format!("Usage limit alert. {}", announcement.join(". ")));
+                        if !self.announce_in_usage {
+                            node.set_live(egui::accesskit::Live::Assertive);
+                        }
+                        node.set_label(self.announcement(remaining));
                     });
                 });
-                if dismiss {
-                    self.dismiss(ui.ctx());
-                }
-            });
+            ui.add_space(4.0);
+            if ui
+                .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.dismiss_button(ui, "Dismiss", now)
+                })
+                .inner
+            {
+                self.dismiss(ui.ctx());
+            }
+        });
     }
 }
 
@@ -139,15 +173,15 @@ mod tests {
             let bottom = tree
                 .nodes
                 .iter()
-                .filter(|(_, n)| n.role() == egui::Role::Label)
+                .filter(|(_, n)| n.label() == Some("Dismiss"))
                 .filter_map(|(_, n)| n.bounds())
                 .map(|r| r.y1 as f32)
                 .fold(0.0, f32::max);
-            assert!((4.0..=12.0).contains(&(size.y - bottom)), "window {size:?}, last line ends at {bottom}");
+            assert!((10.0..=20.0).contains(&(size.y - bottom)), "window {size:?}, Dismiss ends at {bottom}");
             size
         };
         let single = check(&mut alert, false, available);
-        assert!(single.x < 360.0 && single.y < 130.0, "{single:?}");
+        assert!(single.x < 360.0 && single.y < 150.0, "{single:?}");
         window.label = "A longer usage window for a second account with a shared weekly limit".into();
         window.reset_label = None;
         alert.merge(ProviderId::Codex, vec![window]);
@@ -158,6 +192,39 @@ mod tests {
         ctx.run_ui(Default::default(), |ui| assert_eq!(alert.size(ui, true, egui::vec2(210.0, 110.0)).y, 110.0))
             .textures_delta
             .clear();
+    }
+
+    #[test]
+    fn first_alert_is_announced_by_one_active_provider() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut alert = Alert::default();
+        let root = |alert: &Alert| {
+            let mut out = ctx.run_ui(Default::default(), |ui| alert.usage_live_region(ui, false));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let initial = root(&alert);
+        let region = initial.nodes.iter().find(|(_, n)| n.role() == egui::Role::Alert).unwrap().0;
+        let service = StubService::new(Scenario::NearLimit, Duration::ZERO);
+        alert.merge(ProviderId::Claude, service.report(SystemTime::now()).providers[0].windows[..1].to_vec());
+        let message = alert.announcement(false);
+        let overlay = |alert: &mut Alert| {
+            let mut out = ctx.run_ui(Default::default(), |ui| alert.draw_at(ui, false, Instant::now(), || {}));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let tree = overlay(&mut alert);
+        let mut first = crate::accessibility::FirstLiveRegion::default();
+        for (visible, repaint, live) in [(false, false, false), (true, true, false), (true, false, true)] {
+            let mut pass = tree.clone();
+            assert_eq!(first.prepare(&mut pass, visible), repaint);
+            assert_eq!(crate::accessibility::first_announcement(&pass), live.then_some(message.as_str()));
+        }
+        alert.announce_in_usage = true;
+        assert_eq!(crate::accessibility::first_announcement(&overlay(&mut alert)), None);
+        let tree = root(&alert);
+        assert_eq!(tree.nodes.iter().find(|(id, _)| *id == region).unwrap().1.label(), Some(message.as_str()));
     }
 
     #[test]

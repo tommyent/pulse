@@ -254,7 +254,7 @@ impl Rail {
         self.last_frame = Some(desired);
         let bounds = Rect::from_min_size(actual.min, size);
         // The native resize arrives after this paint. Keep the corners inside the current window.
-        ui.painter().rect_filled(actual, crate::OVERLAY_RADIUS, ui.visuals().panel_fill);
+        ui.painter().rect_filled(actual, actual.size().min_elem() / 2.0, ui.visuals().panel_fill);
         let mut index = 0;
         let mut card = None;
         let mut open_card = None;
@@ -429,7 +429,7 @@ mod tests {
         output.textures_delta.clear();
         assert!(rail.last_frame.unwrap().width() > collapsed.width());
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
-            if rect.rect == collapsed && rect.corner_radius == egui::CornerRadius::same(crate::OVERLAY_RADIUS))));
+            if rect.rect == collapsed && rect.corner_radius == egui::CornerRadius::same(20))));
     }
 
     #[test]

@@ -214,6 +214,10 @@ mod win {
         (!search.1.is_null()).then_some(search.1)
     }
 
+    pub fn usage_foreground() -> bool {
+        window_named("Pulse usage").is_some_and(|hwnd| hwnd == unsafe { GetForegroundWindow() })
+    }
+
     // Run in the notification icon or menu callback while the shell is dispatching the user's input.
     pub fn activate_usage() -> bool {
         let Some(hwnd) = window_named("Pulse usage") else { return false };

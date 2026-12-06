@@ -21,7 +21,6 @@ use tray_icon::{
 };
 
 const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
-const OVERLAY_RADIUS: u8 = 8;
 
 fn overlay(title: &str) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
@@ -382,7 +381,12 @@ impl eframe::App for Pulse {
                     ctx.request_repaint();
                 }
                 Action::Limit(id, windows) => {
-                    self.alert.lock().unwrap().merge(id, windows);
+                    let mut alert = self.alert.lock().unwrap();
+                    #[cfg(windows)]
+                    if !alert.is_open() {
+                        alert.announce_in_usage = platform::usage_foreground();
+                    }
+                    alert.merge(id, windows);
                     ctx.request_repaint_of(Id::from_hash_of("limit alert"));
                 }
                 Action::Quit => {
@@ -424,6 +428,8 @@ impl eframe::App for Pulse {
         let mut rail = self.rail.lock().unwrap();
         let before = rail.dock;
         egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(ui, |ui| {
+            #[cfg(windows)]
+            self.alert.lock().unwrap().usage_live_region(ui, rail.dock.remaining);
             if let Some(refresh) = self.browser.selected_card(ui, &report, rail.dock.remaining, &rail.marks) {
                 if refresh {
                     self.service.refresh();
