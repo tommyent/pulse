@@ -155,9 +155,10 @@ enum ThemeChecks {
                     return [c.redComponent, c.greenComponent, c.blueComponent].map { Int((min(max($0, 0), 1) * 255).rounded()) }
                 }
                 for (i, bar) in bars.enumerated() {
-                    // red: the system's, a little different in light and dark, or the theme's own alert ink
+                    // red: Groove's bar takes the theme's own alert ink when it has one (the system's red is too bright on
+                    // a pale slot); any other bar the system's red, a little different in light and dark
                     let want = bar.accent.map { [rgb(look.accents[keyPath: $0].color)] }
-                        ?? [rgb(.red, .light), rgb(.red, .dark)] + (look.ink.alert.map { [rgb($0.color)] } ?? [])
+                        ?? (shaded ? look.ink.alert.map { [rgb($0.color)] } : nil) ?? [rgb(.red, .light), rgb(.red, .dark)]
                     // The bar's rows: where the fuller card differs in one run along much of its width (its caption differs
                     // too, a word wide, and so does a card's edge).
                     var rows: [(y: Int, xs: Range<Int>)] = []
