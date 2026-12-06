@@ -195,7 +195,7 @@ impl CardDismiss {
 }
 
 pub fn card(
-    ctx: &egui::Context,
+    ui: &mut egui::Ui,
     reading: ring::Reading<'_>,
     placement: CardPlacement,
     marks: &ring::Marks,
@@ -203,14 +203,36 @@ pub fn card(
     topmost: bool,
     #[cfg(windows)] mut dismiss: Option<&mut CardDismiss>,
 ) -> (bool, bool) {
-    let rail_scale = ctx.pixels_per_point();
+    let id = egui::ViewportId::from_hash_of("usage card");
+    let rail_scale = ui.ctx().pixels_per_point();
     let available = placement.area_px.size() / rail_scale;
-    let size = vec2(332.0, 250.0).min(available);
-    let mut builder = crate::overlay("Pulse usage card").with_inner_size(size);
+    let width = available.x.min(332.0);
+    let frame = egui::Frame::central_panel(ui.style()).corner_radius(18).inner_margin(12);
+    let opening = ui.input(|i| !i.raw.viewports.contains_key(&id));
+    let mut builder = crate::overlay("Pulse usage card");
+    if opening {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, available.y)) - frame.total_margin();
+        let mut measure = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("measure card")
+                .max_rect(rect)
+                .invisible()
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        measure.ctx().accesskit_node_builder(measure.unique_id(), |node| node.set_hidden());
+        let (_, _, height) = card_contents(&mut measure, &reading, marks, busy, false);
+        let size = vec2(width, height.min(available.y));
+        builder = builder.with_inner_size(size).with_position(placement.origin(size, rail_scale, rail_scale));
+        // Win32 can show a window before applying its initial position. Reveal it after the first paint.
+        #[cfg(windows)]
+        {
+            builder = builder.with_visible(false);
+        }
+    }
     if topmost {
         builder = builder.with_always_on_top();
     }
-    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("usage card"), builder, |ui, _| {
+    ui.ctx().show_viewport_immediate(id, builder, |ui, _| {
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse usage card");
         let card_scale = ui.ctx().pixels_per_point();
@@ -227,23 +249,25 @@ pub fn card(
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         let mut refresh = false;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).corner_radius(18).inner_margin(12))
-            .show(ui, |ui| {
-                let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false);
-                close |= dismissed;
-                refresh = refreshed;
-                let height = height.min(available.y);
-                let desired = vec2(size.x, height);
-                let origin = placement.origin(desired, rail_scale, card_scale);
-                let frame = ui.ctx().input(|i| i.viewport().inner_rect);
-                if frame.is_some_and(|f| (f.size() - desired).abs().max_elem() > 1.0) {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
-                }
-                if frame.is_none_or(|f| f.min.distance(origin) > 1.0) {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
-                }
-            });
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false);
+            close |= dismissed;
+            refresh = refreshed;
+            let height = height.min(available.y);
+            let desired = vec2(width, height);
+            let origin = placement.origin(desired, rail_scale, card_scale);
+            let frame = ui.ctx().input(|i| i.viewport().inner_rect);
+            if frame.is_some_and(|f| (f.size() - desired).abs().max_elem() > 1.0) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
+            }
+            if frame.is_none_or(|f| f.min.distance(origin) > 1.0) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
+            }
+        });
+        #[cfg(windows)]
+        if opening {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        }
         (close, refresh)
     })
 }
@@ -304,6 +328,9 @@ fn card_contents(
         .inner;
     let scroll = egui::ScrollArea::vertical().show(ui, |ui| {
         rows(ui, p, Some(pool), reading.remaining);
+        if !ui.is_visible() {
+            return;
+        }
         crate::scroll_to_keyboard_focus(ui);
         let page = ui.clip_rect().height();
         for (key, delta) in [(egui::Key::PageDown, -page), (egui::Key::PageUp, page)] {
@@ -321,6 +348,66 @@ mod tests {
     use crate::tests::{focused, key};
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn opening_card_builder_matches_its_first_painted_frame() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        egui::Context::set_immediate_viewport_renderer(|ctx, mut viewport| {
+            let id = viewport.ids.this;
+            let size = viewport.builder.inner_size.unwrap();
+            let origin = viewport.builder.position.unwrap();
+            assert_eq!(origin, pos2(500.0 - size.x / 2.0, 700.0 - 4.0 - size.y));
+            let mut input = egui::RawInput {
+                viewport_id: id,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            input.viewports.insert(
+                id,
+                egui::ViewportInfo {
+                    parent: Some(viewport.ids.parent),
+                    inner_rect: Some(Rect::from_min_size(origin, size)),
+                    ..Default::default()
+                },
+            );
+            let mut out = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+            out.textures_delta.clear();
+            let commands = &out.viewport_output[&id].commands;
+            assert!(
+                !commands.iter().any(|c| matches!(
+                    c,
+                    egui::ViewportCommand::InnerSize(_) | egui::ViewportCommand::OuterPosition(_)
+                )),
+                "{size:?} {commands:?}"
+            );
+        });
+        let marks = ring::Marks::load(&ctx);
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        for provider in &report.providers {
+            for ring in &provider.rings {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    let placement = CardPlacement {
+                        area_px: Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)),
+                        rail_px: Rect::from_min_size(pos2(350.0, 700.0), vec2(300.0, 100.0)),
+                        anchor_px: pos2(500.0, 750.0),
+                        edge: Edge::Bottom,
+                    };
+                    card(
+                        ui,
+                        ring::Reading { provider, ring, remaining: false },
+                        placement,
+                        &marks,
+                        false,
+                        false,
+                        #[cfg(windows)]
+                        None,
+                    );
+                });
+                out.textures_delta.clear();
+            }
+        }
+    }
 
     #[test]
     fn card_actions_stay_beside_the_title_through_refresh() {

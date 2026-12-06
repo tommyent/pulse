@@ -266,7 +266,6 @@ impl Settings {
         if prefs != before {
             service.set_prefs(prefs);
             crate::wake_root(ui.ctx());
-            ui.ctx().request_repaint_of(crate::rail::id());
         }
         section(ui, "Desktop rings", |ui| {
             toggle_row(ui, "Show desktop rings", "", &mut dock.show);

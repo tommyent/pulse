@@ -57,12 +57,14 @@ fn heading(ui: &mut egui::Ui, text: &str) -> egui::Id {
     title.id
 }
 
-fn request_pending_layout(ctx: &egui::Context) {
+fn request_pending_layout(ctx: &egui::Context) -> bool {
     if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("pending root layout"))).is_some() {
         // A hidden root gets a logic pass first. Ask for a full pass once the backend has the command.
         ctx.send_viewport_cmd_to(Id::ROOT, Cmd::RequestPaintWhileHidden);
         ctx.request_repaint_of(Id::ROOT);
+        return true;
     }
+    false
 }
 
 enum Action {
@@ -81,6 +83,14 @@ struct Dispatch {
     ctx: egui::Context,
 }
 impl Dispatch {
+    fn service_event(&self, event: Event) {
+        if let Event::NearLimit { provider, windows } = event {
+            self.send(Action::Limit(provider, windows));
+        } else {
+            wake_root(&self.ctx);
+        }
+    }
+
     fn tray_usage(&self, anchor: Option<Rect>) {
         #[cfg(windows)]
         platform::activate_usage();
@@ -192,14 +202,7 @@ fn main() -> eframe::Result {
                 _ => {}
             })));
             let d = dispatch.clone();
-            service.set_listener(Box::new(move |event| {
-                if let Event::NearLimit { provider, windows } = event {
-                    d.send(Action::Limit(provider, windows));
-                }
-                d.ctx.request_repaint_of(Id::ROOT);
-                d.ctx.request_repaint_of(rail::id());
-                d.ctx.request_repaint_of(Id::from_hash_of("settings"));
-            }));
+            service.set_listener(Box::new(move |event| d.service_event(event)));
             let dock = if let Some(preview) = preview::Preview::requested() {
                 preview.open(dispatch.clone());
                 dock::Dock { theme: egui::ThemePreference::Light, ..Default::default() }
@@ -221,6 +224,7 @@ fn main() -> eframe::Result {
                 #[cfg(windows)]
                 tray_light: light,
                 settings: None,
+                focus_settings: false,
                 browser: Default::default(),
                 alert: Default::default(),
                 events,
@@ -229,12 +233,14 @@ fn main() -> eframe::Result {
                 quitting: false,
                 tray_popup_focused: None,
                 tray_anchor: None,
+                repaint_children: false,
             }))
         }),
     )
 }
 
 struct Pulse {
+    repaint_children: bool,
     browser: usage::Browser,
     service: Arc<dyn UsageService>,
     rail: Arc<Mutex<rail::Rail>>,
@@ -244,6 +250,7 @@ struct Pulse {
     events: mpsc::Receiver<Action>,
     dispatch: Dispatch,
     settings: Option<Arc<Mutex<settings::Settings>>>,
+    focus_settings: bool,
     alert: Arc<Mutex<alert::Alert>>,
     about: bool,
     quitting: bool,
@@ -318,7 +325,7 @@ impl eframe::App for Pulse {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        request_pending_layout(ctx);
+        self.repaint_children |= request_pending_layout(ctx);
         #[cfg(windows)]
         {
             let light = platform::taskbar_light();
@@ -352,7 +359,7 @@ impl eframe::App for Pulse {
                 }
                 Action::Settings => {
                     self.settings.get_or_insert_with(|| Arc::new(Mutex::new(settings::Settings::new())));
-                    ctx.send_viewport_cmd_to(Id::from_hash_of("settings"), Cmd::Focus);
+                    self.focus_settings = true;
                 }
                 Action::CloseSettings => {
                     self.settings = None;
@@ -360,7 +367,6 @@ impl eframe::App for Pulse {
                 Action::PreviewTheme(theme) => {
                     self.rail.lock().unwrap().dock.theme = theme;
                     ctx.set_theme(theme);
-                    ctx.request_repaint_of(Id::from_hash_of("settings"));
                 }
                 Action::PreviewState(state) => {
                     use preview::Preview;
@@ -377,8 +383,6 @@ impl eframe::App for Pulse {
                             alert.merge(provider.id, provider.windows.into_iter().take(1).collect());
                         }
                     }
-                    ctx.request_repaint_of(rail::id());
-                    ctx.request_repaint();
                 }
                 Action::Limit(id, windows) => {
                     let mut alert = self.alert.lock().unwrap();
@@ -387,7 +391,6 @@ impl eframe::App for Pulse {
                         alert.announce_in_usage = platform::usage_foreground();
                     }
                     alert.merge(id, windows);
-                    ctx.request_repaint_of(Id::from_hash_of("limit alert"));
                 }
                 Action::Quit => {
                     self.quitting = true;
@@ -424,6 +427,7 @@ impl eframe::App for Pulse {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let mut repaint_children = std::mem::take(&mut self.repaint_children);
         let report = self.service.report(SystemTime::now());
         let mut rail = self.rail.lock().unwrap();
         let before = rail.dock;
@@ -463,7 +467,7 @@ impl eframe::App for Pulse {
         }
         if rail.dock != before {
             rail.save();
-            ctx.request_repaint_of(rail::id());
+            repaint_children = true;
         }
         let visible = (rail.dock.show || rail.preview_expanded().is_some()) && !report.providers.is_empty();
         let topmost = rail.dock.topmost;
@@ -494,7 +498,11 @@ impl eframe::App for Pulse {
                     wake_root(ui.ctx());
                 }
             });
+            if repaint_children {
+                ctx.request_repaint_of(rail::id());
+            }
         }
+        let focus_settings = std::mem::take(&mut self.focus_settings);
         if let Some(settings) = self.settings.clone() {
             let service = self.service.clone();
             let rail = self.rail.clone();
@@ -523,9 +531,13 @@ impl eframe::App for Pulse {
                 if before != rail.dock {
                     rail.save();
                     wake_root(ui.ctx());
-                    ui.ctx().request_repaint_of(rail::id());
                 }
             });
+            if focus_settings {
+                ctx.send_viewport_cmd_to(Id::from_hash_of("settings"), Cmd::Focus);
+            } else if repaint_children {
+                ctx.request_repaint_of(Id::from_hash_of("settings"));
+            }
         }
         let alert = self.alert.lock().unwrap();
         if alert.is_open() {
@@ -551,6 +563,9 @@ impl eframe::App for Pulse {
                 let remaining = rail.lock().unwrap().dock.remaining;
                 alert.lock().unwrap().draw(ui, remaining);
             });
+            if repaint_children {
+                ctx.request_repaint_of(Id::from_hash_of("limit alert"));
+            }
         }
         ctx.request_repaint_after(Duration::from_secs(60));
     }
@@ -627,12 +642,37 @@ mod tests {
     }
 
     #[test]
+    fn refresh_with_settings_and_rings_closed_only_wakes_root() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let (requests, requested) = mpsc::channel();
+        ctx.set_repaint_observer(move |request| requests.send(request.viewport_id).unwrap());
+        let (sender, _actions) = mpsc::channel();
+        let dispatch = Dispatch { ctx: ctx.clone(), sender };
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let (finished, done) = mpsc::channel();
+        service.set_listener(Box::new(move |event| {
+            let last = event == Event::RefreshFinished;
+            dispatch.service_event(event);
+            if last {
+                finished.send(()).unwrap();
+            }
+        }));
+        service.refresh();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        let ids: Vec<_> = requested.try_iter().collect();
+        assert!(!ids.is_empty() && ids.iter().all(|id| *id == Id::ROOT), "{ids:?}");
+        let output = ctx.run_logic(&Default::default(), |ctx| assert!(request_pending_layout(ctx)));
+        assert_eq!(output.viewport_commands.keys().copied().collect::<Vec<_>>(), [Id::ROOT]);
+    }
+
+    #[test]
     fn hidden_root_processes_one_full_layout_request_per_wake() {
         let ctx = egui::Context::default();
         wake_root(&ctx);
-        let output = ctx.run_logic(&Default::default(), request_pending_layout);
+        let output = ctx.run_logic(&Default::default(), |ctx| assert!(request_pending_layout(ctx)));
         assert!(output.viewport_commands[&Id::ROOT].iter().any(|cmd| matches!(cmd, Cmd::RequestPaintWhileHidden)));
-        let output = ctx.run_logic(&Default::default(), request_pending_layout);
+        let output = ctx.run_logic(&Default::default(), |ctx| assert!(!request_pending_layout(ctx)));
         assert!(output.viewport_commands.is_empty());
     }
 

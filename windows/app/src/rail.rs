@@ -365,7 +365,7 @@ impl Rail {
                 edge: self.dock.edge,
             };
             let (close, refresh) = crate::usage::card(
-                &ctx,
+                ui,
                 reading,
                 placement,
                 &self.marks,
