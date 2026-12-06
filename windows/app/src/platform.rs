@@ -26,6 +26,24 @@ pub fn beep() {
     }
 }
 
+#[cfg(any(windows, test))]
+fn overlay_style(style: i32) -> i32 {
+    const WS_EX_NOACTIVATE: i32 = 0x08000000;
+    const WS_EX_TOOLWINDOW: i32 = 0x80;
+    const WS_EX_APPWINDOW: i32 = 0x40000;
+    (style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW
+}
+
+#[cfg(test)]
+#[test]
+fn overlay_styles_converge_and_preserve_the_creation_time_bitmap_setting() {
+    for bitmap in [0, 0x00200000] {
+        let updated = overlay_style(bitmap | 0x40000);
+        assert_eq!(updated, bitmap | 0x08000080);
+        assert_eq!(overlay_style(updated), updated);
+    }
+}
+
 pub fn copy_text(text: &str) -> io::Result<()> {
     #[cfg(windows)]
     let (mut command, bytes) = {
@@ -62,10 +80,6 @@ mod win {
         fn GetWindowSubclass(hwnd: Hwnd, proc: Subclass, id: usize, data: *mut usize) -> i32;
         fn RemoveWindowSubclass(hwnd: Hwnd, proc: Subclass, id: usize) -> i32;
         fn DefSubclassProc(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize;
-    }
-    #[link(name = "dwmapi")]
-    unsafe extern "system" {
-        fn DwmSetWindowAttribute(hwnd: Hwnd, attribute: u32, value: *const i32, bytes: u32) -> i32;
     }
     const HKCU: Hwnd = -2147483647isize as Hwnd;
     const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -186,22 +200,17 @@ mod win {
                 return 1;
             }
             let style = unsafe { GetWindowLongW(hwnd, -20) };
-            // The DirectComposition visual supplies pixels, including alpha, without a redirected GDI bitmap.
-            let updated = (style | 0x08000000 | 0x80 | 0x00200000) & !0x40000;
+            let updated = super::overlay_style(style);
             let mut data = 0;
-            let new_frame = unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) } == 0;
-            if new_frame {
-                unsafe {
-                    SetWindowSubclass(hwnd, overlay_frame, 1, 0);
-                    DwmSetWindowAttribute(hwnd, 2, &1, 4); // Disable DWM non-client rendering.
-                }
-            }
-            if updated != style {
+            let new_frame = unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) } == 0
+                && unsafe { SetWindowSubclass(hwnd, overlay_frame, 1, 0) } != 0;
+            let style_changed = updated != style && {
                 unsafe {
                     SetWindowLongW(hwnd, -20, updated);
+                    GetWindowLongW(hwnd, -20) == updated
                 }
-            }
-            if new_frame || updated != style {
+            };
+            if new_frame || style_changed {
                 unsafe {
                     SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37);
                 } // FRAMECHANGED without moving or activating

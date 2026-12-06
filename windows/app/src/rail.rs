@@ -52,6 +52,13 @@ impl Press {
     }
 }
 
+struct SelectedCard {
+    provider: ProviderId,
+    pool: Option<String>,
+    #[cfg(windows)]
+    dismiss: crate::usage::CardDismiss,
+}
+
 pub struct Rail {
     pub dock: Dock,
     pub save_error: Option<String>,
@@ -59,7 +66,7 @@ pub struct Rail {
     press: Option<Press>,
     glide: Option<(Pos2, f64)>,
     last_frame: Option<Rect>,
-    selected: Option<(ProviderId, Option<String>)>,
+    selected: Option<SelectedCard>,
     hover_since: Option<f64>,
 }
 
@@ -169,12 +176,13 @@ impl Rail {
         if !down {
             self.press = None;
         }
-        let area =
-            dock::logical_rect(monitor_at(screens, self.dock.monitor.unwrap_or(fallback)).unwrap_or(home), scale);
+        let area_px = monitor_at(screens, self.dock.monitor.unwrap_or(fallback)).unwrap_or(home);
+        let area = dock::logical_rect(area_px, scale);
         let vertical = self.dock.edge.vertical();
         let tucked = self.dock.tucked && !peeking && self.selected.is_none();
         let count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
         if count == 0 {
+            self.selected = None;
             return None;
         }
         let (stride, cross): (f32, f32) = match (tucked, expanded, vertical) {
@@ -216,6 +224,7 @@ impl Rail {
         ui.painter().rect_filled(bounds, if tucked { 4 } else { 18 }, ui.visuals().panel_fill);
         let mut index = 0;
         let mut card = None;
+        let mut open_card = None;
         for provider in &report.providers {
             for ring in &provider.rings {
                 let reading = Reading { provider, ring, remaining: self.dock.remaining };
@@ -292,24 +301,46 @@ impl Rail {
                         ctx.request_repaint();
                     } else if !response.clicked_by(egui::PointerButton::Primary) {
                         self.selected = None;
-                        return Some(Action::OpenCard(provider.id, ring.pool.clone()));
+                        open_card = Some(Action::OpenCard(provider.id, ring.pool.clone()));
                     } else {
-                        let key = (provider.id, ring.pool.clone());
-                        self.selected = (self.selected.as_ref() != Some(&key)).then_some(key);
+                        let same =
+                            self.selected.as_ref().is_some_and(|s| s.provider == provider.id && s.pool == ring.pool);
+                        self.selected = (!same).then(|| SelectedCard {
+                            provider: provider.id,
+                            pool: ring.pool.clone(),
+                            #[cfg(windows)]
+                            dismiss: Default::default(),
+                        });
                         ctx.request_repaint();
                     }
                 }
-                if self.selected.as_ref().is_some_and(|(id, pool)| *id == provider.id && pool == &ring.pool) {
+                if self.selected.as_ref().is_some_and(|s| s.provider == provider.id && s.pool == ring.pool) {
                     card = Some((reading, desired.min + (center - bounds.min)));
                 }
                 index += 1;
             }
         }
         ctx.request_repaint_after(Duration::from_secs(60));
+        if open_card.is_some() {
+            return open_card;
+        }
         if let Some((reading, anchor)) = card {
-            let placement = crate::usage::CardPlacement { area, rail: desired, anchor, edge: self.dock.edge };
-            let (close, refresh) =
-                crate::usage::card(&ctx, reading, placement, &self.marks, report.refreshing, self.dock.topmost);
+            let placement = crate::usage::CardPlacement {
+                area_px,
+                rail_px: desired * scale,
+                anchor_px: anchor * scale,
+                edge: self.dock.edge,
+            };
+            let (close, refresh) = crate::usage::card(
+                &ctx,
+                reading,
+                placement,
+                &self.marks,
+                report.refreshing,
+                self.dock.topmost,
+                #[cfg(windows)]
+                &mut self.selected.as_mut()?.dismiss,
+            );
             if close {
                 self.selected = None;
                 ctx.request_repaint();
@@ -394,6 +425,16 @@ mod tests {
                 );
                 out.textures_delta.clear();
                 assert!(matches!(action, Some(Action::OpenCard(ProviderId::Claude, None))));
+                let click_tree = out.platform_output.accesskit_update.unwrap();
+                for (id, button) in tree.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Button) {
+                    assert!(
+                        click_tree.nodes.iter().any(|(other, n)| {
+                            id == other && n.role() == button.role() && n.label() == button.label()
+                        }),
+                        "missing ring on the activation frame: {:?}",
+                        button.label()
+                    );
+                }
             }
         }
     }

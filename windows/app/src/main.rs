@@ -119,6 +119,7 @@ fn main() -> eframe::Result {
         wgpu_options: {
             // The default adapter selection prefers hardware and also accepts the Windows software adapter.
             let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+            setup.power_preference = wgpu::PowerPreference::LowPower;
             setup.instance_descriptor.backends = wgpu::Backends::DX12;
             setup.instance_descriptor.backend_options.dx12.presentation_system =
                 wgpu::Dx12SwapchainKind::DxgiFromVisual;
@@ -182,6 +183,7 @@ fn main() -> eframe::Result {
                 }
                 d.ctx.request_repaint_of(Id::ROOT);
                 d.ctx.request_repaint_of(rail::id());
+                d.ctx.request_repaint_of(Id::from_hash_of("settings"));
             }));
             let dock = dock::Dock::load();
             cc.egui_ctx.set_theme(dock.theme);

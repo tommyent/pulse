@@ -138,27 +138,36 @@ pub fn clamp_origin(point: Pos2, size: Vec2, area: Rect) -> Pos2 {
 }
 
 pub struct CardPlacement {
-    pub area: Rect,
-    pub rail: Rect,
-    pub anchor: Pos2,
+    pub area_px: Rect,
+    pub rail_px: Rect,
+    pub anchor_px: Pos2,
     pub edge: Edge,
 }
 
 impl CardPlacement {
-    fn origin(&self, size: Vec2) -> Pos2 {
+    fn origin(&self, size: Vec2, rail_scale: f32, card_scale: f32) -> Pos2 {
+        // The rail determines the destination DPI. Winit interprets a move at the card's current DPI.
+        let size = size * rail_scale;
+        let gap = 4.0 * rail_scale;
         let p = match self.edge {
-            Edge::Left => pos2(self.rail.right() + 4.0, self.anchor.y - size.y / 2.0),
-            Edge::Right => pos2(self.rail.left() - size.x - 4.0, self.anchor.y - size.y / 2.0),
-            Edge::Top => pos2(self.anchor.x - size.x / 2.0, self.rail.bottom() + 4.0),
-            Edge::Bottom => pos2(self.anchor.x - size.x / 2.0, self.rail.top() - size.y - 4.0),
+            Edge::Left => pos2(self.rail_px.right() + gap, self.anchor_px.y - size.y / 2.0),
+            Edge::Right => pos2(self.rail_px.left() - size.x - gap, self.anchor_px.y - size.y / 2.0),
+            Edge::Top => pos2(self.anchor_px.x - size.x / 2.0, self.rail_px.bottom() + gap),
+            Edge::Bottom => pos2(self.anchor_px.x - size.x / 2.0, self.rail_px.top() - size.y - gap),
         };
-        clamp_origin(p, size, self.area)
+        clamp_origin(p, size, self.area_px) / card_scale
+    }
+
+    #[cfg(any(windows, test))]
+    fn pointer_outside(&self, cursor_px: Pos2, frame: Rect, card_scale: f32, rail_scale: f32) -> bool {
+        !self.rail_px.expand(4.0 * rail_scale).contains(cursor_px)
+            && !(frame.expand(4.0) * card_scale).contains(cursor_px)
     }
 }
 
 #[cfg(any(windows, test))]
-#[derive(Clone, Default)]
-struct CardDismiss {
+#[derive(Default)]
+pub struct CardDismiss {
     outside_since: Option<f64>,
     escape_down: bool,
     mouse_down: bool,
@@ -186,30 +195,28 @@ pub fn card(
     marks: &ring::Marks,
     busy: bool,
     topmost: bool,
+    #[cfg(windows)] dismiss: &mut CardDismiss,
 ) -> (bool, bool) {
-    let size = vec2(332.0, 250.0).min(placement.area.size());
-    let mut builder = crate::overlay("Pulse usage card").with_inner_size(size).with_position(placement.origin(size));
+    let rail_scale = ctx.pixels_per_point();
+    let available = placement.area_px.size() / rail_scale;
+    let size = vec2(332.0, 250.0).min(available);
+    let mut builder = crate::overlay("Pulse usage card").with_inner_size(size);
     if topmost {
         builder = builder.with_always_on_top();
     }
     ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("usage card"), builder, |ui, _| {
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse usage card");
+        let card_scale = ui.ctx().pixels_per_point();
         let mut close = ui.ctx().input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
         #[cfg(windows)]
         if let Some(cursor) = crate::platform::cursor()
             && let Some(frame) = ui.ctx().input(|i| i.viewport().inner_rect)
         {
-            let cursor = cursor / ui.ctx().pixels_per_point();
-            let outside = !placement.rail.expand(4.0).contains(cursor) && !frame.expand(4.0).contains(cursor);
-            let id = egui::Id::unique("card pointer exit");
+            let outside = placement.pointer_outside(cursor, frame, card_scale, rail_scale);
             let (escape, mouse) = crate::platform::card_buttons_down();
             let now = ui.ctx().input(|i| i.time);
-            close |=
-                ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<CardDismiss>(id).update(outside, escape, mouse, now));
-            if close {
-                ui.ctx().data_mut(|d| d.remove::<CardDismiss>(id));
-            }
+            close |= dismiss.update(outside, escape, mouse, now);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         let mut refresh = false;
@@ -217,16 +224,15 @@ pub fn card(
             let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false);
             close |= dismissed;
             refresh = refreshed;
-            let height = height.min(placement.area.height());
+            let height = height.min(available.y);
             let desired = vec2(size.x, height);
-            let origin = placement.origin(desired);
-            if let Some(frame) = ui.ctx().input(|i| i.viewport().inner_rect) {
-                if (frame.height() - height).abs() > 1.0 {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
-                }
-                if frame.min.distance(origin) > 1.0 {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
-                }
+            let origin = placement.origin(desired, rail_scale, card_scale);
+            let frame = ui.ctx().input(|i| i.viewport().inner_rect);
+            if frame.is_some_and(|f| (f.size() - desired).abs().max_elem() > 1.0) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
+            }
+            if frame.is_none_or(|f| f.min.distance(origin) > 1.0) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
             }
         });
         (close, refresh)
@@ -344,6 +350,39 @@ mod tests {
                 render(key(egui::Key::Escape, egui::Modifiers::NONE));
                 tree = render(Default::default());
                 assert_eq!(focused(&tree), Some(name.as_str()));
+            }
+        }
+    }
+
+    #[test]
+    fn card_stays_on_the_rails_physical_monitor_across_dpi_changes() {
+        let size = vec2(332.0, 250.0);
+        for (edge, area_px, rail_px, primary, target, expected_px) in [
+            (
+                Edge::Left,
+                Rect::from_min_max(pos2(2560.0, 0.0), pos2(6400.0, 2160.0)),
+                Rect::from_min_size(pos2(2560.0, 0.0), vec2(132.0, 340.0)),
+                1.0,
+                2.0,
+                pos2(2700.0, 0.0),
+            ),
+            (
+                Edge::Right,
+                Rect::from_min_max(pos2(-1920.0, 0.0), pos2(0.0, 1080.0)),
+                Rect::from_min_size(pos2(-66.0, 910.0), vec2(66.0, 170.0)),
+                1.5,
+                1.0,
+                pos2(-402.0, 830.0),
+            ),
+        ] {
+            let placement = CardPlacement { area_px, rail_px, anchor_px: rail_px.center(), edge };
+            for current in [primary, target] {
+                let origin = placement.origin(size, target, current);
+                assert!(expected_px.distance(origin * current) < 0.01);
+                let frame = Rect::from_min_size(origin, size);
+                assert!(!placement.pointer_outside(rail_px.center(), frame, current, target));
+                assert!(!placement.pointer_outside(frame.center() * current, frame, current, target));
+                assert!(placement.pointer_outside(pos2(1000.0, 500.0), frame, current, target));
             }
         }
     }
