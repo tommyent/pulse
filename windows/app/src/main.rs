@@ -10,6 +10,8 @@ mod preview;
 mod rail;
 mod ring;
 mod settings;
+#[cfg(any(windows, test))]
+mod system_font;
 mod usage;
 
 use eframe::egui::{self, Rect, ViewportCommand as Cmd, ViewportId as Id, pos2, vec2};
@@ -222,6 +224,8 @@ fn main() -> eframe::Result {
             Ok(Box::new(Pulse {
                 service,
                 rail: Arc::new(Mutex::new(rail::Rail::new(&cc.egui_ctx, monitor, dock))),
+                #[cfg(windows)]
+                system_font: system_font::SystemFontTrial::from_environment(),
                 _tray: tray,
                 #[cfg(windows)]
                 tray_light: light,
@@ -246,6 +250,8 @@ struct Pulse {
     browser: usage::Browser,
     service: Arc<dyn UsageService>,
     rail: Arc<Mutex<rail::Rail>>,
+    #[cfg(windows)]
+    system_font: Option<system_font::SystemFontTrial>,
     _tray: TrayIcon,
     #[cfg(windows)]
     tray_light: bool,
@@ -489,6 +495,10 @@ impl eframe::App for Pulse {
         let report = self.service.report(SystemTime::now());
         let mut rail = self.rail.lock().unwrap();
         let before = rail.dock;
+        #[cfg(windows)]
+        if let Some(trial) = &mut self.system_font {
+            trial.apply(&ctx, rail.dock.look);
+        }
         if rail.dock.look == dock::Look::Classic {
             classic::panel(ui, 0.0, &rail.marks.gloss, false, None);
         }
