@@ -341,19 +341,30 @@ fn command_icon() -> egui::Button<'static> {
     egui::Button::new("").min_size(vec2(32.0, 32.0)).corner_radius(6).frame_when_inactive(false)
 }
 
-fn about_window(ui: &egui::Ui, open: &mut bool, look: dock::Look) {
-    let window = if look == dock::Look::Classic {
-        let title = egui::RichText::new("About Pulse").color(ui.visuals().text_color());
-        egui::Window::new(title).frame(egui::Frame::window(ui.style()).fill(classic::SURFACE))
-    } else {
-        egui::Window::new("About Pulse")
-    };
-    window.open(open).show(ui.ctx(), |ui| {
-        if look == dock::Look::Classic {
-            classic::palette(ui);
-        }
-        ui.label(concat!("Pulse ", env!("CARGO_PKG_VERSION")));
-    });
+fn about_panel(ui: &mut egui::Ui, look: dock::Look, just_opened: bool) -> bool {
+    let mut frame = egui::Frame::group(ui.style());
+    if look == dock::Look::Classic {
+        frame = frame.fill(classic::SURFACE);
+    }
+    frame
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            if look == dock::Look::Classic {
+                classic::palette(ui);
+            }
+            ui.strong("About Pulse");
+            ui.horizontal(|ui| {
+                ui.label(concat!("Pulse ", env!("CARGO_PKG_VERSION")));
+                let close = ui.button("Close");
+                if just_opened {
+                    close.request_focus();
+                }
+                close.clicked()
+                    || (close.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+            })
+            .inner
+        })
+        .inner
 }
 
 fn name_command(ui: &egui::Ui, response: egui::Response, name: &str) -> egui::Response {
@@ -379,7 +390,7 @@ fn settings_button(ui: &mut egui::Ui) -> egui::Response {
     name_command(ui, response, "Settings…")
 }
 
-fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatch: &Dispatch) {
+fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatch: &Dispatch) -> egui::Response {
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
     let (response, menu) = egui::containers::menu::MenuButton::from_button(command_icon()).ui(ui, |ui| {
         ui.checkbox(&mut dock.show, "Show rings on desktop");
@@ -398,7 +409,7 @@ fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatc
     for x in [-5.0, 0.0, 5.0] {
         ui.painter().circle_filled(response.rect.center() + vec2(x, 0.0), 1.5, ui.visuals().text_color());
     }
-    name_command(ui, response, "More");
+    name_command(ui, response, "More")
 }
 
 #[cfg(any(windows, test))]
@@ -557,33 +568,37 @@ impl eframe::App for Pulse {
                 }
                 return;
             }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.style_mut().text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(24.0));
-                heading(ui, "Usage");
-                let controls_width = 3.0 * 32.0 + 2.0 * ui.spacing().item_spacing.x;
-                ui.add_space((ui.available_width() - controls_width).max(0.0));
-                if usage::refresh_button(ui, report.refreshing, command_icon()) {
-                    self.service.refresh();
-                }
-                let settings = settings_button(ui);
-                if report.providers.iter().all(|p| p.rings.is_empty()) {
-                    self.browser.focus_entry(&settings);
-                }
-                if settings.clicked() {
-                    self.dispatch.send(Action::Settings);
-                }
-                more_menu(ui, &mut rail.dock, &mut self.about, &self.dispatch);
-            });
+            let about_was_open = self.about;
+            let more = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(24.0));
+                    heading(ui, "Usage");
+                    let controls_width = 3.0 * 32.0 + 2.0 * ui.spacing().item_spacing.x;
+                    ui.add_space((ui.available_width() - controls_width).max(0.0));
+                    if usage::refresh_button(ui, report.refreshing, command_icon()) {
+                        self.service.refresh();
+                    }
+                    let settings = settings_button(ui);
+                    if report.providers.iter().all(|p| p.rings.is_empty()) {
+                        self.browser.focus_entry(&settings);
+                    }
+                    if settings.clicked() {
+                        self.dispatch.send(Action::Settings);
+                    }
+                    more_menu(ui, &mut rail.dock, &mut self.about, &self.dispatch)
+                })
+                .inner;
+            if self.about && about_panel(ui, rail.dock.look, !about_was_open) {
+                self.about = false;
+                more.request_focus();
+            }
             if let Some(error) = &rail.save_error {
                 ui.label(error);
             }
             self.alert.lock().unwrap().tray_dismiss(ui);
             self.browser.overview(ui, &report, rail.dock.remaining, &rail.marks);
         });
-        if self.about {
-            about_window(ui, &mut self.about, rail.dock.look);
-        }
         if rail.dock != before {
             rail.save();
             repaint_children = true;
@@ -740,15 +755,16 @@ mod tests {
     fn about_uses_the_selected_surface_in_dark_mode() {
         let ctx = egui::Context::default();
         ctx.set_theme(egui::Theme::Dark);
-        let mut open = true;
         for (i, look) in [dock::Look::Windows, dock::Look::Classic, dock::Look::Windows].into_iter().enumerate() {
-            let mut render = |time| {
+            let render = |time| {
                 let input = egui::RawInput { time: Some(time), ..Default::default() };
                 ctx.run_ui(input, |ui| {
                     if look == dock::Look::Classic {
                         classic::palette(ui);
                     }
-                    about_window(ui, &mut open, look);
+                    let _ = ui.button("Settings…");
+                    about_panel(ui, look, false);
+                    ui.label("Provider readings");
                 })
             };
             render(i as f64).textures_delta.clear();
@@ -765,6 +781,17 @@ mod tests {
                 })
                 .unwrap();
             let classic = look == dock::Look::Classic;
+            let text_bounds = |label| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert!(text_bounds("Settings…").bottom() < text_bounds("About Pulse").top());
+            assert!(text_bounds("Close").bottom() < text_bounds("Provider readings").top());
             assert_eq!(version.fallback_color == egui::Color32::from_gray(246), classic);
             let is_surface = |s: &egui::Shape| {
                 matches!(s, egui::Shape::Rect(r)
@@ -847,7 +874,9 @@ mod tests {
         let mut dock = dock::Dock::default();
         let mut about = false;
         let mut render = |input| {
-            let mut out = ctx.run_ui(input, |ui| more_menu(ui, &mut dock, &mut about, &dispatch));
+            let mut out = ctx.run_ui(input, |ui| {
+                more_menu(ui, &mut dock, &mut about, &dispatch);
+            });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
