@@ -460,6 +460,7 @@ impl eframe::App for Pulse {
         }
         let visible = (rail.dock.show || rail.preview_expanded().is_some()) && !report.providers.is_empty();
         let topmost = rail.dock.topmost;
+        let remaining = rail.dock.remaining;
         if !visible {
             rail.hide();
         }
@@ -514,15 +515,23 @@ impl eframe::App for Pulse {
                 },
             );
         }
-        if self.alert.lock().unwrap().is_open() {
-            let size = vec2(360.0, 240.0);
-            let mut builder = overlay("Pulse limit alert").with_inner_size(size).with_always_on_top();
-            if let Some(area) = dock::monitor_at(
+        let alert = self.alert.lock().unwrap();
+        if alert.is_open() {
+            let scale = ctx.pixels_per_point();
+            let area = dock::monitor_at(
                 &screens,
-                ctx.input(|i| i.viewport().inner_rect.map_or(egui::Pos2::ZERO, |r| r.center()))
-                    * ctx.pixels_per_point(),
-            ) {
-                builder = builder.with_position(dock::logical_rect(area, ctx.pixels_per_point()).center() - size / 2.0);
+                ctx.input(|i| i.viewport().inner_rect.map_or(egui::Pos2::ZERO, |r| r.center())) * scale,
+            )
+            .map(|area| dock::logical_rect(area, scale));
+            let available = area.map_or_else(
+                || ctx.input(|i| i.viewport().monitor_size.unwrap_or(i.content_rect().size())),
+                |r| r.size(),
+            );
+            let size = alert.size(ui, remaining, available);
+            drop(alert);
+            let mut builder = overlay("Pulse limit alert").with_inner_size(size).with_always_on_top();
+            if let Some(area) = area {
+                builder = builder.with_position(area.center() - size / 2.0);
             }
             let alert = self.alert.clone();
             let rail = self.rail.clone();

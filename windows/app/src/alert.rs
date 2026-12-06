@@ -20,6 +20,36 @@ impl Alert {
         !self.entries.is_empty()
     }
 
+    fn lines(&self, remaining: bool) -> impl Iterator<Item = egui::RichText> {
+        self.entries.iter().flat_map(move |((id, _), window)| {
+            let percent = window.whole_percent(remaining).unwrap_or_default();
+            let unit = if remaining { "left" } else { "used" };
+            let line = format!("{} · {} · {percent}% {unit}", id.display_name(), window.label);
+            std::iter::once(egui::RichText::new(line).strong())
+                .chain(window.reset_label.as_deref().map(egui::RichText::new))
+        })
+    }
+
+    pub fn size(&self, ui: &egui::Ui, remaining: bool, available: egui::Vec2) -> egui::Vec2 {
+        let margin = egui::Frame::central_panel(ui.style()).total_margin().sum();
+        let wrap_width = (available.x.min(360.0) - margin.x).max(1.0);
+        let measure = |text: egui::RichText, style| {
+            egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), wrap_width, style).size()
+        };
+        let heading = measure(egui::RichText::new("Usage limit alert").heading(), egui::TextStyle::Heading);
+        let spacing = ui.spacing();
+        let button = (measure("Dismiss".into(), egui::TextStyle::Button) + 2.0 * spacing.button_padding)
+            .max(spacing.interact_size);
+        let mut width = heading.x.max(button.x);
+        let mut height = heading.y + spacing.item_spacing.y + button.y;
+        for line in self.lines(remaining) {
+            let size = measure(line, egui::TextStyle::Body);
+            width = width.max(size.x);
+            height += spacing.item_spacing.y + size.y;
+        }
+        (egui::vec2(width.ceil(), height.ceil()) + margin).min(available)
+    }
+
     fn dismiss_button(&mut self, ui: &mut egui::Ui, label: &str, now: Instant) -> bool {
         let elapsed = self.shown.map_or(Duration::ZERO, |shown| now.saturating_duration_since(shown));
         let wait = Duration::from_secs(1).saturating_sub(elapsed);
@@ -61,22 +91,11 @@ impl Alert {
             .show(ui, |ui| {
                 let heading = crate::heading(ui, "Usage limit alert");
                 let dismiss = self.dismiss_button(ui, "Dismiss", now);
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                egui::ScrollArea::vertical().min_scrolled_height(0.0).show(ui, |ui| {
                     let mut announcement = Vec::new();
-                    for ((id, _), window) in &self.entries {
-                        let percent = window.whole_percent(remaining).unwrap_or_default();
-                        let line = format!(
-                            "{} · {} · {}",
-                            id.display_name(),
-                            window.label,
-                            if remaining { format!("{percent}% left") } else { format!("{percent}% used") }
-                        );
-                        ui.strong(&line);
-                        announcement.push(line);
-                        if let Some(reset) = &window.reset_label {
-                            ui.label(reset);
-                            announcement.push(reset.clone());
-                        }
+                    for line in self.lines(remaining) {
+                        announcement.push(line.text().to_owned());
+                        ui.label(line);
                     }
                     ui.ctx().accesskit_node_builder(heading, |node| {
                         node.set_live(egui::accesskit::Live::Assertive);
@@ -96,6 +115,50 @@ mod tests {
     use crate::tests::click;
     use pulse_core::{Scenario, StubService, UsageService};
     use std::time::SystemTime;
+
+    #[test]
+    fn window_fits_the_last_line_and_grows_for_merged_or_wrapped_limits() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let service = StubService::new(Scenario::NearLimit, Duration::ZERO);
+        let mut window = service.report(SystemTime::now()).providers[0].windows[0].clone();
+        window.reset_label = Some("Resets in 25 min".into());
+        let mut alert = Alert::default();
+        alert.merge(ProviderId::Claude, vec![window.clone()]);
+        let available = egui::vec2(1280.0, 800.0);
+        let check = |alert: &mut Alert, remaining, max_size| {
+            let mut size = egui::Vec2::ZERO;
+            ctx.run_ui(Default::default(), |ui| size = alert.size(ui, remaining, max_size)).textures_delta.clear();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| alert.draw_at(ui, remaining, Instant::now(), || {}));
+            out.textures_delta.clear();
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let bottom = tree
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == egui::Role::Label)
+                .filter_map(|(_, n)| n.bounds())
+                .map(|r| r.y1 as f32)
+                .fold(0.0, f32::max);
+            assert!((4.0..=12.0).contains(&(size.y - bottom)), "window {size:?}, last line ends at {bottom}");
+            size
+        };
+        let single = check(&mut alert, false, available);
+        assert!(single.x < 360.0 && single.y < 130.0, "{single:?}");
+        window.label = "A longer usage window for a second account with a shared weekly limit".into();
+        window.reset_label = None;
+        alert.merge(ProviderId::Codex, vec![window]);
+        let merged = check(&mut alert, true, available);
+        assert!(merged.y > single.y && merged.x <= 360.0);
+        let narrow = check(&mut alert, true, egui::vec2(210.0, 800.0));
+        assert!(narrow.y > merged.y && narrow.x <= 210.0);
+        ctx.run_ui(Default::default(), |ui| assert_eq!(alert.size(ui, true, egui::vec2(210.0, 110.0)).y, 110.0))
+            .textures_delta
+            .clear();
+    }
 
     #[test]
     fn keyboard_can_dismiss_an_armed_alert_from_the_usage_window() {
