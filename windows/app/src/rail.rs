@@ -42,17 +42,28 @@ pub enum Action {
     OpenCard(ProviderId, Option<String>),
 }
 
+fn rail_metrics(area: Rect, vertical: bool, count: usize, expansion: f32, faces: f32) -> (Vec2, f32, f32) {
+    let along = if vertical { area.height() } else { area.width() };
+    let max_stride = (along - 8.0).max(1.0) / count as f32;
+    let full_stride = (if vertical { 86.0_f32 } else { 104.0 }).min(max_stride);
+    let stride =
+        egui::lerp(24.0_f32.min(max_stride)..=egui::lerp(34.0_f32.min(max_stride)..=full_stride, expansion), faces);
+    let cross = egui::lerp(9.0..=egui::lerp(40.0..=if vertical { 66.0 } else { 62.0 }, expansion), faces);
+    let length = count as f32 * stride + 8.0;
+    (if vertical { vec2(cross, length) } else { vec2(length, cross) }, stride, cross)
+}
+
 pub fn builder() -> egui::ViewportBuilder {
-    egui::ViewportBuilder::default()
+    let builder = egui::ViewportBuilder::default()
         .with_title("Pulse rings")
-        .with_inner_size([40.0, 180.0])
         .with_decorations(false)
         .with_resizable(false)
         .with_transparent(true)
         .with_has_shadow(false)
         .with_always_on_top()
         .with_active(false)
-        .with_taskbar(false)
+        .with_taskbar(false);
+    if cfg!(windows) { builder } else { builder.with_inner_size([40.0, 180.0]) }
 }
 
 struct Press {
@@ -86,6 +97,44 @@ struct SelectedCard {
     dismiss: crate::usage::CardDismiss,
 }
 
+fn pixel_aligned_frame(dock: &Dock, area_px: Rect, size: Vec2, scale: f32) -> Rect {
+    // Dock the rounded size so the far edge can't gain a pixel from two independent half-pixel rounds.
+    let size_px = (size * scale).round();
+    Rect::from_min_size(dock.origin(area_px, size_px).round(), size_px) / scale
+}
+
+#[cfg(any(windows, test))]
+fn resting_clip(size: Vec2, target: Vec2, expanded: Vec2, surface: Rect, actual: Rect, scale: f32) -> Option<[i32; 4]> {
+    if size != target || size == expanded {
+        return None;
+    }
+    let px = surface.translate(-actual.min.to_vec2()) * scale;
+    let extent = (actual.size() * scale).round();
+    Some([
+        px.left().floor().clamp(0.0, extent.x) as i32,
+        px.top().floor().clamp(0.0, extent.y) as i32,
+        px.right().ceil().clamp(0.0, extent.x) as i32,
+        px.bottom().ceil().clamp(0.0, extent.y) as i32,
+    ])
+}
+
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct SettledFrame(Option<([i32; 4], u64)>);
+
+#[cfg(any(windows, test))]
+impl SettledFrame {
+    fn presented(&mut self, clip: Option<[i32; 4]>, frame: u64) -> bool {
+        if let (Some(rect), Some((previous, first_frame))) = (clip, self.0)
+            && previous == rect
+        {
+            return frame > first_frame;
+        }
+        self.0 = clip.map(|rect| (rect, frame));
+        false
+    }
+}
+
 pub struct Rail {
     pub dock: Dock,
     pub save_error: Option<String>,
@@ -96,6 +145,13 @@ pub struct Rail {
     glide: Option<(Pos2, f64)>,
     last_frame: Option<Rect>,
     window_frame: Option<Rect>,
+    fixed_window: bool,
+    #[cfg(windows)]
+    region: crate::platform::RailRegion,
+    #[cfg(windows)]
+    settled: SettledFrame,
+    #[cfg(any(windows, test))]
+    revealed: bool,
     selected: Option<SelectedCard>,
     hover_px: Option<Pos2>,
     hover_since: Option<f64>,
@@ -114,10 +170,27 @@ impl Rail {
             glide: None,
             last_frame: None,
             window_frame: None,
+            fixed_window: cfg!(windows),
+            #[cfg(windows)]
+            region: Default::default(),
+            #[cfg(windows)]
+            settled: Default::default(),
+            #[cfg(any(windows, test))]
+            revealed: false,
             selected: None,
             hover_px: None,
             hover_since: None,
         }
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn initial_window(&self, screens: &[Rect], scale: f32, count: usize) -> Option<Rect> {
+        if self.revealed || count == 0 {
+            return None;
+        }
+        let area = monitor_at(screens, self.dock.monitor.unwrap_or_default())?;
+        let size = rail_metrics(area / scale, self.dock.edge.vertical(), count, 1.0, 1.0).0;
+        Some(pixel_aligned_frame(&self.dock, area, size, scale))
     }
 
     pub fn save(&mut self) {
@@ -131,6 +204,12 @@ impl Rail {
     }
 
     pub fn hide(&mut self) {
+        #[cfg(windows)]
+        {
+            self.region = Default::default();
+            self.settled = Default::default();
+            self.revealed = false;
+        }
         self.selected = None;
         self.hover_px = None;
         self.hover_since = None;
@@ -272,24 +351,21 @@ impl Rail {
         let expansion = animate("expanded rings", expanded);
         let faces = animate("visible ring faces", !tucked);
         let caption_opacity = egui::remap_clamp(expansion.min(faces), 0.82..=1.0, 0.0..=1.0);
-        let along = if vertical { area.height() } else { area.width() };
-        let max_stride = (along - 8.0).max(1.0) / count as f32;
-        let full_stride = (if vertical { 86.0_f32 } else { 104.0 }).min(max_stride);
-        let rail_size = |expansion, faces| {
-            let stride = egui::lerp(
-                24.0_f32.min(max_stride)..=egui::lerp(34.0_f32.min(max_stride)..=full_stride, expansion),
-                faces,
-            );
-            let cross = egui::lerp(9.0..=egui::lerp(40.0..=if vertical { 66.0 } else { 62.0 }, expansion), faces);
-            let length = count as f32 * stride + 8.0;
-            (if vertical { vec2(cross, length) } else { vec2(length, cross) }, stride, cross)
-        };
+        let rail_size = |expansion, faces| rail_metrics(area, vertical, count, expansion, faces);
         let (size, stride, cross) = rail_size(expansion, faces);
+        let docked = |size| {
+            if self.fixed_window {
+                pixel_aligned_frame(&self.dock, area_px, size, scale)
+            } else {
+                Rect::from_min_size(self.dock.origin(area, size), size)
+            }
+        };
+        let capsule = docked(size);
         let mut origin = self
             .press
             .as_ref()
             .filter(|p| p.dragged)
-            .map_or_else(|| self.dock.origin(area, size), |p| pos2(p.last.x / scale, p.last.y / scale) - p.offset);
+            .map_or(capsule.min, |p| pos2(p.last.x / scale, p.last.y / scale) - p.offset);
         if let Some((from, start)) = self.glide {
             let progress = ((time - start) as f32 / duration.max(0.001)).clamp(0.0, 1.0);
             if duration > 0.0 && progress < 1.0 {
@@ -299,40 +375,58 @@ impl Rail {
                 self.glide = None;
             }
         }
-        let desired = Rect::from_min_size(origin, size);
+        let displacement = origin - capsule.min;
+        let desired = capsule.translate(displacement);
         let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
+        let (full_size, full_stride, _) = rail_size(1.0, 1.0);
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
-        let window = if cfg!(any(windows, test)) {
+        let window = if self.fixed_window {
             // Windows can present the previous swap-chain frame after moving or resizing its window.
-            let room = rail_size(1.0, 1.0).0;
-            let displacement = origin - self.dock.origin(area, size);
-            Rect::from_min_size(self.dock.origin(area, room) + displacement, room)
+            docked(full_size).translate(displacement)
         } else if size != target && !self.press.as_ref().is_some_and(|p| p.dragged) && self.glide.is_none() {
             let room = self.window_frame.unwrap_or(desired).size().max(target).max(size);
             Rect::from_min_size(self.dock.origin(area, room), room)
         } else {
             desired
         };
-        if self.window_frame.is_none_or(|r| (r.size() - window.size()).length() > 0.05) {
+        let wrong_size = self.fixed_window && (actual.size() * scale).round() != (window.size() * scale).round();
+        if wrong_size || self.window_frame.is_none_or(|r| (r.size() - window.size()).length() > 0.05) {
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(window.size()));
         }
-        if self.window_frame.map(|r| r.min) != Some(window.min) {
+        let wrong_position = self.fixed_window && (frame.min * scale).round() != (window.min * scale).round();
+        if wrong_position || self.window_frame.map(|r| r.min) != Some(window.min) {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(window.min));
         }
         self.window_frame = Some(window);
-        let offset = self.dock.origin(area, size) - self.dock.origin(area, actual.size());
-        let bounds = Rect::from_min_size(actual.min + offset, size);
+        let offset = if self.fixed_window {
+            // The reported frame can still have the old DPI's dimensions while the resize is pending.
+            let host_origin = (frame.min * scale).round() / scale;
+            (desired.min - host_origin).clamp(Vec2::ZERO, (actual.size() - capsule.size()).max(Vec2::ZERO))
+        } else {
+            capsule.min - docked(actual.size()).min
+        };
+        let bounds = Rect::from_min_size(actual.min + offset, capsule.size());
         let surface = bounds.intersect(actual);
         #[cfg(windows)]
         {
-            let at_rest = size == target
-                && size != window.size()
-                && (actual.size() - window.size()).abs().max_elem() * scale <= 1.0;
-            // Let the final compact frame reach the compositor before trimming the transparent margins.
-            let clip = at_rest && self.last_frame == Some(desired);
-            crate::platform::rail_clip(clip.then(|| surface.translate(-actual.min.to_vec2()) * scale));
-            if at_rest && !clip {
+            let moving = self.glide.is_some() || self.press.as_ref().is_some_and(|press| press.dragged);
+            let clip = if moving { None } else { resting_clip(size, target, full_size, surface, actual, scale) };
+            let presented = self.settled.presented(clip, ctx.cumulative_frame_nr());
+            self.region.apply(if presented { clip } else { None });
+            if clip.is_some() && !presented {
                 ctx.request_repaint();
+            }
+            if !self.revealed {
+                // A DPI hop can leave the real frame one or two physical pixels off after a resize.
+                let near_dock = ((frame.min - window.min) * scale).round().abs().max_elem() <= 2.0
+                    && ((actual.size() - window.size()) * scale).round().abs().max_elem() <= 2.0;
+                if !near_dock || (clip.is_some() && !presented) {
+                    ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+                    ctx.request_repaint();
+                } else {
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                    self.revealed = true;
+                }
             }
         }
         self.last_frame = Some(desired);
@@ -509,14 +603,159 @@ mod tests {
         assert_eq!(press.velocity(1.0), Vec2::ZERO);
     }
 
+    macro_rules! test_both_windows {
+        ($($test:ident),+ $(,)?) => {
+            mod fixed { $(#[test] fn $test() { super::$test(true); })+ }
+            mod resizing { $(#[test] fn $test() { super::$test(false); })+ }
+        };
+    }
+
     #[test]
-    fn expanding_and_collapsing_keep_each_docked_edge_fixed() {
+    fn clipping_waits_for_a_new_frame_even_with_multiple_layout_passes() {
+        let compact = Some([26, 130, 66, 308]);
+        let mut settled = SettledFrame::default();
+        assert!(!settled.presented(compact, 20));
+        assert!(!settled.presented(compact, 20));
+        assert!(settled.presented(compact, 21));
+        assert!(!settled.presented(None, 22));
+        assert!(!settled.presented(compact, 23));
+        assert!(settled.presented(compact, 24));
+    }
+
+    #[test]
+    fn initial_window_uses_expanded_geometry_on_the_saved_monitor() {
+        let screens = [
+            Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1040.0)),
+            Rect::from_min_size(pos2(-1600.0, 0.0), vec2(1600.0, 900.0)),
+        ];
+        let mut rail = Rail::new(&egui::Context::default(), Some(screens[1].center()), Dock::default());
+        let frame = rail.initial_window(&screens, 1.25, 5).unwrap() * 1.25;
+        assert_eq!(frame.round(), Rect::from_min_size(pos2(-83.0, 176.0), vec2(83.0, 548.0)));
+        rail.revealed = true;
+        assert!(rail.initial_window(&screens, 1.25, 5).is_none());
+    }
+
+    #[test]
+    fn docked_capsules_and_regions_fit_the_work_area_in_physical_pixels() {
+        use dock::Edge::*;
+        for scale in [1.0, 1.25, 1.5, 2.25] {
+            for edge in [Left, Right, Top, Bottom] {
+                let full = if edge.vertical() { vec2(66.0, 438.0) } else { vec2(528.0, 62.0) };
+                for origin in [Pos2::ZERO, pos2(-1920.0, -1040.0)] {
+                    let area = Rect::from_min_size(origin, vec2(1920.0, 1040.0));
+                    for fraction in [0.0, 0.5, 1.0] {
+                        let dock = Dock { edge, fraction, ..Dock::default() };
+                        let host = pixel_aligned_frame(&dock, area, full, scale);
+                        let host_px = Rect::from_min_size((host.min * scale).round(), (host.size() * scale).round());
+                        assert!(area.contains_rect(host_px));
+                        for (cross, length) in [(40.0, 178.0), (9.0, 128.0)] {
+                            let size = if edge.vertical() { vec2(cross, length) } else { vec2(length, cross) };
+                            let capsule = pixel_aligned_frame(&dock, area, size, scale);
+                            let px = (capsule * scale).round();
+                            assert!(host_px.contains_rect(px));
+                            let gap = match edge {
+                                Left => px.left() - area.left(),
+                                Right => area.right() - px.right(),
+                                Top => px.top() - area.top(),
+                                Bottom => area.bottom() - px.bottom(),
+                            };
+                            assert_eq!(gap, 0.0);
+                            let actual = Rect::from_min_size(Pos2::ZERO, host.size());
+                            let surface = capsule.translate(-host.min.to_vec2());
+                            let [l, t, r, b] = resting_clip(size, size, full, surface, actual, scale).unwrap();
+                            let clip = Rect::from_min_max(pos2(l as f32, t as f32), pos2(r as f32, b as f32))
+                                .translate(host_px.min.to_vec2());
+                            assert!(host_px.contains_rect(clip) && clip.contains_rect(px));
+                            if scale == 1.0 && edge == Right && fraction == 0.5 {
+                                assert_eq!(
+                                    [l, t, r, b],
+                                    if cross == 40.0 { [26, 130, 66, 308] } else { [57, 155, 66, 283] }
+                                );
+                            }
+                            assert_eq!(resting_clip(size, full, full, surface, actual, scale), None);
+                            assert_eq!(resting_clip(full, full, full, actual, actual, scale), None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dpi_hops_repair_actual_size_and_clip_while_the_resize_is_pending() {
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let full = vec2(66.0, 438.0);
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(3840.0, 2160.0));
+        for hops in [&[1.25, 2.50][..], &[1.25, 1.50, 1.75], &[1.25, 1.50, 2.25]] {
+            let mut physical = (full * hops[0]).round();
+            for pair in hops.windows(2) {
+                physical = (physical / pair[0] * pair[1]).round();
+            }
+            let scale = *hops.last().unwrap();
+            let expected = (full * scale).round();
+            assert_ne!(physical, expected);
+            for tucked in [false, true] {
+                let size = if tucked { vec2(9.0, 128.0) } else { vec2(40.0, 178.0) };
+                let ctx = egui::Context::default();
+                let mut rail = Rail::new(&ctx, None, Dock { tucked, ..Dock::default() });
+                rail.fixed_window = true;
+                let host = pixel_aligned_frame(&rail.dock, area, full, scale);
+                rail.window_frame = Some(host);
+                for physical in [physical, expected] {
+                    let actual = Rect::from_min_size(Pos2::ZERO, physical / scale);
+                    let mut input = RawInput { screen_rect: Some(actual), ..Default::default() };
+                    let vp = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+                    vp.native_pixels_per_point = Some(scale);
+                    vp.inner_rect = Some(actual.translate(host.min.to_vec2()));
+                    let mut out = ctx.run_ui(input, |ui| {
+                        rail.show(ui, &report, &[area]);
+                    });
+                    out.textures_delta.clear();
+                    let cmds = &out.viewport_output[&ViewportId::ROOT].commands;
+                    assert_eq!(
+                        cmds.iter().any(
+                            |cmd| matches!(cmd, ViewportCommand::InnerSize(v) if (*v * scale).round() == expected)
+                        ),
+                        physical != expected,
+                        "{scale}x physical={physical:?} expected={expected:?} cmds={cmds:?} window={:?}",
+                        rail.window_frame
+                    );
+                    let surface = out
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(r) if r.fill == SURFACE => Some(r.rect),
+                            _ => None,
+                        })
+                        .unwrap();
+                    let [l, t, r, b] = resting_clip(size, size, full, surface, actual, scale).unwrap();
+                    assert!(l > 0 && t > 0 && r <= physical.x as i32 && b <= physical.y as i32);
+                    assert_eq!((surface.right() * scale).round() + (host.min.x * scale).round(), area.right());
+                }
+            }
+        }
+    }
+
+    test_both_windows!(
+        expanding_and_collapsing_keep_each_docked_edge_fixed,
+        click_during_expansion_opens_the_ring_on_each_edge,
+        stationary_hover_survives_resize_without_another_pointer_event,
+        slow_push_to_retuck_starts_a_fresh_hover_delay,
+        fast_drag_keeps_a_peeked_rail_under_the_pointer_until_release,
+        hover_expansion_rounds_the_current_frame_while_waiting_for_the_resize,
+        desktop_ring_buttons_expose_each_pools_core_sentence_and_health,
+        tucked_rail_draws_only_known_ticks_and_only_distinct_limit_badges,
+        hover_push_to_tuck_and_click_to_restore,
+    );
+
+    fn expanding_and_collapsing_keep_each_docked_edge_fixed(fixed_window: bool) {
         use dock::Edge::*;
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         for (edge, width) in [(Left, 1200.0), (Right, 1200.0), (Top, 1200.0), (Bottom, 1200.0), (Top, 420.0)] {
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0));
             let ctx = egui::Context::default();
             let mut rail = Rail::new(&ctx, None, Dock { edge, ..Dock::default() });
+            rail.fixed_window = fixed_window;
             let mut widths = Vec::new();
             for step in 0..40 {
                 let expanded = (1..20).contains(&step);
@@ -566,12 +805,14 @@ mod tests {
                 } else if frame.size().min_elem() < 55.0 {
                     assert!(captions.is_empty());
                 }
-                if step > 0 {
+                if step > 0 && fixed_window {
                     assert_eq!(rail.window_frame, Some(host), "{edge:?} frame {step}");
                     assert!(!out.viewport_output[&ViewportId::ROOT].commands.iter().any(|command| matches!(
                         command,
                         ViewportCommand::InnerSize(_) | ViewportCommand::OuterPosition(_)
                     )));
+                }
+                if step > 0 && (fixed_window || step == 6 || step == 26) {
                     let surface = out
                         .shapes
                         .iter()
@@ -601,11 +842,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn click_during_expansion_opens_the_ring_on_each_edge() {
+    fn click_during_expansion_opens_the_ring_on_each_edge(fixed_window: bool) {
         for edge in [dock::Edge::Left, dock::Edge::Right, dock::Edge::Top, dock::Edge::Bottom] {
             let ctx = egui::Context::default();
             let mut rail = Rail::new(&ctx, None, Dock { edge, ..Dock::default() });
+            rail.fixed_window = fixed_window;
             let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
             pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
             let cursor = rail.last_frame.unwrap().center();
@@ -656,15 +897,16 @@ mod tests {
         .clear();
     }
 
-    #[test]
-    fn stationary_hover_survives_resize_without_another_pointer_event() {
+    fn stationary_hover_survives_resize_without_another_pointer_event(fixed_window: bool) {
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         for edge in [dock::Edge::Left, dock::Edge::Right, dock::Edge::Top, dock::Edge::Bottom] {
             for tucked in [false, true] {
                 let ctx = egui::Context::default();
                 let mut rail = Rail::new(&ctx, None, Dock { edge, tucked, peek: true, ..Dock::default() });
+                rail.fixed_window = fixed_window;
                 pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
                 let cursor = rail.last_frame.unwrap().center();
+                let initial_host = rail.window_frame.unwrap();
                 pointer_frame(&mut rail, &ctx, &report, 0.1, Some(cursor), None);
                 let mut thickness = rail.last_frame.unwrap().size().min_elem();
                 for i in 1..=90 {
@@ -673,16 +915,17 @@ mod tests {
                     assert!(current >= thickness, "{edge:?}, tucked={tucked}");
                     thickness = current;
                 }
+                assert_eq!(rail.window_frame == Some(initial_host), fixed_window);
                 assert_eq!(thickness, if edge.vertical() { 66.0 } else { 62.0 });
             }
         }
     }
 
-    #[test]
-    fn slow_push_to_retuck_starts_a_fresh_hover_delay() {
+    fn slow_push_to_retuck_starts_a_fresh_hover_delay(fixed_window: bool) {
         let ctx = egui::Context::default();
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         let mut rail = Rail::new(&ctx, None, Dock { tucked: true, peek: true, ..Dock::default() });
+        rail.fixed_window = fixed_window;
         pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
         let tick = rail.last_frame.unwrap().center();
         pointer_frame(&mut rail, &ctx, &report, 0.1, Some(tick), None);
@@ -708,8 +951,7 @@ mod tests {
         assert_eq!(rail.last_frame.unwrap().width(), peek.width());
     }
 
-    #[test]
-    fn fast_drag_keeps_a_peeked_rail_under_the_pointer_until_release() {
+    fn fast_drag_keeps_a_peeked_rail_under_the_pointer_until_release(fixed_window: bool) {
         use dock::Edge::*;
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         for (edge, step) in
@@ -717,6 +959,7 @@ mod tests {
         {
             let ctx = egui::Context::default();
             let mut rail = Rail::new(&ctx, None, Dock { edge, tucked: true, peek: true, ..Dock::default() });
+            rail.fixed_window = fixed_window;
             pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
             let start = rail.last_frame.unwrap().center();
             pointer_frame(&mut rail, &ctx, &report, 0.1, Some(start), None);
@@ -737,12 +980,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn hover_expansion_rounds_the_current_frame_while_waiting_for_the_resize() {
+    fn hover_expansion_rounds_the_current_frame_while_waiting_for_the_resize(fixed_window: bool) {
         let ctx = egui::Context::default();
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
         let collapsed = Rect::from_min_size(Pos2::ZERO, vec2(40.0, 178.0));
         let mut rail = Rail::new(&ctx, None, Dock::default());
+        rail.fixed_window = fixed_window;
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         let input = RawInput {
             screen_rect: Some(collapsed),
@@ -758,14 +1001,14 @@ mod tests {
             if rect.rect == collapsed && rect.corner_radius == egui::CornerRadius::same(20))));
     }
 
-    #[test]
-    fn desktop_ring_buttons_expose_each_pools_core_sentence_and_health() {
+    fn desktop_ring_buttons_expose_each_pools_core_sentence_and_health(fixed_window: bool) {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
         for scenario in [Scenario::Typical, Scenario::Trouble, Scenario::NearLimit, Scenario::FirstLaunch] {
             for remaining in [true, false] {
                 let ctx = egui::Context::default();
                 ctx.enable_accesskit();
                 let mut rail = Rail::new(&ctx, None, Dock { remaining, ..Dock::default() });
+                rail.fixed_window = fixed_window;
                 let report = StubService::new(scenario, Duration::ZERO).report(SystemTime::now());
                 let mut out = ctx.run_ui(Default::default(), |ui| {
                     rail.show(ui, &report, &[screen]);
@@ -819,12 +1062,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tucked_rail_draws_only_known_ticks_and_only_distinct_limit_badges() {
+    fn tucked_rail_draws_only_known_ticks_and_only_distinct_limit_badges(fixed_window: bool) {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
         for scenario in [Scenario::FirstLaunch, Scenario::NearLimit, Scenario::Trouble] {
             let ctx = egui::Context::default();
             let mut rail = Rail::new(&ctx, None, Dock { tucked: true, ..Dock::default() });
+            rail.fixed_window = fixed_window;
             let report = StubService::new(scenario, Duration::ZERO).report(SystemTime::now());
             let mut out = ctx.run_ui(Default::default(), |ui| {
                 rail.show(ui, &report, &[screen]);
@@ -845,12 +1088,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn hover_push_to_tuck_and_click_to_restore() {
+    fn hover_push_to_tuck_and_click_to_restore(fixed_window: bool) {
         let ctx = egui::Context::default();
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         let mut rail = Rail::new(&ctx, Some(screen.center()), Dock::default());
+        rail.fixed_window = fixed_window;
         let mut frame = Rect::from_min_size(pos2(1160.0, 360.0), vec2(40.0, 178.0));
         let mut time = 0.0;
         let mut stationary = None;

@@ -562,21 +562,34 @@ impl eframe::App for Pulse {
             rail.save();
             repaint_children = true;
         }
-        let visible = (rail.dock.show || rail.preview_expanded().is_some()) && !report.providers.is_empty();
+        let ring_count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
+        let visible = (rail.dock.show || rail.preview_expanded().is_some()) && ring_count > 0;
         let topmost = rail.dock.topmost;
         let remaining = rail.dock.remaining;
         if !visible {
             rail.hide();
         }
-        drop(rail);
         let screens = screens(frame);
+        #[cfg(windows)]
+        let initial_window = rail.initial_window(&screens, ctx.pixels_per_point(), ring_count);
+        drop(rail);
         if visible {
             let rail = self.rail.clone();
             let service = self.service.clone();
             let d = self.dispatch.clone();
             let areas = screens.clone();
             let level = if topmost { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
-            ctx.show_viewport_deferred(rail::id(), rail::builder().with_window_level(level), move |ui, _| {
+            let builder = rail::builder().with_window_level(level);
+            #[cfg(windows)]
+            let builder = if let Some(initial) = initial_window {
+                ctx.send_viewport_cmd_to(rail::id(), Cmd::RequestPaintWhileHidden);
+                ctx.request_repaint_of(rail::id());
+                ctx.request_repaint_after(Duration::from_millis(30));
+                builder.with_visible(false).with_inner_size(initial.size()).with_position(initial.min)
+            } else {
+                builder
+            };
+            ctx.show_viewport_deferred(rail::id(), builder, move |ui, _| {
                 let mut rail = rail.lock().unwrap();
                 let before = rail.dock;
                 match rail.show(ui, &service.report(SystemTime::now()), &areas) {

@@ -34,6 +34,22 @@ fn overlay_style(style: i32) -> i32 {
     (style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW
 }
 
+#[cfg(any(windows, test))]
+fn rail_popup_styles(style: i32, extended: i32) -> (i32, i32) {
+    const WS_POPUP: i32 = 0x80000000u32 as i32;
+    const WS_OVERLAPPEDWINDOW: i32 = 0x00cf0000;
+    const EXTENDED_EDGES: i32 = 0x100 | 0x200 | 0x20000; // WINDOWEDGE, CLIENTEDGE, STATICEDGE
+    ((style & !WS_OVERLAPPEDWINDOW) | WS_POPUP, overlay_style(extended) & !EXTENDED_EDGES)
+}
+
+#[cfg(test)]
+#[test]
+fn rail_is_a_popup_without_client_or_nonclient_borders() {
+    let styles = rail_popup_styles(0x14cf0000, 0x00040310);
+    assert_eq!(styles, (0x94000000u32 as i32, 0x08000090));
+    assert_eq!(rail_popup_styles(styles.0, styles.1), styles);
+}
+
 #[cfg(test)]
 #[test]
 fn overlay_styles_converge_and_preserve_the_creation_time_bitmap_setting() {
@@ -109,7 +125,9 @@ mod win {
         fn EnumThreadWindows(thread: u32, callback: unsafe extern "system" fn(Hwnd, isize) -> i32, param: isize)
         -> i32;
         fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, len: i32) -> i32;
-        fn GetWindowRgnBox(hwnd: Hwnd, rect: *mut [i32; 4]) -> i32;
+        fn GetClientRect(hwnd: Hwnd, rect: *mut [i32; 4]) -> i32;
+        fn GetDC(hwnd: Hwnd) -> *mut c_void;
+        fn ReleaseDC(hwnd: Hwnd, dc: *mut c_void) -> i32;
         fn SetWindowRgn(hwnd: Hwnd, region: *mut c_void, redraw: i32) -> i32;
         fn GetWindowLongW(hwnd: Hwnd, index: i32) -> i32;
         fn SetWindowLongW(hwnd: Hwnd, index: i32, value: i32) -> i32;
@@ -125,8 +143,14 @@ mod win {
     }
     #[link(name = "gdi32")]
     unsafe extern "system" {
+        fn PatBlt(dc: *mut c_void, x: i32, y: i32, w: i32, h: i32, op: u32) -> i32;
         fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut c_void;
         fn DeleteObject(object: *mut c_void) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmFlush() -> i32;
+        fn DwmSetWindowAttribute(hwnd: Hwnd, attribute: u32, value: *const c_void, size: u32) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -194,9 +218,27 @@ mod win {
         unsafe { (GetAsyncKeyState(0x1b) < 0, GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0) }
     }
 
-    unsafe extern "system" fn overlay_frame(hwnd: Hwnd, msg: u32, w: usize, l: isize, id: usize, _: usize) -> isize {
+    fn clear_rail_background(hwnd: Hwnd, dc: *mut c_void) -> bool {
+        let mut rect = [0; 4];
+        // BLACKNESS clears the GDI backing pixels to transparent black under winit's blur-behind surface.
+        unsafe { GetClientRect(hwnd, &raw mut rect) != 0 && PatBlt(dc, 0, 0, rect[2], rect[3], 0x42) != 0 }
+    }
+
+    unsafe extern "system" fn overlay_frame(hwnd: Hwnd, msg: u32, w: usize, l: isize, id: usize, rail: usize) -> isize {
         match msg {
-            0x0083 if w != 0 => return 0, // WM_NCCALCSIZE: the whole borderless window is client area.
+            // winit writes both styles again when it shows the window or changes its topmost flag.
+            0x007c if rail != 0 && l != 0 => {
+                // WM_STYLECHANGING, STYLESTRUCT { styleOld, styleNew }
+                let next = unsafe { &mut (*(l as *mut [i32; 2]))[1] };
+                match w as i32 {
+                    -16 => *next = super::rail_popup_styles(*next, 0).0,
+                    -20 => *next = super::rail_popup_styles(0, *next).1,
+                    _ => {}
+                }
+            }
+            0x0014 if rail != 0 && clear_rail_background(hwnd, w as *mut c_void) => return 1, // WM_ERASEBKGND
+            0x0085 if rail != 0 => return 0, // WM_NCPAINT: the popup has no native frame.
+            0x0083 if w != 0 => return 0,    // WM_NCCALCSIZE: the whole borderless window is client area.
             0x0082 => unsafe {
                 RemoveWindowSubclass(hwnd, overlay_frame, id);
             },
@@ -222,29 +264,39 @@ mod win {
     }
 
     // Keep the unused part of the resting rail window click-through to other applications.
-    pub fn rail_clip(rect: Option<eframe::egui::Rect>) {
-        let Some(hwnd) = window_named("Pulse rings") else { return };
-        let mut current = [0; 4];
-        let kind = unsafe { GetWindowRgnBox(hwnd, &raw mut current) };
-        let Some(rect) = rect else {
-            if kind != 0 {
-                unsafe { SetWindowRgn(hwnd, ptr::null_mut(), 1) };
+    #[derive(Default)]
+    pub struct RailRegion {
+        window: usize,
+        applied: Option<[i32; 4]>,
+    }
+
+    impl RailRegion {
+        pub fn apply(&mut self, rect: Option<[i32; 4]>) {
+            let Some(hwnd) = window_named("Pulse rings") else { return };
+            if self.window != hwnd as usize {
+                self.window = hwnd as usize;
+                self.applied = None;
             }
-            return;
-        };
-        let [left, top, right, bottom] = [
-            rect.left().floor() as i32,
-            rect.top().floor() as i32,
-            rect.right().ceil() as i32,
-            rect.bottom().ceil() as i32,
-        ];
-        if kind == 2 && current == [left, top, right, bottom] {
-            return;
-        }
-        unsafe {
-            let region = CreateRectRgn(left, top, right, bottom);
-            if !region.is_null() && SetWindowRgn(hwnd, region, 1) == 0 {
-                DeleteObject(region); // Windows owns the region on success.
+            if self.applied == rect {
+                return;
+            }
+            let Some([left, top, right, bottom]) = rect else {
+                if unsafe { SetWindowRgn(hwnd, ptr::null_mut(), 1) } != 0 {
+                    self.applied = None;
+                }
+                return;
+            };
+            unsafe {
+                let region = CreateRectRgn(left, top, right, bottom);
+                if !region.is_null() {
+                    // The compact frame was submitted on the previous paint. Let DWM present it before cropping.
+                    DwmFlush();
+                    if SetWindowRgn(hwnd, region, 1) == 0 {
+                        DeleteObject(region);
+                    } else {
+                        self.applied = rect; // Windows owns the region on success.
+                    }
+                }
             }
         }
     }
@@ -272,20 +324,41 @@ mod win {
     // winit's active flag affects the initial show. Keep clicks on an overlay from activating it later.
     pub fn nonactivating(title: &str) {
         let Some(hwnd) = window_named(title) else { return };
+        let rail = title == "Pulse rings";
         let style = unsafe { GetWindowLongW(hwnd, -20) };
-        let updated = super::overlay_style(style);
+        let normal = unsafe { GetWindowLongW(hwnd, -16) };
+        let (popup, updated) =
+            if rail { super::rail_popup_styles(normal, style) } else { (normal, super::overlay_style(style)) };
         let mut data = 0;
         let new_frame = unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) } == 0
-            && unsafe { SetWindowSubclass(hwnd, overlay_frame, 1, 0) } != 0;
+            && unsafe { SetWindowSubclass(hwnd, overlay_frame, 1, usize::from(rail)) } != 0;
+        if popup != normal {
+            unsafe { SetWindowLongW(hwnd, -16, popup) };
+        }
         let style_changed = updated != style && {
             unsafe {
                 SetWindowLongW(hwnd, -20, updated);
                 GetWindowLongW(hwnd, -20) == updated
             }
         };
-        if new_frame || style_changed {
+        if new_frame || style_changed || normal != popup {
             unsafe {
+                if rail && new_frame {
+                    let no_border = 0xfffffffeu32; // DWMWA_COLOR_NONE
+                    DwmSetWindowAttribute(hwnd, 34, (&raw const no_border).cast(), 4); // DWMWA_BORDER_COLOR
+                    // Windows 11 24H2 can directly honor the cleared backing bitmap's alpha.
+                    // Earlier builds keep the transparent blur-behind surface established by winit.
+                    let alpha = 1i32;
+                    DwmSetWindowAttribute(hwnd, 39, (&raw const alpha).cast(), 4); // DWMWA_REDIRECTIONBITMAP_ALPHA
+                }
                 SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37);
+                if rail {
+                    let dc = GetDC(hwnd);
+                    if !dc.is_null() {
+                        clear_rail_background(hwnd, dc);
+                        ReleaseDC(hwnd, dc);
+                    }
+                }
             } // FRAMECHANGED without moving or activating
         }
     }
