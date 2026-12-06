@@ -33,7 +33,7 @@ enum ThemeChecks {
         checkAgentPrompt()
         checkBarColours()
         checkHiddenLabels()
-        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Classic identical in both modes, the agent prompt, every theme's bars in the provider's colour at every finish, no backing behind a hidden label")
+        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Classic identical in both modes, the agent prompt, every theme's bars in the provider's colour and red when nearly spent at every finish, no backing behind a hidden label")
     }
 
     /// Settings' Copy Agent Prompt: the guide's whole path in quotes (spaces and all), the name when there is one.
@@ -97,8 +97,9 @@ enum ThemeChecks {
     }
 
     /// Every built-in and collection theme, in each mode it fits, at Default, Liquid, Glass and Frosted: each
-    /// provider's usage bar is drawn in that provider's colour (pulse-a4i: Classic's were grey in the rail's card).
-    /// The real cards, drawn empty and at 80%: what the fuller bar adds to the picture has to be the accent.
+    /// provider's usage bar is drawn in that provider's colour, and a nearly spent one in red (pulse-a4i: Classic's
+    /// were grey in the rail's card). The real cards, drawn empty and used: the bar is what the fuller card adds.
+    /// The colour expected comes from the theme's own fields, never through the lookup the card draws with.
     @MainActor static func checkBarColours() {
         _ = NSApplication.shared
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -110,19 +111,19 @@ enum ThemeChecks {
             guard case .success(let file) = ThemeStore.decode(try! Data(contentsOf: url)) else { fatalError("themes/\(id).json is refused") }
             themes.append(PulseTheme(id: id, file: file))
         }
-        assert(themes.count == 25, "Pulse's own five and the collection's twenty: \(themes.count)")
-        let bars: [(id: AccountID, pool: Int)] = [(.claude, 0), (.codex, 0), (.grok, 0), (.antigravity, 0), (.antigravity, 1)]
-        let width = 320, band = 150   // a card's width and the band it's drawn in: a point belongs to one provider's card
-        // Two columns of the same cards, empty on the left and at 80% on the right.
-        func cards(_ theme: PulseTheme, _ slot: ColorScheme, _ finish: GlassLevel?) -> NSBitmapImageRep {
-            var saved = AppState.Persisted()
-            saved.glassLevel = finish
-            saved.wallpaperDark = "pulse"; saved.wallpaperLight = "pulse"   // Pulse's own pictures: the same on every Mac
-            return drawn(HStack(spacing: 0) {
-                ForEach([0.0, 80], id: \.self) { used in
-                    let windows = [UsageWindow(id: "weekly_all", label: "Weekly", percentUsed: used, resetsAt: nil)]
+        assert(themes.count > PulseThemeFile.builtIn.count, "the collection's themes as well as the built-in ones: \(themes.count)")
+        // accent nil: a nearly spent window, red whoever's it is
+        let bars: [(id: AccountID, pool: Int, used: Double, accent: KeyPath<PulseSkin.Accents, SkinColor>?)] = [
+            (.claude, 0, 80, \.claude), (.codex, 0, 80, \.codex), (.grok, 0, 80, \.grok),
+            (.antigravity, 0, 80, \.antigravity), (.antigravity, 1, 80, \.antigravity2), (.claude, 0, 98, nil)]
+        let width = 320, band = 150   // a card's width and the band it's drawn in: a point belongs to one card
+        // Two columns of the same cards, empty on the left and used on the right.
+        func cards(_ theme: PulseTheme, _ slot: ColorScheme, _ saved: AppState.Persisted) -> NSBitmapImageRep {
+            drawn(HStack(spacing: 0) {
+                ForEach([false, true], id: \.self) { used in
                     VStack(spacing: 0) {
                         ForEach(Array(bars.enumerated()), id: \.offset) { _, bar in
+                            let windows = [UsageWindow(id: "weekly_all", label: "Weekly", percentUsed: used ? bar.used : 0, resetsAt: nil)]
                             UsageCard(snapshot: AccountSnapshot(id: bar.id, displayName: "Sample", planLabel: "", health: .ok,
                                                                 windows: windows, fetchedAt: .now, source: .mock),
                                       windows: windows, pool: bar.pool, tailEdge: .top)
@@ -138,28 +139,58 @@ enum ThemeChecks {
         var drawnLooks = 0, wrong: [String] = []
         for theme in themes { for slot in [ColorScheme.dark, .light] where theme.file.appearance.fits(slot) {
             for finish in [nil] + GlassLevel.allCases.map(Optional.some) {
-                let rep = cards(theme, slot, finish), data = rep.bitmapData!
+                var saved = AppState.Persisted()
+                saved.glassLevel = finish
+                saved.wallpaperDark = "pulse"; saved.wallpaperLight = "pulse"   // Pulse's own pictures: the same on every Mac
+                let rep = cards(theme, slot, saved), data = rep.bitmapData!
                 assert(rep.bitsPerPixel == 32 && !rep.bitmapFormat.contains(.alphaFirst) && rep.pixelsWide == 2 * width
                        && rep.pixelsHigh == band * bars.count, "the picture is the two columns, red first")
-                for (i, bar) in bars.enumerated() {
-                    let accent = NSColor(theme.file.look.accent(bar.id, pool: bar.pool)).usingColorSpace(rep.colorSpace)!
-                    let want = [accent.redComponent, accent.greenComponent, accent.blueComponent].map { Int(min(max($0, 0), 1) * 255) }
-                    var changed = 0, inAccent = 0   // points the fuller bar changed, and those of them in the accent
-                    for y in i * band ..< (i + 1) * band {
-                        for x in 0 ..< width {
-                            let empty = y * rep.bytesPerRow + x * 4, full = empty + width * 4
-                            let r = Int(data[full]), g = Int(data[full + 1]), b = Int(data[full + 2])
-                            guard abs(r - Int(data[empty])) > 8 || abs(g - Int(data[empty + 1])) > 8 || abs(b - Int(data[empty + 2])) > 8 else { continue }
-                            changed += 1
-                            if abs(r - want[0]) <= 20, abs(g - want[1]) <= 20, abs(b - want[2]) <= 20 { inAccent += 1 }
-                        }
+                let look = theme.file.look
+                let shaded = look.groove != nil && saved.glass(for: theme, slot: slot) == nil   // Groove's own bar: a finish draws the flat one
+                func rgb(_ colour: Color, _ scheme: ColorScheme = .dark) -> [Int] {
+                    var c = NSColor.black
+                    NSAppearance(named: scheme == .light ? .aqua : .darkAqua)!.performAsCurrentDrawingAppearance {
+                        c = NSColor(colour).usingColorSpace(rep.colorSpace)!
                     }
-                    // a tenth: a Groove bar's fill is shaded at its edges and throws a shadow, and the caption changes too;
-                    // a fifth of what changes is the accent itself in the most shaded one (Blueprint Vellum), four fifths
-                    // in a flat bar, none in a grey one
-                    if changed <= 400 || inAccent * 10 < changed {
+                    return [c.redComponent, c.greenComponent, c.blueComponent].map { Int((min(max($0, 0), 1) * 255).rounded()) }
+                }
+                for (i, bar) in bars.enumerated() {
+                    // red: the system's, a little different in light and dark, or the theme's own alert ink
+                    let want = bar.accent.map { [rgb(look.accents[keyPath: $0].color)] }
+                        ?? [rgb(.red, .light), rgb(.red, .dark)] + (look.ink.alert.map { [rgb($0.color)] } ?? [])
+                    // The bar's rows: where the fuller card differs in one run along much of its width (its caption differs
+                    // too, a word wide, and so does a card's edge).
+                    var rows: [(y: Int, xs: Range<Int>)] = []
+                    for y in i * band ..< (i + 1) * band {
+                        var run = 0 ..< 0, from = 0
+                        for x in 0 ... width {
+                            let empty = y * rep.bytesPerRow + x * 4, full = empty + width * 4
+                            if x < width, (0 ..< 3).contains(where: { abs(Int(data[full + $0]) - Int(data[empty + $0])) > 8 }) { continue }
+                            if x - from > run.count { run = from ..< x }
+                            from = x + 1
+                        }
+                        if run.count >= width / 4 { rows.append((y, run)) }
+                    }
+                    // Inside it: not the first and last row or a row's ends, where the edge is blended with what's around
+                    // it. A row is in a colour when nearly all of it is within 8 of 255 on every channel: tight enough to
+                    // tell a theme's colours apart (Glacier's Codex and second Antigravity greens are about 18 apart).
+                    let inside = rows.dropFirst().dropLast()
+                    func rowsIn(_ colour: [Int]) -> Int {
+                        inside.filter { row in
+                            let xs = row.xs.lowerBound + 4 ..< row.xs.upperBound - 4
+                            let near = xs.filter { x in
+                                let at = row.y * rep.bytesPerRow + (width + x) * 4
+                                return (0 ..< 3).allSatisfy { abs(Int(data[at + $0]) - colour[$0]) <= 8 }
+                            }.count
+                            return near * 20 >= xs.count * 19
+                        }.count
+                    }
+                    // A flat bar is its colour all through. Groove's is shaded from its edges, so only its middle rows are
+                    // the colour itself: one is enough. A grey bar has none.
+                    let most = want.map(rowsIn).max()!
+                    if inside.count < 2 || most < (shaded ? 1 : inside.count) {
                         wrong.append("\(theme.id), \(slot == .light ? "light" : "dark"), \(finish?.name ?? "Default"): \(bar.id.rawValue)'s bar"
-                                     + " (pool \(bar.pool)): \(inAccent) of the \(changed) points a fuller bar changed are \(want)")
+                                     + " (pool \(bar.pool), \(Int(bar.used))% used): \(most) of its \(inside.count) inside rows are \(want)")
                     }
                 }
                 drawnLooks += 1
