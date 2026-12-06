@@ -1,15 +1,18 @@
-use std::io::{self, Write};
-use std::process::{Command, Stdio};
+use std::{io, process::Command};
 
 #[cfg(any(windows, test))]
-fn clipboard_input(text: &str) -> Vec<u8> {
-    std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()
+fn clipboard_input(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
 }
 
 #[cfg(test)]
 #[test]
-fn clipboard_has_utf16_signature_and_unicode_text() {
-    assert_eq!(clipboard_input("A✓"), [0xff, 0xfe, 65, 0, 0x13, 0x27]);
+fn clipboard_contains_exactly_the_requested_utf16_text() {
+    for text in ["Pulse 0.1.0", "- Pulse reports…\n& 'C:\\ツール\\pulse.exe' usage 🟢", ""] {
+        let units = clipboard_input(text);
+        assert_eq!(units.last(), Some(&0));
+        assert_eq!(String::from_utf16(&units[..units.len() - 1]).unwrap(), text);
+    }
 }
 
 #[cfg(not(windows))]
@@ -60,18 +63,11 @@ fn overlay_styles_converge_and_preserve_the_creation_time_bitmap_setting() {
     }
 }
 
+#[cfg(not(windows))]
 pub fn copy_text(text: &str) -> io::Result<()> {
-    #[cfg(windows)]
-    let (mut command, bytes) = {
-        use std::os::windows::process::CommandExt;
-        let mut command = Command::new("clip.exe");
-        command.creation_flags(0x08000000);
-        (command, clipboard_input(text))
-    };
-    #[cfg(not(windows))]
-    let (mut command, bytes) = (Command::new("/usr/bin/pbcopy"), text.as_bytes().to_vec());
-    let mut child = command.stdin(Stdio::piped()).spawn()?;
-    let written = child.stdin.take().expect("piped stdin").write_all(&bytes);
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new("/usr/bin/pbcopy").stdin(Stdio::piped()).spawn()?;
+    let written = child.stdin.take().expect("piped stdin").write_all(text.as_bytes());
     let status = child.wait()?;
     written?;
     if status.success() { Ok(()) } else { Err(io::Error::other(format!("Clipboard command exited with {status}"))) }
@@ -83,8 +79,10 @@ pub use win::*;
 #[cfg(windows)]
 mod win {
     mod accessibility;
+    mod clipboard;
     use super::*;
     pub use accessibility::WindowAccessibility;
+    pub use clipboard::copy_text;
     use std::{
         ffi::c_void,
         os::windows::{ffi::OsStrExt, process::CommandExt},
