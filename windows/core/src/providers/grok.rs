@@ -8,7 +8,7 @@ use crate::json::Json;
 use crate::model::{Health, ProviderId};
 use crate::snapshot::{AccountSnapshot, CreditPeriod, Source, UsageWindow};
 use crate::storage::write_atomic;
-use crate::time::{add_secs, iso8601, parse_iso8601, secs_between};
+use crate::time::{iso8601, parse_iso8601, secs_between, try_add_secs};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 use std::sync::Mutex;
@@ -101,8 +101,15 @@ pub fn needs_refresh(expires_at: Option<SystemTime>, disk_key: &str, rejected: O
 }
 
 /// The entry keyed `"<issuer>::<client-id>"` whose stored issuer and client match its key.
+/// A missing or unparsable file is no sign-in; a file that's there but can't be read (held open, a permissions blip)
+/// is a local problem, which keeps the last numbers on screen.
 fn load(auth: &Path) -> Result<(Json, String, Entry), GrokError> {
-    let all = std::fs::read(auth).ok().and_then(|b| Json::parse_bytes(&b).ok()).ok_or(GrokError::NoCliAuth)?;
+    let bytes = match crate::storage::read_retrying(auth) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(GrokError::NoCliAuth),
+        Err(e) => return Err(GrokError::Local(format!("cannot read it ({})", e.kind()))),
+    };
+    let all = Json::parse_bytes(&bytes).map_err(|_| GrokError::NoCliAuth)?;
     for (id, e) in all.members().unwrap_or_default() {
         let client = e.get("oidc_client_id").as_str().unwrap_or_default();
         if !id.starts_with(&format!("{ISSUER}::"))
@@ -182,11 +189,18 @@ fn refresh(http: &dyn HttpClient, auth: &Path, rejected: Option<&str>, now: Syst
             None => GrokError::Network(format!("refresh HTTP {}", resp.status)),
         });
     };
-    let expires = add_secs(now, json.get("expires_in").as_f64().unwrap_or(3600.0));
+    // A lifetime no clock can hold counts as expired now, so the next fetch refreshes again.
+    let expires = try_add_secs(now, json.get("expires_in").as_f64().unwrap_or(3600.0)).unwrap_or(now);
 
     // Re-read: the CLI may have rewritten the file during the request. Merge only into an entry that is still the same
-    // account and still holds the refresh token we spent; anything else means the CLI's state wins.
-    let (mut fresh, _, _) = load(auth)?;
+    // account and still holds the refresh token we spent; anything else means the CLI's state wins. If it can't be
+    // read back, the copy from before the request takes the new token: the old refresh token is spent already, so
+    // dropping the new one would sign the user out.
+    let mut fresh = match load(auth) {
+        Ok((fresh, _, _)) => fresh,
+        Err(GrokError::Local(_)) => all.clone(),
+        Err(e) => return Err(e),
+    };
     let mine = fresh.get(&id).clone();
     if mine.members().is_none() {
         return Err(GrokError::Local("CLI account removed during refresh".into()));
@@ -311,7 +325,7 @@ mod tests {
     use crate::http::fake::{FakeHttp, reply};
     use crate::providers::testenv::{env, write};
     use crate::storage::tests::TempDir;
-    use crate::time::from_unix;
+    use crate::time::{add_secs, from_unix};
     use std::sync::Arc;
 
     const BILLING: &str = r#"{"config": {"currentPeriod": {"type": "BILLING_PERIOD_WEEKLY", "end": "2026-12-01T00:00:00.5Z"},
@@ -443,6 +457,38 @@ mod tests {
             (snap.health, snap.detail.as_deref()),
             (Health::NeedsAuth, Some("Grok CLI not signed in — run `grok` once"))
         );
+    }
+
+    #[test]
+    fn an_auth_file_that_cant_be_read_is_not_a_sign_out() {
+        let dir = TempDir::new("grok-unreadable");
+        std::fs::create_dir_all(dir.0.join(".grok/auth.json")).unwrap(); // there, but no file to read
+        let snap = fetch(&env(&dir, Arc::new(FakeHttp::new(|_| panic!("no call")))), now());
+        assert_eq!(snap.health, Health::ProviderError, "keeps the last numbers instead of asking for a sign-in");
+        assert!(snap.detail.as_deref().is_some_and(|d| d.starts_with("Grok CLI auth file: cannot read it")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rotated_token_is_kept_when_the_file_cant_be_read_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("grok-reread");
+        let path = auth(&dir, add_secs(now(), 30.0));
+        let held = path.clone();
+        let http = Arc::new(FakeHttp::new(move |req| {
+            if req.url == TOKEN_URL {
+                // Something holds the file while the token request is out: it can't be read back afterwards.
+                std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o000)).unwrap();
+                reply(200, r#"{"access_token": "new-key", "expires_in": 21600, "refresh_token": "rt-2"}"#)
+            } else {
+                reply(200, BILLING)
+            }
+        }));
+        assert_eq!(fetch(&env(&dir, http), now()).health, Health::Ok);
+        let saved = Json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let entry = saved.get("https://auth.x.ai::cli");
+        assert_eq!((entry.get("key").as_str(), entry.get("refresh_token").as_str()), (Some("new-key"), Some("rt-2")));
+        assert_eq!(saved.get("other::x").get("key").as_str(), Some("keep-me"));
     }
 
     #[test]

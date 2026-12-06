@@ -11,8 +11,19 @@ pub fn unix_secs(t: SystemTime) -> f64 {
     }
 }
 
-pub fn from_unix(secs: f64) -> SystemTime {
-    if secs >= 0.0 { UNIX_EPOCH + Duration::from_secs_f64(secs) } else { UNIX_EPOCH - Duration::from_secs_f64(-secs) }
+/// The instants every system Pulse runs on can hold, the same everywhere so tests on the Mac see what Windows sees:
+/// from 1601-01-01 (the start of Windows' FILETIME; anything earlier can't be a SystemTime there) to 9999-12-31.
+pub const MIN_UNIX_SECS: f64 = -11_644_473_600.0;
+pub const MAX_UNIX_SECS: f64 = 253_402_300_799.0;
+
+/// `None` for NaN, infinities and anything outside `MIN_UNIX_SECS..=MAX_UNIX_SECS`: numbers from providers and saved
+/// files go through here, never through a conversion that could panic.
+pub fn try_from_unix(secs: f64) -> Option<SystemTime> {
+    if !(MIN_UNIX_SECS..=MAX_UNIX_SECS).contains(&secs) {
+        return None; // NaN fails `contains` too
+    }
+    let d = Duration::try_from_secs_f64(secs.abs()).ok()?;
+    if secs >= 0.0 { UNIX_EPOCH.checked_add(d) } else { UNIX_EPOCH.checked_sub(d) }
 }
 
 /// `b - a` in seconds, negative when `b` is earlier.
@@ -20,8 +31,25 @@ pub fn secs_between(a: SystemTime, b: SystemTime) -> f64 {
     unix_secs(b) - unix_secs(a)
 }
 
+/// `t` moved by `secs`; `None` when that leaves the representable range or `secs` isn't a number.
+pub fn try_add_secs(t: SystemTime, secs: f64) -> Option<SystemTime> {
+    if !(MIN_UNIX_SECS..=MAX_UNIX_SECS).contains(&(unix_secs(t) + secs)) {
+        return None;
+    }
+    let d = Duration::try_from_secs_f64(secs.abs()).ok()?;
+    if secs >= 0.0 { t.checked_add(d) } else { t.checked_sub(d) }
+}
+
+/// For constants in tests.
+#[cfg(test)]
+pub fn from_unix(secs: f64) -> SystemTime {
+    try_from_unix(secs).expect("a representable instant")
+}
+
+/// For constants in tests.
+#[cfg(test)]
 pub fn add_secs(t: SystemTime, secs: f64) -> SystemTime {
-    if secs >= 0.0 { t + Duration::from_secs_f64(secs) } else { t - Duration::from_secs_f64(-secs) }
+    try_add_secs(t, secs).expect("a representable instant")
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm).
@@ -137,7 +165,7 @@ pub fn parse_iso8601(s: &str) -> Option<SystemTime> {
         _ => return None,
     };
     let secs = days_from_civil(y, mo as u32, d as u32) * 86_400 + h * 3600 + mi * 60 + sec - offset;
-    Some(add_secs(from_unix(secs as f64), fraction))
+    try_add_secs(try_from_unix(secs as f64)?, fraction)
 }
 
 /// Where local time and the clock style come from.
@@ -331,7 +359,7 @@ pub fn reset_label(date: Option<SystemTime>, now: SystemTime, clock: &dyn LocalC
     if minutes < 24 * 60 {
         return format!("Resets in {}h {}m", minutes / 60, minutes % 60);
     }
-    let rounded = from_unix((unix_secs(date) / 60.0).round() * 60.0);
+    let rounded = try_from_unix((unix_secs(date) / 60.0).round() * 60.0).unwrap_or(date);
     format!("Resets {}", day_and_time(&clock.civil(rounded), s, clock.uses_24_hour(), true))
 }
 
@@ -400,6 +428,28 @@ mod tests {
         ] {
             assert_eq!(parse_iso8601(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn only_instants_every_system_can_hold() {
+        for bad in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -62_135_596_800.0,
+            MIN_UNIX_SECS - 1.0,
+            MAX_UNIX_SECS + 1.0,
+            1e300,
+        ] {
+            assert_eq!(try_from_unix(bad), None, "{bad}");
+        }
+        assert!(try_from_unix(MIN_UNIX_SECS).is_some() && try_from_unix(MAX_UNIX_SECS).is_some());
+        let t = from_unix(1_800_000_000.0);
+        assert_eq!(try_add_secs(t, f64::INFINITY), None);
+        assert_eq!(try_add_secs(t, 1e15), None, "past 9999");
+        assert_eq!(try_add_secs(t, f64::NAN), None);
+        assert_eq!(parse_iso8601("0001-01-01T00:00:00Z"), None, "Go's zero time, which Windows can't hold");
+        assert!(parse_iso8601("1601-01-01T00:00:00Z").is_some());
     }
 
     #[test]

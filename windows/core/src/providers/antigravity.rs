@@ -293,9 +293,10 @@ pub fn windows(json: &Json) -> Vec<UsageWindow> {
     pools.into_iter().flat_map(|(_, w)| w).collect()
 }
 
-/// "Gemini Models" → "Gemini", case-insensitively, as the Mac's `replacingOccurrences(of: " models")`.
+/// "Gemini Models" → "Gemini", case-insensitively, as the Mac's `replacingOccurrences(of: " models")`. ASCII case
+/// folding only, so byte offsets in the lowered copy are the original's (full Unicode lowering can change lengths).
 fn remove_models_word(name: &str) -> String {
-    let lower = name.to_lowercase();
+    let lower = name.to_ascii_lowercase();
     let mut out = String::new();
     let mut i = 0;
     while let Some(found) = lower[i..].find(" models") {
@@ -452,6 +453,15 @@ const ALLOWED_ENV_WINDOWS: [&str; 15] = [
     "HOMEPATH",
 ];
 
+/// Whether agy gets the variable `name`. Windows names are case-insensitive (its PATH is spelled `Path`), so there
+/// every comparison ignores case; on Unix they're exact.
+fn env_allowed(name: &str, windows: bool) -> bool {
+    let same = |a: &str| if windows { a.eq_ignore_ascii_case(name) } else { a == name };
+    let prefix = name.as_bytes().get(..3);
+    let lc = if windows { prefix.is_some_and(|p| p.eq_ignore_ascii_case(b"LC_")) } else { prefix == Some(b"LC_") };
+    lc || ALLOWED_ENV.iter().any(|a| same(a)) || (windows && ALLOWED_ENV_WINDOWS.iter().any(|a| same(a)))
+}
+
 fn run_in(agy: &Path, args: &[&str], timeout: Duration, dir: &Path) -> Option<Run> {
     let (out_path, err_path) = (dir.join("out"), dir.join("err"));
     let mut cmd = Command::new(agy);
@@ -462,11 +472,7 @@ fn run_in(agy: &Path, args: &[&str], timeout: Duration, dir: &Path) -> Option<Ru
         .stderr(std::fs::File::create(&err_path).ok()?)
         .env_clear();
     for (key, value) in std::env::vars_os() {
-        let k = key.to_string_lossy();
-        let allowed = ALLOWED_ENV.contains(&k.as_ref())
-            || k.starts_with("LC_")
-            || (cfg!(windows) && ALLOWED_ENV_WINDOWS.iter().any(|a| a.eq_ignore_ascii_case(&k)));
-        if allowed {
+        if env_allowed(&key.to_string_lossy(), cfg!(windows)) {
             cmd.env(&key, &value);
         }
     }
@@ -590,9 +596,13 @@ mod tree {
         // Assigned right after the start: a child agy spawns in that instant would escape the job. Without a way to
         // start it suspended through std, this is the narrow gap left.
         if !job.assign(&child) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
+            // A quick command (`agy --version`) can be done before the assignment, which Windows then refuses: that
+            // run is fine and its output is there. Only one still running outside the job is ended.
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
         }
         Some(Tree { child, job })
     }
@@ -691,6 +701,33 @@ mod tests {
         assert_eq!(w[0].resets_at, None, "agy's no-reset date");
         assert!(w[1].resets_at.is_some());
         assert!(windows(&Json::parse(r#"{"status": "ERROR"}"#).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn windows_env_names_match_whatever_their_case() {
+        for name in ["Path", "PATH", "https_proxy", "HTTPS_PROXY", "SystemRoot", "SYSTEMROOT", "lc_all", "UserProfile"]
+        {
+            assert!(env_allowed(name, true), "{name} on Windows");
+        }
+        for name in ["GOOGLE_TOKEN", "AWS_SECRET_ACCESS_KEY", "ÉPATH", ""] {
+            assert!(!env_allowed(name, true), "{name} on Windows");
+        }
+        assert!(env_allowed("PATH", false) && env_allowed("LC_ALL", false));
+        assert!(!env_allowed("Path", false) && !env_allowed("SystemRoot", false), "exact on Unix");
+    }
+
+    #[test]
+    fn pool_names_with_any_letters() {
+        assert_eq!(remove_models_word("İstanbul Models"), "İstanbul", "a capital whose lowercase is longer");
+        assert_eq!(remove_models_word("Claude and GPT models"), "Claude and GPT");
+        assert_eq!(remove_models_word("Quota"), "Quota");
+    }
+
+    #[test]
+    fn go_zero_reset_time_is_no_reset_time() {
+        let report = r#"{"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [{"name": "Gemini Models",
+            "buckets": [{"id": "g", "window": "5h", "remaining_fraction": 1, "reset_time": "0001-01-01T00:00:00Z"}]}]}}}"#;
+        assert_eq!(windows(&Json::parse(report).unwrap())[0].resets_at, None);
     }
 
     #[test]

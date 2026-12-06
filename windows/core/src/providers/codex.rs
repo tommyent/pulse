@@ -5,7 +5,7 @@ use crate::http::Request;
 use crate::json::Json;
 use crate::model::{Health, ProviderId};
 use crate::snapshot::{AccountSnapshot, Source, UsageWindow};
-use crate::time::{add_secs, from_unix};
+use crate::time::{try_add_secs, try_from_unix};
 use std::time::SystemTime;
 
 const USAGE: &str = "https://chatgpt.com/backend-api/wham/usage";
@@ -96,8 +96,8 @@ pub fn windows(json: &Json, now: SystemTime) -> Vec<UsageWindow> {
         let resets = w
             .get("reset_at")
             .as_f64()
-            .map(from_unix)
-            .or_else(|| w.get("reset_after_seconds").as_f64().map(|s| add_secs(now, s)));
+            .and_then(try_from_unix)
+            .or_else(|| w.get("reset_after_seconds").as_f64().and_then(|s| try_add_secs(now, s)));
         let (id, label) = if hours <= 0.0 {
             (format!("window_{key}"), "Usage".to_owned())
         } else if hours < 24.0 {
@@ -119,6 +119,7 @@ mod tests {
     use crate::http::fake::{FakeHttp, reply};
     use crate::providers::testenv::{env, write};
     use crate::storage::tests::TempDir;
+    use crate::time::from_unix;
     use std::sync::Arc;
 
     const REPLY: &str = r#"{"plan_type": "prolite", "rate_limit": {

@@ -4,7 +4,7 @@
 use crate::json::{Json, obj};
 use crate::model::{AccountPrefs, ProviderId};
 use crate::snapshot::AccountSnapshot;
-use crate::time::{from_unix, unix_secs};
+use crate::time::{try_from_unix, unix_secs};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
@@ -50,13 +50,12 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     result
 }
 
-/// On Windows another program holding the target open (the Grok CLI, a virus scanner) makes the rename fail with a
-/// sharing violation (32) or access denied (5) for a moment: try again for up to a second. A failed rewrite of Grok's
-/// auth.json after its refresh token rotated would sign the user out.
-fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+/// Retries an operation that another program holding the file open (the Grok CLI, a virus scanner) makes fail on
+/// Windows with a sharing violation (32) or access denied (5) for a moment: for up to a second.
+fn retrying<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = 0;
     loop {
-        match fs::rename(from, to) {
+        match op() {
             Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32)) && tries < 20 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -64,6 +63,16 @@ fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
             other => return other,
         }
     }
+}
+
+/// A failed rewrite of Grok's auth.json after its refresh token rotated would sign the user out.
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    retrying(|| fs::rename(from, to))
+}
+
+/// `fs::read`, waiting out another program's brief hold on the file on Windows.
+pub fn read_retrying(path: &Path) -> io::Result<Vec<u8>> {
+    retrying(|| fs::read(path))
 }
 
 pub enum SnapshotsLoad {
@@ -174,7 +183,7 @@ impl State {
             .members()
             .unwrap_or_default()
             .iter()
-            .filter_map(|(k, v)| Some((k.clone(), from_unix(v.as_f64()?))))
+            .filter_map(|(k, v)| Some((k.clone(), try_from_unix(v.as_f64()?)?)))
             .collect();
         let hold = json.get("agyHold");
         let agy_hold = hold.members().map(|_| AgyHold {
@@ -270,7 +279,7 @@ pub fn running_state(dir: &Path) -> (bool, Option<SystemTime>) {
         .ok()
         .and_then(|t| Json::parse(&t).ok())
         .and_then(|j| j.get("launchedAt").as_f64())
-        .map(from_unix);
+        .and_then(try_from_unix);
     (true, launched)
 }
 
@@ -279,6 +288,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::model::Health;
     use crate::snapshot::{Source, UsageWindow};
+    use crate::time::from_unix;
 
     /// A fresh empty folder under the system temp folder, removed when dropped.
     pub struct TempDir(pub PathBuf);

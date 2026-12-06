@@ -3,9 +3,9 @@
 
 use crate::json::{Json, obj};
 use crate::model::{Health, ProviderId};
-use crate::time::{LocalClock, add_secs, from_unix, last_updated, secs_between, unix_secs};
+use crate::time::{LocalClock, last_updated, secs_between, try_add_secs, try_from_unix, unix_secs};
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How old a live reading can be before forecasts stop showing and it counts as stale.
 pub const FRESH_SECS: f64 = 10.0 * 60.0;
@@ -170,7 +170,7 @@ impl UsageWindow {
     }
 
     fn from_json(j: &Json) -> Option<Self> {
-        let time = |key: &str| j.get(key).as_f64().map(from_unix);
+        let time = |key: &str| j.get(key).as_f64().and_then(try_from_unix);
         Some(Self {
             id: j.get("id").as_str()?.to_owned(),
             label: j.get("label").as_str()?.to_owned(),
@@ -182,7 +182,7 @@ impl UsageWindow {
                     .items()
                     .iter()
                     .filter_map(|s| {
-                        Some(Sample { at: from_unix(s.get("at").as_f64()?), used: s.get("used").as_f64()? })
+                        Some(Sample { at: try_from_unix(s.get("at").as_f64()?)?, used: s.get("used").as_f64()? })
                     })
                     .collect()
             }),
@@ -305,8 +305,8 @@ impl AccountSnapshot {
             let window = &mut self.windows[i];
             window.samples = Some(samples);
             if (10.0..100.0).contains(&used) && span >= 20.0 * 60.0 && rise > 0.0 {
-                let hit = add_secs(fetched, (100.0 - used) * span / rise);
-                if hit < reset {
+                // A tiny rise can put the hit past any date a clock can hold: then it's after the reset anyway.
+                if let Some(hit) = try_add_secs(fetched, (100.0 - used) * span / rise).filter(|hit| *hit < reset) {
                     window.forecast = Some(hit);
                 }
             }
@@ -321,7 +321,9 @@ impl AccountSnapshot {
         if self.health != Health::Ok {
             return Vec::new(); // cached and stale numbers never alert
         }
-        let distant_past = from_unix(-62_135_596_800.0); // 0001-01-01, Swift's distantPast: "no reset time"
+        // "No reset time" (Swift's distantPast on the Mac). The Unix epoch rather than year 1: Windows can't hold an
+        // instant before 1601, and no real reset is in 1970.
+        let distant_past = UNIX_EPOCH;
         let mut crossed = Vec::new();
         for w in self.windows.iter().filter(|w| !w.is_share()) {
             let Some(p) = w.percent_used else { continue };
@@ -422,7 +424,7 @@ impl AccountSnapshot {
             plan_label: j.get("planLabel").as_str().unwrap_or_default().to_owned(),
             health: health_from_key(j.get("health").as_str()?)?,
             windows: j.get("windows").items().iter().filter_map(UsageWindow::from_json).collect(),
-            fetched_at: from_unix(j.get("fetchedAt").as_f64()?),
+            fetched_at: try_from_unix(j.get("fetchedAt").as_f64()?)?,
             source: j.get("source").as_str().and_then(Source::from_key).unwrap_or(Source::CliStatus),
             detail: j.get("detail").as_str().map(str::to_owned),
         })
@@ -473,7 +475,7 @@ fn continued_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::FixedClock;
+    use crate::time::{FixedClock, add_secs, from_unix};
 
     fn start() -> SystemTime {
         from_unix(1_800_000_000.0)
@@ -648,6 +650,30 @@ mod tests {
             1,
             "a real new period"
         );
+    }
+
+    #[test]
+    fn unholdable_numbers_never_panic() {
+        // A rise of a hair over a day puts the pace's hit ~3e20 s out, past what a Duration can even hold: no forecast,
+        // no panic.
+        let hair = run(&[(0.0, 50.0), (24.0, 50.0 + 1e-14)]);
+        assert!(none(&hair) && used(&hair).len() == 2);
+        let saved = r#"{"id":"codex","displayName":"Codex","health":"ok","fetchedAt":1e300,"windows":[]}"#;
+        assert_eq!(AccountSnapshot::from_json(&Json::parse(saved).unwrap()), None);
+        let window = r#"{"id":"codex","displayName":"Codex","health":"ok","fetchedAt":0,
+            "windows":[{"id":"w","label":"W","resetsAt":-62135596800,"samples":[{"at":-1e20,"used":1}]}]}"#;
+        let snap = AccountSnapshot::from_json(&Json::parse(window).unwrap()).unwrap();
+        assert_eq!((snap.windows[0].resets_at, snap.windows[0].samples.as_deref()), (None, Some(&[][..])));
+    }
+
+    #[test]
+    fn grok_without_a_reset_time_alerts_once() {
+        let mut alerted = BTreeMap::new();
+        let mut s = AccountSnapshot::new(ProviderId::Grok, "", Health::Ok, at(0.0), Source::Mock);
+        s.windows = vec![UsageWindow::new("period_all", "Credits", Some(99.0), None)];
+        assert_eq!(s.newly_near_limit(&mut alerted, at(0.0)).len(), 1);
+        assert!(s.newly_near_limit(&mut alerted, at(1.0)).is_empty());
+        assert_eq!(alerted.get("grok.period_all"), Some(&UNIX_EPOCH), "a sentinel Windows can hold and save");
     }
 
     #[test]

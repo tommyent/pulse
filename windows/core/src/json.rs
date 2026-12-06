@@ -338,7 +338,11 @@ impl Parser<'_> {
         }
         // Only ASCII digits, signs, '.', 'e' were consumed.
         let text = std::str::from_utf8(&self.s[start..self.i]).expect("ASCII");
-        text.parse::<f64>().map(Json::Number).or_else(|_| self.err("bad number"))
+        // 1e400 parses as infinity, which JSON can't express and no reader can use: refuse it like any bad number.
+        match text.parse::<f64>() {
+            Ok(n) if n.is_finite() => Ok(Json::Number(n)),
+            _ => self.err("bad number"),
+        }
     }
 
     fn hex4(&mut self) -> Result<u32, String> {
@@ -420,7 +424,8 @@ mod tests {
 
     #[test]
     fn refuses_broken_json() {
-        for bad in ["", "{", "[1,]", "{\"a\" 1}", "01", "1.", "\"\u{1}\"", "nul", "[1] x", "\"\\q\""] {
+        for bad in ["", "{", "[1,]", "{\"a\" 1}", "01", "1.", "\"\u{1}\"", "nul", "[1] x", "\"\\q\"", "1e400", "-1e999"]
+        {
             assert!(Json::parse(bad).is_err(), "{bad:?}");
         }
         let deep = "[".repeat(200) + &"]".repeat(200);
