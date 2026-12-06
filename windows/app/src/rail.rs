@@ -7,6 +7,47 @@ use pulse_core::{ProviderId, UsageReport};
 use std::collections::VecDeque;
 use std::time::Duration;
 
+const SURFACE: Color32 = Color32::from_rgb(6, 6, 8);
+
+fn rail_gloss(ctx: &egui::Context) -> egui::TextureHandle {
+    // PulseLight uses a white elliptical highlight at (0.16, -0.08) in the capsule's unit rect.
+    let side = 64;
+    let mut pixels = Vec::with_capacity(side * side);
+    for y in 0..side {
+        for x in 0..side {
+            let uv = vec2(x as f32 + 0.5, y as f32 + 0.5) / side as f32;
+            let t = (uv - vec2(0.16, -0.08)).length() / 0.85;
+            let alpha = if t < 0.26 {
+                egui::lerp(0.36..=0.08, t / 0.26)
+            } else {
+                0.08 * (1.0 - egui::remap_clamp(t, 0.26..=0.6, 0.0..=1.0))
+            };
+            pixels.push(Color32::from_white_alpha((255.0 * alpha).round() as u8));
+        }
+    }
+    ctx.load_texture("Rail gloss", egui::ColorImage::new([side, side], pixels), egui::TextureOptions::LINEAR)
+}
+
+fn paint_rail_finish(ui: &Ui, rect: Rect, gloss: &egui::TextureHandle) {
+    use egui::epaint::{PathStroke, RectShape, RoundedRect, tessellator::path};
+    let radius = rect.size().min_elem() / 2.0;
+    let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    ui.painter().add(RectShape::filled(rect, radius, Color32::WHITE).with_texture(gloss.id(), uv));
+    let mut outline = Vec::new();
+    path::rounded_rectangle(&mut outline, RoundedRect::new(rect, radius));
+    let rim = PathStroke::new_uv(1.0, move |_, p| {
+        let diagonal = rect.size();
+        let t = ((p - rect.min).dot(diagonal) / diagonal.length_sq()).clamp(0.0, 1.0);
+        if t < 0.5 {
+            Color32::from_white_alpha(107).lerp_to_gamma(crate::ring::TRACK, t * 2.0)
+        } else {
+            crate::ring::TRACK.lerp_to_gamma(Color32::from_gray(28), t * 2.0 - 1.0)
+        }
+    })
+    .inside();
+    ui.painter().add(egui::Shape::closed_line(outline, rim));
+}
+
 pub fn id() -> ViewportId {
     ViewportId::from_hash_of("usage rings")
 }
@@ -63,6 +104,7 @@ pub struct Rail {
     pub dock: Dock,
     pub save_error: Option<String>,
     pub marks: Marks,
+    gloss: egui::TextureHandle,
     preview: Option<crate::preview::Preview>,
     press: Option<Press>,
     glide: Option<(Pos2, f64)>,
@@ -78,6 +120,7 @@ impl Rail {
             dock,
             save_error: None,
             marks: Marks::load(ctx),
+            gloss: rail_gloss(ctx),
             preview: None,
             press: None,
             glide: None,
@@ -254,7 +297,7 @@ impl Rail {
         self.last_frame = Some(desired);
         let bounds = Rect::from_min_size(actual.min, size);
         // The native resize arrives after this paint. Keep the corners inside the current window.
-        ui.painter().rect_filled(actual, actual.size().min_elem() / 2.0, ui.visuals().panel_fill);
+        ui.painter().rect_filled(actual, actual.size().min_elem() / 2.0, SURFACE);
         let mut index = 0;
         let mut card = None;
         let mut open_card = None;
@@ -323,8 +366,7 @@ impl Rail {
                         } else {
                             (vec2(9.0, 0.0), Align2::LEFT_CENTER)
                         };
-                        let color =
-                            if provider.stale { ui.visuals().weak_text_color() } else { ui.visuals().text_color() };
+                        let color = if provider.stale { Color32::from_white_alpha(128) } else { Color32::WHITE };
                         ui.painter().text(center + offset, align, reading.caption(), FontId::proportional(15.0), color);
                     }
                 }
@@ -353,6 +395,7 @@ impl Rail {
                 index += 1;
             }
         }
+        paint_rail_finish(ui, actual, &self.gloss);
         ctx.request_repaint_after(Duration::from_secs(60));
         if open_card.is_some() {
             return open_card;

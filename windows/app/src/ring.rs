@@ -2,6 +2,28 @@ use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, St
 use pulse_core::{Provider, ProviderId, Ring};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+pub const TRACK: Color32 = Color32::from_rgb(0x30, 0x30, 0x33);
+
+// Classic's Circle.stroke is centered. epaint's circle_stroke draws outside its radius.
+fn arc(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke, percent: f32) {
+    if percent <= 0.0 {
+        return;
+    }
+    let steps = (TAU * radius * painter.ctx().pixels_per_point() / 2.0).ceil().max(16.0);
+    let point = |turn: f32| center + Vec2::angled(TAU * turn - FRAC_PI_2) * radius;
+    let end = percent.min(100.0) / 100.0;
+    let mut points: Vec<_> = (0..(steps * end).ceil() as usize).map(|i| point(i as f32 / steps)).collect();
+    if end == 1.0 {
+        painter.add(Shape::closed_line(points, stroke));
+    } else {
+        points.push(point(end));
+        painter.add(Shape::line(points, stroke));
+        for cap in [point(0.0), point(end)] {
+            painter.circle_filled(cap, stroke.width / 2.0, stroke.color);
+        }
+    }
+}
+
 pub fn accent(id: ProviderId, pool: usize) -> Color32 {
     match (id, pool) {
         (ProviderId::Claude, _) => Color32::from_rgb(255, 102, 41),
@@ -116,40 +138,27 @@ impl Reading<'_> {
     pub fn paint(&self, painter: &Painter, marks: &Marks, center: Pos2, size: f32) {
         let mut face = painter.clone();
         if self.provider.stale {
-            face.set_opacity(0.55);
+            face.multiply_opacity(0.5);
         }
-        let visuals = &painter.ctx().global_style().visuals;
         if self.ring.disc.is_some() {
-            let radius = size * 0.26;
-            face.circle_filled(center, radius, visuals.extreme_bg_color);
+            let radius = size * 0.305;
+            face.circle_filled(center, radius, Color32::from_white_alpha(36));
             let level = self.percent(self.ring.disc).unwrap_or_default() / 100.0;
             let mut clip = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
             clip.min.y = clip.max.y - clip.height() * level;
-            face.with_clip_rect(clip).circle_filled(center, radius, visuals.widgets.hovered.bg_fill);
+            face.with_clip_rect(clip).circle_filled(center, radius, Color32::from_white_alpha(79));
+            let rim = (2.0 * radius * 0.03).max(0.5);
+            arc(&face, center, radius - rim / 2.0, Stroke::new(rim, Color32::from_white_alpha(41)), 100.0);
         }
-        let tracks =
-            std::iter::once((self.ring.outer, 0.44, 0.12)).chain(self.ring.inner.map(|i| (Some(i), 0.32, 0.065)));
-        for (index, radius, width) in tracks {
-            let radius = size * radius;
-            let width = size * width;
-            face.circle_stroke(center, radius, Stroke::new(width, visuals.widgets.inactive.bg_fill));
-            let Some(n) = self.percent(index).filter(|n| *n > 0.0) else { continue };
-            let sweep = TAU * n / 100.0;
-            let steps = (sweep * radius / 2.0).ceil().max(1.0) as usize;
-            let point = |i| center + Vec2::angled(sweep * i as f32 / steps as f32 - FRAC_PI_2) * radius;
-            face.add(Shape::line((0..=steps).map(point).collect(), Stroke::new(width, self.color())));
-            for end in [point(0), point(steps)] {
-                face.circle_filled(end, width / 2.0, self.color());
-            }
+        let outer = self.percent(self.ring.outer).unwrap_or_default();
+        if outer < 100.0 {
+            arc(&face, center, size * 0.5, Stroke::new(size * 0.12, TRACK), 100.0);
         }
-        marks.paint(
-            &face,
-            self.provider.id,
-            self.ring.pool.as_deref(),
-            center,
-            size * 0.41,
-            painter.ctx().global_style().visuals.text_color(),
-        );
+        arc(&face, center, size * 0.5, Stroke::new(size * 0.12, self.color()), outer);
+        if let Some(inner) = self.percent(self.ring.inner) {
+            arc(&face, center, size * 0.34, Stroke::new(size * 0.07, self.color()), inner);
+        }
+        marks.paint(&face, self.provider.id, self.ring.pool.as_deref(), center, size * 0.4, Color32::WHITE);
         if self.near_limit() {
             let badge = center + Vec2::splat(size * 0.34);
             let radius = (size * 0.14).max(5.0);
@@ -165,6 +174,62 @@ mod tests {
     use eframe::egui::epaint::Primitive;
     use pulse_core::{Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn colored_pixels_stay_in_the_classic_ring_bands() {
+        let center = egui::pos2(60.0, 60.0);
+        let mut report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        for theme in [egui::ThemePreference::Light, egui::ThemePreference::Dark] {
+            let ctx = egui::Context::default();
+            ctx.set_theme(theme);
+            // Get the actual cap vertices rather than an atlas quad with transparent corners.
+            ctx.tessellation_options_mut(|o| o.prerasterized_discs = false);
+            let marks = Marks::load(&ctx);
+            for provider in
+                report.providers.iter_mut().filter(|p| matches!(p.id, ProviderId::Claude | ProviderId::Grok))
+            {
+                let r = &provider.rings[0];
+                let color = accent(provider.id, r.color_index);
+                for size in [28.0, 52.0] {
+                    for value in [0.0, 2.0, 50.0, 100.0] {
+                        for w in &mut provider.windows {
+                            w.percent_used = Some(value);
+                        }
+                        let mut out = ctx.run_ui(Default::default(), |ui| {
+                            Reading { provider, ring: r, remaining: false }.paint(ui.painter(), &marks, center, size);
+                        });
+                        out.textures_delta.clear();
+                        let mut outer = false;
+                        let mut inner = false;
+                        let mut track = false;
+                        for item in ctx.tessellate(out.shapes, out.pixels_per_point) {
+                            let Primitive::Mesh(mesh) = item.primitive else { continue };
+                            for v in mesh.vertices {
+                                if v.color != color && v.color != TRACK {
+                                    continue;
+                                }
+                                let radius = v.pos.distance(center);
+                                let in_outer = (radius - size * 0.5).abs() <= size * 0.06 + 0.1;
+                                let in_inner = (radius - size * 0.34).abs() <= size * 0.035 + 0.1;
+                                if v.color == TRACK {
+                                    assert!(in_outer, "track at {radius} for size {size}");
+                                    track = true;
+                                } else {
+                                    assert!(in_outer || in_inner, "arc at {radius} for size {size}, {value}%");
+                                    outer |= in_outer;
+                                    inner |= in_inner;
+                                }
+                            }
+                        }
+                        assert_eq!(
+                            (track, outer, inner),
+                            (value < 100.0, value > 0.0, value > 0.0 && r.inner.is_some())
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn rings_use_pool_artwork_and_the_cores_window_indexes() {
