@@ -114,6 +114,12 @@ mod win {
         fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
         fn GetCursorPos(point: *mut [i32; 2]) -> i32;
         fn GetAsyncKeyState(key: i32) -> i16;
+        fn GetForegroundWindow() -> Hwnd;
+        fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+        fn GetFocus() -> Hwnd;
+        fn SetFocus(hwnd: Hwnd) -> Hwnd;
+        fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
+        fn IsIconic(hwnd: Hwnd) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -206,6 +212,22 @@ mod win {
         }
         unsafe { EnumThreadWindows(GetCurrentThreadId(), visit, (&raw mut search) as isize) };
         (!search.1.is_null()).then_some(search.1)
+    }
+
+    // Run in the notification icon or menu callback while the shell is dispatching the user's input.
+    pub fn activate_usage() -> bool {
+        let Some(hwnd) = window_named("Pulse usage") else { return false };
+        unsafe {
+            ShowWindow(hwnd, if IsIconic(hwnd) != 0 { 9 } else { 5 }); // SW_RESTORE or SW_SHOW
+            if GetForegroundWindow() != hwnd {
+                SetForegroundWindow(hwnd);
+            }
+            if GetForegroundWindow() == hwnd {
+                SetFocus(hwnd);
+                return GetFocus() == hwnd;
+            }
+        }
+        false
     }
 
     // winit's active flag affects the initial show. Keep clicks on an overlay from activating it later.

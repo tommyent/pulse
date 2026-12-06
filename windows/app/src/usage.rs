@@ -58,9 +58,21 @@ pub struct Browser {
     selected: Option<(ProviderId, Option<String>)>,
     return_to: Option<(ProviderId, Option<String>)>,
     focus_close: bool,
+    focus_first: bool,
 }
 
 impl Browser {
+    pub fn focus_overview(&mut self) {
+        self.focus_first = true;
+    }
+
+    pub fn focus_entry(&mut self, button: &egui::Response) {
+        if self.focus_first && button.ctx.input(|i| i.focused) {
+            button.request_focus();
+            self.focus_first = false;
+        }
+    }
+
     pub fn open(&mut self, provider: ProviderId, pool: Option<String>) {
         self.selected = Some((provider, pool));
         self.focus_close = true;
@@ -106,6 +118,7 @@ impl Browser {
                         let reading = ring::Reading { provider: p, ring: r, remaining };
                         let name = reading.name();
                         let button = ui.push_id((p.id, &r.pool), |ui| ui.button(&name)).inner;
+                        self.focus_entry(&button);
                         ui.ctx().accesskit_node_builder(button.id, |n| {
                             n.set_label(format!("Open {name} usage card"));
                             n.set_description(reading.description());
@@ -289,6 +302,27 @@ mod tests {
     use crate::tests::{focused, key};
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn tray_open_focuses_the_first_card_when_the_window_gains_focus() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let mut browser = Browser::default();
+        browser.focus_overview();
+        let mut render = |input| {
+            let mut out = ctx.run_ui(input, |ui| browser.overview(ui, &report, true));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let before = render(egui::RawInput { focused: false, ..Default::default() });
+        let first = "Open Claude usage card";
+        let second = "Open Codex usage card";
+        assert_ne!(focused(&before), Some(first));
+        assert_eq!(focused(&render(Default::default())), Some(first));
+        assert_eq!(focused(&render(key(egui::Key::Tab, egui::Modifiers::NONE))), Some(second));
+        assert_eq!(focused(&render(Default::default())), Some(second));
+    }
 
     #[test]
     fn tab_enter_and_escape_browse_each_ring_and_restore_focus() {

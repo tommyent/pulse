@@ -77,6 +77,12 @@ struct Dispatch {
     ctx: egui::Context,
 }
 impl Dispatch {
+    fn tray_usage(&self, anchor: Option<Rect>) {
+        #[cfg(windows)]
+        platform::activate_usage();
+        self.send(Action::Usage { anchor, card: None });
+    }
+
     fn send(&self, action: Action) {
         if self.sender.send(action).is_ok() {
             wake_root(&self.ctx);
@@ -171,12 +177,12 @@ fn main() -> eframe::Result {
                         pos2(origin.x as f32, origin.y as f32),
                         vec2(rect.size.width as f32, rect.size.height as f32),
                     );
-                    d.send(Action::Usage { anchor: Some(icon), card: None });
+                    d.tray_usage(Some(icon));
                 }
             }));
             let d = dispatch.clone();
             MenuEvent::set_event_handler(Some(Arc::new(move |event| match event.id.as_ref() {
-                "usage" => d.send(Action::Usage { anchor: None, card: None }),
+                "usage" => d.tray_usage(None),
                 "settings" => d.send(Action::Settings),
                 "quit" => d.send(Action::Quit),
                 _ => {}
@@ -320,11 +326,18 @@ impl eframe::App for Pulse {
                     self.browser = Default::default();
                     if let Some((id, pool)) = card {
                         self.browser.open(id, pool);
+                    } else {
+                        self.browser.focus_overview();
                     }
                     self.tray_anchor = anchor;
                     self.tray_popup_focused = Some(false);
                     ctx.send_viewport_cmd(Cmd::Visible(true));
                     ctx.send_viewport_cmd(Cmd::Minimized(false));
+                    #[cfg(windows)]
+                    if !platform::activate_usage() {
+                        ctx.send_viewport_cmd(Cmd::Focus);
+                    }
+                    #[cfg(not(windows))]
                     ctx.send_viewport_cmd(Cmd::Focus);
                     ctx.request_repaint();
                 }
@@ -389,7 +402,11 @@ impl eframe::App for Pulse {
                 if usage::refresh_button(ui, report.refreshing) {
                     self.service.refresh();
                 }
-                if ui.button("Settings…").clicked() {
+                let settings = ui.button("Settings…");
+                if report.providers.iter().all(|p| p.rings.is_empty()) {
+                    self.browser.focus_entry(&settings);
+                }
+                if settings.clicked() {
                     self.dispatch.send(Action::Settings);
                 }
                 more_menu(ui, &mut rail.dock, &mut self.about, &self.dispatch);

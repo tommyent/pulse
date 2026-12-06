@@ -6,14 +6,12 @@ use eframe::egui::{
 };
 use std::{cell::RefCell, sync::mpsc};
 
+mod notification;
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn NotifyWinEvent(event: u32, hwnd: Hwnd, object: i32, child: i32);
-}
-
-#[link(name = "uiautomationcore")]
-unsafe extern "system" {
-    fn UiaClientsAreListening() -> i32;
+    fn IsWindowVisible(hwnd: Hwnd) -> i32;
 }
 
 #[derive(Default)]
@@ -30,7 +28,7 @@ struct Window {
     adapter: Adapter,
     initial: InitialTree,
     actions: mpsc::Receiver<ActionRequest>,
-    published: bool,
+    announced_show: bool,
 }
 
 thread_local! {
@@ -57,48 +55,37 @@ impl crate::accessibility::Windows for WindowAccessibility {
         let adapter = Adapter::new(HWND(hwnd), input.viewport().focused.unwrap_or(input.focused), handler);
         if unsafe { SetWindowSubclass(hwnd, window_proc, 1, 0) } != 0 {
             WINDOWS.with_borrow_mut(|windows| {
-                windows
-                    .insert(id, Window { hwnd, adapter, initial: InitialTree::default(), actions, published: false });
+                windows.insert(
+                    id,
+                    Window { hwnd, adapter, initial: InitialTree::default(), actions, announced_show: false },
+                );
             });
         }
     }
 
     fn publish(&mut self, id: ViewportId, tree: TreeUpdate) {
-        let Some((baseline_events, events, first_show)) = WINDOWS.with_borrow_mut(|windows| {
+        let Some((events, first_show)) = WINDOWS.with_borrow_mut(|windows| {
             let window = windows.get_mut(&id)?;
-            let first_show = (!window.published).then_some(window.hwnd);
-            window.published = true;
-            let mut baseline_events = None;
-            if first_show.is_some()
-                && unsafe { UiaClientsAreListening() } != 0
-                && let Some(baseline) = crate::accessibility::before_first_announcement(&tree)
-            {
-                window.initial.0 = Some(baseline);
-                baseline_events = window.adapter.update_if_active(|| window.initial.0.take().unwrap());
-                if window.initial.0.is_some() {
-                    // A nonactivating alert can precede Narrator's first query. Initialize its UIA
-                    // root locally; only an actual WM_GETOBJECT caller needs a marshaled LRESULT.
-                    const UIA_ROOT_OBJECT_ID: isize = -25;
-                    drop(window.adapter.handle_wm_getobject(
-                        WPARAM(0),
-                        LPARAM(UIA_ROOT_OBJECT_ID),
-                        &mut window.initial,
-                    ));
-                }
-            }
+            let first_show = (!window.announced_show && unsafe { IsWindowVisible(window.hwnd) } != 0).then(|| {
+                window.announced_show = true;
+                (window.hwnd, crate::accessibility::first_announcement(&tree).map(str::to_owned))
+            });
             // egui sends a complete tree each pass. Keep the latest for the first WM_GETOBJECT.
             window.initial.0 = Some(tree);
             let events = window.adapter.update_if_active(|| window.initial.0.take().unwrap());
-            Some((baseline_events, events, first_show))
+            Some((events, first_show))
         }) else {
             return;
         };
         // UI Automation can synchronously re-enter window_proc during either notification.
-        if let Some(hwnd) = first_show {
-            unsafe { NotifyWinEvent(0x8002, hwnd, -4, 0) }; // EVENT_OBJECT_SHOW, OBJID_CLIENT
-        }
-        for events in [baseline_events, events].into_iter().flatten() {
+        if let Some(events) = events {
             events.raise();
+        }
+        if let Some((hwnd, message)) = first_show {
+            unsafe { NotifyWinEvent(0x8002, hwnd, -4, 0) }; // EVENT_OBJECT_SHOW, OBJID_CLIENT
+            if let Some(message) = message {
+                notification::announce(hwnd, message);
+            }
         }
     }
 }
