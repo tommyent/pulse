@@ -1,0 +1,9 @@
+[package]
+name = "pulse-core"
+description = "Pulse for Windows: usage models, provider readers and the report the UI and the CLI show"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
