@@ -16,6 +16,7 @@ pub mod stub;
 pub mod time;
 pub mod usage_command;
 
+pub use http::{HttpClient, UreqClient};
 pub use live::{LiveService, OpenError};
 pub use model::{AccountPrefs, Health, Provider, ProviderId, Ring, UsageReport, Window, WindowKind};
 pub use service::{Event, Listener, REFRESH_INTERVAL_SECS, UsageService};

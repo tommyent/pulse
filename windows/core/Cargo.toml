@@ -7,3 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# The HTTP client (core/src/http.rs, UreqClient): native TLS with the system's own roots (SChannel on Windows,
+# Security.framework on the Mac), so no C build step and no bundled root list; built as an explicit Agent, since ureq's
+# shorthand calls ignore the native-tls feature.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }

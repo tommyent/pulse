@@ -399,9 +399,15 @@ pub fn run(agy: &Path, args: &[&str], timeout: Duration) -> Option<Run> {
 fn private_dir() -> Option<PathBuf> {
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos();
     let dir = std::env::temp_dir().join(format!("pulse-agy-{}-{nanos}", std::process::id()));
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        let mut b = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b
+    };
+    // On Windows a folder under %TEMP% takes the user's own access from its parent.
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     builder.create(&dir).ok()?; // fails if it exists: never someone else's folder
     Some(dir)
 }
