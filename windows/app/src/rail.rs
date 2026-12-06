@@ -59,6 +59,7 @@ struct Press {
     start: Pos2,
     last: Pos2,
     offset: Vec2,
+    started_peeking: bool,
     samples: VecDeque<(f64, Pos2)>,
     dragged: bool,
 }
@@ -194,10 +195,10 @@ impl Rail {
         // A native resize can redraw with the previous window-local pointer position.
         self.hover_px = if pointer_present { global.or(self.hover_px) } else { None };
         let hover = self.hover_px.is_some_and(|p| (self.last_frame.unwrap_or(frame) * scale).contains(p));
-        let mut peeking = false;
+        let mut peeking = down && self.press.as_ref().is_some_and(|p| p.started_peeking);
         if self.dock.tucked && self.dock.peek && hover {
             let elapsed = time - *self.hover_since.get_or_insert(time);
-            peeking = elapsed >= 0.4;
+            peeking |= elapsed >= 0.4;
             if !peeking {
                 ctx.request_repaint_after(Duration::from_secs_f64(0.4 - elapsed));
             }
@@ -217,6 +218,7 @@ impl Rail {
                 start: point,
                 last: point,
                 offset: pos2(point.x / scale, point.y / scale) - self.last_frame.unwrap_or(frame).min,
+                started_peeking: peeking,
                 samples: VecDeque::new(),
                 dragged: false,
             });
@@ -473,6 +475,7 @@ mod tests {
             start: Pos2::ZERO,
             last: Pos2::ZERO,
             offset: Vec2::ZERO,
+            started_peeking: false,
             samples: Default::default(),
             dragged: true,
         };
@@ -629,21 +632,52 @@ mod tests {
 
     #[test]
     fn stationary_hover_survives_resize_without_another_pointer_event() {
-        for tucked in [false, true] {
-            let ctx = egui::Context::default();
-            let mut rail = Rail::new(&ctx, None, Dock { tucked, peek: true, ..Dock::default() });
-            let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
-            pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
-            let cursor = rail.last_frame.unwrap().center();
-            pointer_frame(&mut rail, &ctx, &report, 0.1, Some(cursor), None);
-            let mut width = rail.last_frame.unwrap().width();
-            for i in 1..=90 {
-                pointer_frame(&mut rail, &ctx, &report, 0.1 + f64::from(i) / 60.0, None, None);
-                let current = rail.last_frame.unwrap().width();
-                assert!(current >= width);
-                width = current;
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        for edge in [dock::Edge::Left, dock::Edge::Right, dock::Edge::Top, dock::Edge::Bottom] {
+            for tucked in [false, true] {
+                let ctx = egui::Context::default();
+                let mut rail = Rail::new(&ctx, None, Dock { edge, tucked, peek: true, ..Dock::default() });
+                pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
+                let cursor = rail.last_frame.unwrap().center();
+                pointer_frame(&mut rail, &ctx, &report, 0.1, Some(cursor), None);
+                let mut thickness = rail.last_frame.unwrap().size().min_elem();
+                for i in 1..=90 {
+                    pointer_frame(&mut rail, &ctx, &report, 0.1 + f64::from(i) / 60.0, None, None);
+                    let current = rail.last_frame.unwrap().size().min_elem();
+                    assert!(current >= thickness, "{edge:?}, tucked={tucked}");
+                    thickness = current;
+                }
+                assert_eq!(thickness, if edge.vertical() { 66.0 } else { 62.0 });
             }
-            assert_eq!(width, 66.0);
+        }
+    }
+
+    #[test]
+    fn fast_drag_keeps_a_peeked_rail_under_the_pointer_until_release() {
+        use dock::Edge::*;
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        for (edge, step) in
+            [(Right, vec2(-80.0, 0.0)), (Left, vec2(80.0, 0.0)), (Top, vec2(0.0, 80.0)), (Bottom, vec2(0.0, -80.0))]
+        {
+            let ctx = egui::Context::default();
+            let mut rail = Rail::new(&ctx, None, Dock { edge, tucked: true, peek: true, ..Dock::default() });
+            pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
+            let start = rail.last_frame.unwrap().center();
+            pointer_frame(&mut rail, &ctx, &report, 0.1, Some(start), None);
+            for i in 1..=60 {
+                pointer_frame(&mut rail, &ctx, &report, 0.1 + f64::from(i) / 60.0, None, None);
+            }
+            let peeked = rail.last_frame.unwrap();
+            assert_eq!(peeked.size().min_elem(), if edge.vertical() { 66.0 } else { 62.0 });
+            let grab = peeked.center();
+            pointer_frame(&mut rail, &ctx, &report, 1.2, Some(grab), Some(true));
+            for i in 1..=8 {
+                let delta = step * i as f32;
+                pointer_frame(&mut rail, &ctx, &report, 1.2 + f64::from(i) / 60.0, Some(grab + delta), None);
+                assert_eq!(rail.last_frame.unwrap(), peeked.translate(delta), "{edge:?}, drag frame {i}");
+            }
+            pointer_frame(&mut rail, &ctx, &report, 1.35, Some(grab + step * 8.0), Some(false));
+            assert!(rail.press.is_none() && !rail.dock.tucked);
         }
     }
 

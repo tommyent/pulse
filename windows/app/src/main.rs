@@ -360,7 +360,10 @@ fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatc
 fn set_reduced_motion(ctx: &egui::Context, reduced: bool) {
     if (ctx.global_style().animation_time == 0.0) != reduced {
         let duration = if reduced { 0.0 } else { egui::Style::default().animation_time };
-        ctx.all_styles_mut(|style| style.animation_time = duration);
+        ctx.all_styles_mut(|style| {
+            style.animation_time = duration;
+            style.scroll_animation = if reduced { egui::style::ScrollAnimation::none() } else { Default::default() };
+        });
     }
 }
 
@@ -657,6 +660,7 @@ mod tests {
             let id = egui::Id::unique(("motion", theme == egui::Theme::Dark));
             ctx.run_ui(Default::default(), |ui| {
                 assert_eq!(ui.style().animation_time, 0.0);
+                assert_eq!(ui.style().scroll_animation, egui::style::ScrollAnimation::none());
                 assert_eq!(ctx.animate_bool(id, false), 0.0);
                 assert_eq!(ctx.animate_bool(id, true), 1.0);
             })
@@ -666,7 +670,42 @@ mod tests {
         set_reduced_motion(&ctx, false);
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             assert_eq!(ctx.style_of(theme).animation_time, normal);
+            assert_eq!(ctx.style_of(theme).scroll_animation, egui::style::ScrollAnimation::default());
         }
+    }
+
+    #[test]
+    fn tab_scroll_to_an_offscreen_button_has_no_intermediate_offsets_with_reduced_motion() {
+        let ctx = egui::Context::default();
+        set_reduced_motion(&ctx, true);
+        let render = |step: u32| {
+            let mut input = if step == 1 { key(egui::Key::Tab, egui::Modifiers::NONE) } else { Default::default() };
+            input.time = Some(f64::from(step) / 60.0);
+            input.screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, 100.0)));
+            let mut visible = false;
+            let mut offset = 0.0;
+            ctx.run_ui(input, |ui| {
+                let result = egui::ScrollArea::vertical().show(ui, |ui| {
+                    let first = ui.button("First");
+                    if step == 0 {
+                        first.request_focus();
+                    }
+                    ui.add_space(500.0);
+                    let last = ui.button("Last");
+                    visible = last.has_focus() && ui.clip_rect().contains_rect(last.rect);
+                    scroll_to_keyboard_focus(ui);
+                });
+                offset = result.state.clamped_offset().y;
+            })
+            .textures_delta
+            .clear();
+            (offset, visible)
+        };
+        assert_eq!(render(0), (0.0, false));
+        render(1);
+        let (offset, _) = render(2);
+        assert!(offset > 0.0);
+        assert_eq!(render(3), (offset, true));
     }
 
     #[test]
