@@ -61,6 +61,15 @@ fn wake_root(ctx: &egui::Context) {
     ctx.request_repaint_of(Id::ROOT);
 }
 
+#[cfg(any(windows, test))]
+fn prepare_hidden_rail(ctx: &egui::Context, builder: egui::ViewportBuilder, initial: Rect) -> egui::ViewportBuilder {
+    ctx.send_viewport_cmd_to(rail::id(), Cmd::RequestPaintWhileHidden);
+    // The new child has no HWND yet. A full root pass delivers its buffered paint request after creation.
+    ctx.send_viewport_cmd_to(Id::ROOT, Cmd::RequestPaintWhileHidden);
+    ctx.request_repaint_after(Duration::from_millis(30));
+    builder.with_visible(false).with_inner_size(initial.size()).with_position(initial.min)
+}
+
 fn scroll_to_keyboard_focus(ui: &egui::Ui) {
     if let Some(focus) = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id))
         && focus.gained_focus()
@@ -629,14 +638,8 @@ impl eframe::App for Pulse {
             let level = if topmost { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
             let builder = rail::builder().with_window_level(level);
             #[cfg(windows)]
-            let builder = if let Some(initial) = initial_window {
-                ctx.send_viewport_cmd_to(rail::id(), Cmd::RequestPaintWhileHidden);
-                ctx.request_repaint_of(rail::id());
-                ctx.request_repaint_after(Duration::from_millis(30));
-                builder.with_visible(false).with_inner_size(initial.size()).with_position(initial.min)
-            } else {
-                builder
-            };
+            let builder =
+                if let Some(initial) = initial_window { prepare_hidden_rail(&ctx, builder, initial) } else { builder };
             ctx.show_viewport_deferred(rail::id(), builder, move |ui, _| {
                 let mut rail = rail.lock().unwrap();
                 let before = rail.dock;
@@ -994,6 +997,26 @@ mod tests {
         assert!(!ids.is_empty() && ids.iter().all(|id| *id == Id::ROOT), "{ids:?}");
         let output = ctx.run_logic(&Default::default(), |ctx| assert!(request_pending_layout(ctx)));
         assert_eq!(output.viewport_commands.keys().copied().collect::<Vec<_>>(), [Id::ROOT]);
+    }
+
+    #[test]
+    fn creating_a_hidden_rail_requests_a_full_followup_paint_of_hidden_usage() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let frame = Rect::from_min_size(pos2(1200.0, 240.0), vec2(66.0, 438.0));
+        let mut input = egui::RawInput::default();
+        input.viewports.get_mut(&Id::ROOT).unwrap().occluded = Some(true);
+        let mut output = ctx.run_ui(input, |ui| {
+            let builder = prepare_hidden_rail(ui.ctx(), rail::builder(), frame);
+            ui.ctx().show_viewport_deferred(rail::id(), builder, |_, _| {});
+        });
+        output.textures_delta.clear();
+        let child = &output.viewport_output[&rail::id()];
+        assert_eq!(child.builder.visible, Some(false));
+        assert!(child.commands.contains(&Cmd::RequestPaintWhileHidden));
+        let root = &output.viewport_output[&Id::ROOT];
+        assert!(root.commands.contains(&Cmd::RequestPaintWhileHidden));
+        assert!(!root.commands.contains(&Cmd::Visible(true)));
     }
 
     #[test]

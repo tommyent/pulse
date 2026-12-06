@@ -701,17 +701,21 @@ mod tests {
                 rail.fixed_window = true;
                 let host = pixel_aligned_frame(&rail.dock, area, full, scale);
                 rail.window_frame = Some(host);
-                for physical in [physical, expected] {
+                for (physical, drift_px) in
+                    [(physical, Vec2::ZERO), (expected, vec2(1.0, -2.0)), (expected, Vec2::ZERO)]
+                {
                     let actual = Rect::from_min_size(Pos2::ZERO, physical / scale);
+                    let host_origin = host.min + drift_px / scale;
                     let mut input = RawInput { screen_rect: Some(actual), ..Default::default() };
                     let vp = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
                     vp.native_pixels_per_point = Some(scale);
-                    vp.inner_rect = Some(actual.translate(host.min.to_vec2()));
+                    vp.inner_rect = Some(actual.translate(host_origin.to_vec2()));
                     let mut out = ctx.run_ui(input, |ui| {
                         rail.show(ui, &report, &[area]);
                     });
                     out.textures_delta.clear();
                     let cmds = &out.viewport_output[&ViewportId::ROOT].commands;
+                    assert_eq!(cmds.contains(&ViewportCommand::OuterPosition(host.min)), drift_px != Vec2::ZERO);
                     assert_eq!(
                         cmds.iter().any(
                             |cmd| matches!(cmd, ViewportCommand::InnerSize(v) if (*v * scale).round() == expected)
@@ -730,7 +734,7 @@ mod tests {
                         .unwrap();
                     let [l, t, r, b] = resting_clip(size, size, full, surface, actual, scale).unwrap();
                     assert!(l > 0 && t > 0 && r <= physical.x as i32 && b <= physical.y as i32);
-                    assert_eq!((surface.right() * scale).round() + (host.min.x * scale).round(), area.right());
+                    assert_eq!((surface.right() * scale).round() + (host_origin.x * scale).round(), area.right());
                 }
             }
         }
