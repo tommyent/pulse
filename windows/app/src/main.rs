@@ -474,9 +474,9 @@ impl eframe::App for Pulse {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.style_mut().text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(24.0));
                 heading(ui, "Usage");
-                let controls_width = 96.0 + 2.0 * 32.0 + 2.0 * ui.spacing().item_spacing.x;
+                let controls_width = 3.0 * 32.0 + 2.0 * ui.spacing().item_spacing.x;
                 ui.add_space((ui.available_width() - controls_width).max(0.0));
-                if usage::refresh_button(ui, report.refreshing) {
+                if usage::refresh_button(ui, report.refreshing, command_icon()) {
                     self.service.refresh();
                 }
                 let settings = settings_button(ui);
@@ -742,7 +742,7 @@ mod tests {
             ctx.enable_accesskit();
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let report = service.report(SystemTime::now());
-                usage::refresh_button(ui, report.refreshing);
+                usage::refresh_button(ui, report.refreshing, command_icon());
                 usage::Browser::default().overview(ui, &report, false);
             });
             output.textures_delta.clear(); // The headless renderer only inspects the accessibility tree.

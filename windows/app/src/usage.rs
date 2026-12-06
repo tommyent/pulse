@@ -2,15 +2,16 @@ use crate::{dock::Edge, ring};
 use eframe::egui::{self, Pos2, Rect, Vec2, pos2, vec2};
 use pulse_core::{Provider, ProviderId, UsageReport, WindowKind};
 
-pub fn refresh_button(ui: &mut egui::Ui, busy: bool) -> bool {
-    let label = if busy { "Refreshing…" } else { "Refresh" };
-    let dark = ui.visuals().dark_mode;
-    let button = egui::Button::new(label)
-        .min_size(vec2(96.0, 32.0))
-        .corner_radius(6)
-        .fill(if dark { egui::Color32::from_gray(48) } else { egui::Color32::WHITE })
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(if dark { 65 } else { 218 })));
-    ui.add_enabled(!busy, button).clicked()
+pub fn refresh_button(ui: &mut egui::Ui, busy: bool, button: egui::Button<'_>) -> bool {
+    let response = ui.add_enabled(!busy, button);
+    let c = response.rect.center();
+    let ink = if busy { ui.visuals().weak_text_color() } else { ui.visuals().text_color() };
+    let stroke = egui::Stroke::new(1.6, ink);
+    let arc = (0..=24).map(|i| c + Vec2::angled((i as f32 * 12.0 + 20.0).to_radians()) * 6.0).collect();
+    ui.painter().line(arc, stroke);
+    let tip = c + Vec2::angled(308.0_f32.to_radians()) * 6.0;
+    ui.painter().line(vec![tip - vec2(4.0, 0.0), tip, tip - vec2(0.0, 4.0)], stroke);
+    crate::name_command(ui, response, "Refresh").on_disabled_hover_text("Refreshing…").clicked()
 }
 
 fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool) {
@@ -303,24 +304,11 @@ fn card_contents(
                     ui.small(detail);
                 }
             });
-            let mut icon = |name, enabled| {
-                let button = egui::Button::new("").min_size(action_size).frame_when_inactive(false);
-                let r = ui.add_enabled(enabled, button);
-                ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
-                r.on_hover_ui(|ui| {
-                    ui.label(name);
-                })
-            };
-            let refresh = icon("Refresh", !busy);
-            let close = icon("Close", true);
-            let c = refresh.rect.center();
+            let button = || egui::Button::new("").min_size(action_size).frame_when_inactive(false);
+            let refresh = refresh_button(ui, busy, button());
+            let close = ui.add(button());
+            let close = crate::name_command(ui, close, "Close");
             let ink = ui.visuals().text_color();
-            let stroke = egui::Stroke::new(1.6, if busy { ui.visuals().weak_text_color() } else { ink });
-            // Clockwise arc with its arrowhead at the upper right.
-            let arc = (0..=24).map(|i| c + Vec2::angled((i as f32 * 12.0 + 20.0).to_radians()) * 6.0).collect();
-            ui.painter().line(arc, stroke);
-            let tip = c + Vec2::angled(308.0_f32.to_radians()) * 6.0;
-            ui.painter().line(vec![tip - vec2(4.0, 0.0), tip, tip - vec2(0.0, 4.0)], stroke);
             let c = close.rect.center();
             for y in [-4.5, 4.5] {
                 let d = vec2(4.5, y);
@@ -329,7 +317,7 @@ fn card_contents(
             if focus_close {
                 close.request_focus();
             }
-            (close.clicked(), refresh.clicked())
+            (close.clicked(), refresh)
         })
         .inner;
     let scroll = egui::ScrollArea::vertical().show(ui, |ui| {
@@ -461,8 +449,8 @@ mod tests {
             let mut clicked = false;
             let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
                 ui.horizontal(|ui| {
-                    clicked = refresh_button(ui, busy);
-                    let _ = ui.button("Settings…");
+                    clicked = refresh_button(ui, busy, crate::command_icon());
+                    crate::settings_button(ui);
                 });
             });
             out.textures_delta.clear();
@@ -478,7 +466,8 @@ mod tests {
         let (idle, _) = render(false, vec![]);
         let (busy, clicked) = render(true, vec![crate::tests::click(idle[0].0)]);
         assert!(!clicked);
-        assert_eq!(busy[0], (idle[0].0, idle[0].1, true, "Refreshing…".to_owned()));
+        assert_eq!(busy[0], (idle[0].0, idle[0].1, true, "Refresh".to_owned()));
+        assert_eq!(idle[0].1.size(), idle[1].1.size());
         assert_eq!(busy[1], idle[1]);
         assert_eq!(render(false, vec![crate::tests::click(idle[0].0)]), (idle, true));
     }

@@ -306,6 +306,7 @@ impl Rail {
         };
         let expansion = animate("expanded rings", expanded);
         let faces = animate("visible ring faces", !tucked);
+        let caption_opacity = egui::remap_clamp(expansion.min(faces), 0.82..=1.0, 0.0..=1.0);
         let along = if vertical { area.height() } else { area.width() };
         let max_stride = (along - 8.0).max(1.0) / count as f32;
         let full_stride = (if vertical { 86.0_f32 } else { 104.0 }).min(max_stride);
@@ -415,22 +416,26 @@ impl Rail {
                     let diameter = egui::lerp(28.0..=if !vertical && stacked { 38.0 } else { 52.0 }, expansion);
                     let mut painter = ui.painter().clone();
                     painter.multiply_opacity(faces);
-                    reading.paint(&painter, &self.marks, center + offset * expansion, diameter.min(stride).min(cross));
-                    if caption_fits {
+                    let ring_center = center + offset * expansion;
+                    let diameter = diameter.min(stride).min(cross);
+                    reading.paint(&painter, &self.marks, ring_center, diameter);
+                    if caption_fits && caption_opacity > 0.0 {
                         let (offset, align) = if stacked {
                             (vec2(0.0, if vertical { 31.0 } else { 19.0 }), Align2::CENTER_CENTER)
                         } else {
                             (vec2(9.0, 0.0), Align2::LEFT_CENTER)
                         };
                         let color = Color32::from_white_alpha(if provider.stale { 109 } else { 217 });
-                        painter.multiply_opacity(expansion);
-                        painter.text(
-                            center + offset * expansion,
-                            align,
-                            reading.caption(),
-                            self.caption_font.clone(),
-                            color,
-                        );
+                        let label = painter.layout_no_wrap(reading.caption(), self.caption_font.clone(), color);
+                        let pos = align.anchor_size(center + offset, label.size()).min;
+                        let ink = label.mesh_bounds.translate(pos.to_vec2());
+                        let next = ring_center + if vertical { vec2(0.0, stride) } else { vec2(stride, 0.0) };
+                        let clearance =
+                            ink.distance_to_pos(ring_center).min(ink.distance_to_pos(next)) - diameter * 0.56;
+                        if rect.contains_rect(ink) && clearance > 0.0 {
+                            painter.multiply_opacity(caption_opacity * clearance.min(1.0));
+                            painter.galley(pos, label, color);
+                        }
                     }
                 }
                 if response.clicked() && !drop_was_drag {
@@ -520,9 +525,9 @@ mod tests {
     #[test]
     fn expanding_and_collapsing_keep_each_docked_edge_fixed() {
         use dock::Edge::*;
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
-        for edge in [Left, Right, Top, Bottom] {
+        for (edge, width) in [(Left, 1200.0), (Right, 1200.0), (Top, 1200.0), (Bottom, 1200.0), (Top, 420.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0));
             let ctx = egui::Context::default();
             let mut rail = Rail::new(&ctx, None, Dock { edge, ..Dock::default() });
             let mut widths = Vec::new();
@@ -546,6 +551,34 @@ mod tests {
                 });
                 out.textures_delta.clear();
                 let frame = rail.last_frame.unwrap();
+                let tracks: Vec<_> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Path(p)
+                            if p.closed
+                                && matches!(p.stroke.color, egui::epaint::ColorMode::Solid(crate::ring::TRACK)) =>
+                        {
+                            Some(p.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let captions: Vec<_> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.job.text.ends_with('%') => Some(t.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(tracks.len(), 5);
+                assert!(captions.iter().all(|c| tracks.iter().all(|r| !c.intersects(*r))));
+                if step == 19 {
+                    assert_eq!(captions.len(), 5);
+                } else if frame.size().min_elem() < 55.0 {
+                    assert!(captions.is_empty());
+                }
                 if step == 6 || step == 26 {
                     let surface = out
                         .shapes
