@@ -278,28 +278,15 @@ impl Settings {
             let command =
                 std::env::current_exe().map(|exe| powershell(&exe.with_file_name("pulse.exe").to_string_lossy()));
             #[cfg(not(windows))]
-            let command = Ok::<_, std::io::Error>(powershell(r".\pulse.exe"));
+            let command = Ok::<_, std::io::Error>(powershell(if crate::preview::Preview::requested().is_some() {
+                r"C:\pulse\src\windows\target\debug\pulse.exe"
+            } else {
+                r".\pulse.exe"
+            }));
             match command {
                 Ok(command) => {
                     ui.add_space(4.0);
-                    row(ui, 32.0, |ui| {
-                        let mut text = command.as_str();
-                        let field = ui.add(
-                            egui::TextEdit::singleline(&mut text)
-                                .font(egui::TextStyle::Monospace)
-                                .margin(Margin::symmetric(0, 4))
-                                .desired_width((ui.available_width() - 80.0).max(80.0)),
-                        );
-                        ui.ctx().accesskit_node_builder(field.id, |n| {
-                            n.set_label("PowerShell usage command");
-                            n.set_read_only();
-                        });
-                        let copy = ui.button("Copy");
-                        ui.ctx().accesskit_node_builder(copy.id, |n| n.set_label("Copy usage command"));
-                        if copy.on_hover_text("Copy PowerShell command").clicked() {
-                            self.copy(&command);
-                        }
-                    });
+                    row(ui, 32.0, |ui| command_row(ui, &command, |text| self.copy(text)));
                     row(ui, 28.0, |ui| {
                         if ui.button("Copy agent instructions").clicked() {
                             self.copy(&format!("- Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.\n  Run {command} in PowerShell (add --json for data).\n  Ask the user how they want it used before acting on what it reports."));
@@ -337,6 +324,26 @@ fn powershell(path: &str) -> String {
     format!("& '{}' usage", path.replace('\'', "''"))
 }
 
+fn command_row(ui: &mut Ui, command: &str, copy_text: impl FnOnce(&str)) {
+    let mut text = command;
+    let field = ui.add(
+        egui::TextEdit::multiline(&mut text)
+            .desired_rows(1)
+            .font(egui::TextStyle::Monospace)
+            .margin(Margin::symmetric(0, 4))
+            .desired_width((ui.available_width() - 80.0).max(80.0)),
+    );
+    ui.ctx().accesskit_node_builder(field.id, |n| {
+        n.set_label("PowerShell usage command");
+        n.set_read_only();
+    });
+    let copy = ui.button("Copy");
+    ui.ctx().accesskit_node_builder(copy.id, |n| n.set_label("Copy usage command"));
+    if copy.on_hover_text("Copy PowerShell command").clicked() {
+        copy_text(command);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,6 +354,40 @@ mod tests {
     #[test]
     fn command_quotes_windows_paths() {
         assert_eq!(powershell(r"C:\User's Apps\pulse.exe"), r"& 'C:\User''s Apps\pulse.exe' usage");
+    }
+
+    #[test]
+    fn long_command_wraps_before_copy_and_copies_in_full() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let command = powershell(r"C:\User's Apps\Windows Edition\LongUnbrokenDirectoryNameForWrapping\pulse.exe");
+        let mut copied = String::new();
+        let mut render = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(330.0, 200.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx
+                .run_ui(input, |ui| row(ui, 32.0, |ui| command_row(ui, &command, |value| copied = value.to_owned())));
+            out.textures_delta.clear();
+            out
+        };
+        let out = render(vec![]);
+        let tree = out.platform_output.accesskit_update.unwrap();
+        let (id, copy) = tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy usage command")).unwrap();
+        let galley = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == command => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        assert!(galley.galley.rows.len() > 1);
+        assert!(f64::from(galley.visual_bounding_rect().right()) < copy.bounds().unwrap().x0);
+        render(vec![click(*id)]);
+        assert_eq!(copied, command);
     }
 
     #[test]
