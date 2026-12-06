@@ -257,26 +257,49 @@ fn card_contents(
 ) -> (bool, bool, f32) {
     let p = reading.provider;
     let pool = &reading.ring.pool;
-    ui.horizontal_wrapped(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::hover());
-        marks.paint(ui.painter(), p.id, pool.as_deref(), rect.center(), 20.0, ui.visuals().text_color());
-        crate::heading(ui, &reading.name());
-        if let Some(plan) = &p.plan {
-            ui.weak(plan);
-        }
-    });
     let (close, refresh) = ui
-        .horizontal(|ui| {
-            let refresh = refresh_button(ui, busy);
-            let close = ui.button("Close");
-            ui.ctx().accesskit_node_builder(close.id, |n| n.set_label(format!("Close {} usage card", reading.name())));
+        .horizontal_top(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(20.0, 26.0), egui::Sense::hover());
+            marks.paint(ui.painter(), p.id, pool.as_deref(), rect.center(), 17.0, ui.visuals().text_color());
+            let action_size = vec2(28.0, 26.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let text_width = (ui.available_width() - 2.0 * (action_size.x + ui.spacing().item_spacing.x)).max(1.0);
+            ui.allocate_ui_with_layout(vec2(text_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(text_width);
+                crate::heading(ui, &reading.name());
+                let detail =
+                    [p.plan.as_deref(), p.age_label.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                if !detail.is_empty() {
+                    ui.small(detail);
+                }
+            });
+            let mut icon = |name, enabled| {
+                let button = egui::Button::new("").min_size(action_size).frame_when_inactive(false);
+                let r = ui.add_enabled(enabled, button);
+                ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
+                r.on_hover_ui(|ui| {
+                    ui.label(name);
+                })
+            };
+            let refresh = icon("Refresh", !busy);
+            let close = icon("Close", true);
+            let c = refresh.rect.center();
+            let ink = ui.visuals().text_color();
+            let stroke = egui::Stroke::new(1.6, if busy { ui.visuals().weak_text_color() } else { ink });
+            // Clockwise arc with its arrowhead at the upper right.
+            let arc = (0..=24).map(|i| c + Vec2::angled((i as f32 * 12.0 + 20.0).to_radians()) * 6.0).collect();
+            ui.painter().line(arc, stroke);
+            let tip = c + Vec2::angled(308.0_f32.to_radians()) * 6.0;
+            ui.painter().line(vec![tip - vec2(4.0, 0.0), tip, tip - vec2(0.0, 4.0)], stroke);
+            let c = close.rect.center();
+            for y in [-4.5, 4.5] {
+                let d = vec2(4.5, y);
+                ui.painter().line_segment([c - d, c + d], egui::Stroke::new(1.6, ink));
+            }
             if focus_close {
                 close.request_focus();
             }
-            if let Some(age) = &p.age_label {
-                ui.small(age);
-            }
-            (close.clicked(), refresh)
+            (close.clicked(), refresh.clicked())
         })
         .inner;
     let scroll = egui::ScrollArea::vertical().show(ui, |ui| {
@@ -298,6 +321,44 @@ mod tests {
     use crate::tests::{focused, key};
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn card_actions_stay_beside_the_title_through_refresh() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let marks = ring::Marks::load(&ctx);
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let provider = report.providers.last().unwrap();
+        let reading = ring::Reading { provider, ring: provider.rings.last().unwrap(), remaining: false };
+        let render = |busy, events| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(308.0, 480.0))),
+                ..Default::default()
+            };
+            let mut actions = (false, false);
+            let mut out = ctx.run_ui(input, |ui| {
+                let (close, refresh, _) = card_contents(ui, &reading, &marks, busy, false);
+                actions = (close, refresh);
+            });
+            out.textures_delta.clear();
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let named = |s| tree.nodes.iter().find(|(_, n)| n.label() == Some(s)).unwrap();
+            let (refresh, r) = named("Refresh");
+            let (close, c) = named("Close");
+            let title = named(&reading.name()).1.bounds().unwrap();
+            let rb = r.bounds().unwrap();
+            let cb = c.bounds().unwrap();
+            assert_eq!(r.is_disabled(), busy);
+            assert!(title.x1 <= rb.x0 && rb.x1 <= cb.x0 && cb.x1 <= 308.5, "{title:?} {rb:?} {cb:?}");
+            assert!(rb.y0 < title.y1 && cb.y0 < title.y1);
+            ((*refresh, *close, rb, cb), actions)
+        };
+        let (idle, _) = render(false, vec![]);
+        assert_eq!(render(true, vec![crate::tests::click(idle.0)]), (idle, (false, false)));
+        assert_eq!(render(false, vec![crate::tests::click(idle.0)]).1, (false, true));
+        assert_eq!(render(false, vec![crate::tests::click(idle.1)]).1, (true, false));
+    }
 
     #[test]
     fn refreshing_keeps_the_button_and_its_neighbor_in_place() {
@@ -383,8 +444,7 @@ mod tests {
                 assert_eq!(focused(&tree), Some(name.as_str()));
                 render(key(egui::Key::Enter, egui::Modifiers::NONE));
                 tree = render(Default::default());
-                let close = format!("Close {} usage card", reading.name());
-                assert_eq!(focused(&tree), Some(close.as_str()));
+                assert_eq!(focused(&tree), Some("Close"));
                 assert!(
                     tree.nodes.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Heading
                         && n.label() == Some(reading.name().as_str()))
