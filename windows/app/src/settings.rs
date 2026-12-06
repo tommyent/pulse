@@ -10,12 +10,15 @@ use pulse_core::{ProviderId, UsageService};
 use std::time::SystemTime;
 
 const WIDTH: f32 = 480.0;
+const MINIMUM: egui::Vec2 = vec2(380.0, 240.0);
 
 pub struct Settings {
     #[cfg(windows)]
     login: bool,
     message: String,
     fitted_content: Option<f32>,
+    #[cfg(any(windows, test))]
+    minimum_scale: Option<f32>,
     initial_viewport: std::cell::OnceCell<egui::ViewportBuilder>,
     focus_move: Option<(ProviderId, bool)>,
     copied_until: f64,
@@ -196,6 +199,8 @@ impl Settings {
             login: crate::preview::Preview::requested().is_none() && platform::launch_enabled(),
             message: String::new(),
             fitted_content: None,
+            #[cfg(any(windows, test))]
+            minimum_scale: None,
             initial_viewport: Default::default(),
             focus_move: None,
             copied_until: 0.0,
@@ -209,12 +214,12 @@ impl Settings {
                 let mut builder = egui::ViewportBuilder::default()
                     .with_title("Pulse Settings")
                     .with_inner_size([WIDTH, 680.0])
-                    .with_min_inner_size([380.0, 240.0]);
+                    .with_min_inner_size(MINIMUM);
                 let scale = ctx.pixels_per_point();
                 let center = ctx.input(|i| i.viewport().outer_rect.map_or(egui::Pos2::ZERO, |r| r.center()));
                 if let Some(area) = crate::dock::monitor_at(screens, center * scale) {
                     let area = crate::dock::logical_rect(area, scale);
-                    let size = vec2(WIDTH, 680.0_f32.min((area.height() - 48.0).max(240.0)));
+                    let size = vec2(WIDTH, 680.0_f32.min((area.height() - 48.0).max(MINIMUM.y)));
                     builder =
                         builder.with_inner_size(size).with_position(area.center() - (size + vec2(0.0, 48.0)) / 2.0);
                 }
@@ -231,6 +236,8 @@ impl Settings {
         marks: &Marks,
         areas: &[egui::Rect],
     ) {
+        #[cfg(any(windows, test))]
+        crate::enforce_window_minimum(ui.ctx(), MINIMUM, &mut self.minimum_scale);
         let bg = if ui.visuals().dark_mode { Color32::from_gray(32) } else { Color32::from_rgb(245, 245, 245) };
         let classic = dock.look == Look::Classic;
         if classic {
@@ -266,11 +273,11 @@ impl Settings {
                 .map(|r| crate::dock::logical_rect(r, scale));
             let chrome = outer.zip(inner).map_or(vec2(0.0, 48.0), |(o, i)| (o.size() - i.size()).max(egui::Vec2::ZERO));
             if let Some(space) = area.map(|r| r.height()).or(monitor.map(|m| m.y)) {
-                let height = (content.content_size.y.ceil() + 24.0).min((space - chrome.y).max(240.0));
+                let height = (content.content_size.y.ceil() + 24.0).min((space - chrome.y).max(MINIMUM.y));
                 if self.fitted_content != Some(height) {
                     self.fitted_content = Some(height);
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(
-                        ui.ctx().content_rect().width(),
+                        ui.ctx().content_rect().width().max(MINIMUM.x),
                         height,
                     )));
                     if let Some((area, outer)) = area.zip(outer) {
@@ -758,6 +765,7 @@ mod tests {
             login: false,
             message: String::new(),
             fitted_content: None,
+            minimum_scale: None,
             focus_move: None,
             initial_viewport: Default::default(),
             copied_until: 0.0,
@@ -1085,6 +1093,41 @@ mod tests {
     }
 
     #[test]
+    fn settings_reapplies_its_client_minimum_when_crossing_monitors_in_either_direction() {
+        let ctx = egui::Context::default();
+        let marks = Marks::load(&ctx);
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let mut settings = Settings::new();
+        let mut dock = Dock::default();
+        let settings_id = egui::ViewportId::from_hash_of("settings");
+        for (scale, width, reset_limit) in
+            [(1.0, 480.0, true), (2.0, 190.0, true), (2.0, 380.0, false), (1.0, 760.0, true)]
+        {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 500.0));
+            let mut input = egui::RawInput { viewport_id: settings_id, screen_rect: Some(rect), ..Default::default() };
+            let view = input.viewports.entry(settings_id).or_default();
+            view.parent = Some(egui::ViewportId::ROOT);
+            view.native_pixels_per_point = Some(scale);
+            view.inner_rect = Some(rect);
+            view.monitor_size = Some(vec2(1600.0, 1000.0));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+            out.textures_delta.clear();
+            let commands = &out.viewport_output[&settings_id].commands;
+            assert_eq!(commands.contains(&egui::ViewportCommand::MinInnerSize(vec2(380.0, 240.0))), reset_limit);
+            if width < 380.0 {
+                let sizes: Vec<_> = commands
+                    .iter()
+                    .filter_map(|c| match c {
+                        egui::ViewportCommand::InnerSize(size) => Some(size),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(!sizes.is_empty() && sizes.iter().all(|s| s.x >= 380.0 && s.y >= 240.0), "{sizes:?}");
+            }
+        }
+    }
+
+    #[test]
     fn settings_fit_with_the_title_bar_above_the_taskbar() {
         let ctx = egui::Context::default();
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
@@ -1130,6 +1173,7 @@ mod tests {
             login: false,
             message: String::new(),
             fitted_content: None,
+            minimum_scale: None,
             focus_move: None,
             initial_viewport: Default::default(),
             copied_until: 0.0,

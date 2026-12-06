@@ -5,6 +5,32 @@ fn clipboard_input(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
+#[cfg(any(windows, test))]
+fn open_clipboard_with_retry<T>(mut open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..5 {
+        match open() {
+            // OpenClipboard reports ERROR_ACCESS_DENIED when another process has it open.
+            Err(e) if e.raw_os_error() == Some(5) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            result => return result,
+        }
+    }
+    open()
+}
+
+#[cfg(test)]
+#[test]
+fn clipboard_retries_contention_but_bounds_the_wait_and_preserves_other_errors() {
+    for (code, busy_attempts, expected_calls) in [(5, 0, 1), (5, 2, 3), (5, 9, 6), (6, 9, 1)] {
+        let mut calls = 0;
+        let result = open_clipboard_with_retry(|| {
+            calls += 1;
+            if calls <= busy_attempts { Err(io::Error::from_raw_os_error(code)) } else { Ok(()) }
+        });
+        assert_eq!(calls, expected_calls);
+        assert_eq!(result.err().and_then(|e| e.raw_os_error()), (calls <= busy_attempts).then_some(code));
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn clipboard_contains_exactly_the_requested_utf16_text() {

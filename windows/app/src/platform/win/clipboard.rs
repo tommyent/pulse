@@ -1,4 +1,4 @@
-use super::{Hwnd, clipboard_input, window_named};
+use super::{Hwnd, clipboard_input, open_clipboard_with_retry, window_named};
 use std::{io, mem, ptr};
 
 const CF_UNICODETEXT: u32 = 13;
@@ -22,7 +22,9 @@ unsafe extern "system" {
 struct Clipboard;
 impl Clipboard {
     fn open(owner: Hwnd) -> io::Result<Self> {
-        if unsafe { OpenClipboard(owner) } == 0 { Err(io::Error::last_os_error()) } else { Ok(Self) }
+        open_clipboard_with_retry(|| {
+            if unsafe { OpenClipboard(owner) } == 0 { Err(io::Error::last_os_error()) } else { Ok(Self) }
+        })
     }
 }
 impl Drop for Clipboard {

@@ -27,10 +27,10 @@ const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
 const USAGE_MINIMUM: egui::Vec2 = vec2(280.0, 220.0);
 
 #[cfg(any(windows, test))]
-fn enforce_usage_minimum(ctx: &egui::Context, previous_scale: &mut Option<f32>) {
+fn enforce_window_minimum(ctx: &egui::Context, minimum: egui::Vec2, previous_scale: &mut Option<f32>) {
     let scale = ctx.pixels_per_point();
     if previous_scale.replace(scale) != Some(scale) {
-        ctx.send_viewport_cmd(Cmd::MinInnerSize(USAGE_MINIMUM));
+        ctx.send_viewport_cmd(Cmd::MinInnerSize(minimum));
     }
     let Some(size) = ctx.input(|i| {
         let view = i.viewport();
@@ -39,9 +39,9 @@ fn enforce_usage_minimum(ctx: &egui::Context, previous_scale: &mut Option<f32>) 
         return;
     };
     // SetWindowPos can bypass winit's border-drag limit. Compare the realized client size in pixels.
-    let missing = (USAGE_MINIMUM * scale).round() - (size * scale).round();
+    let missing = (minimum * scale).round() - (size * scale).round();
     if missing.max_elem() > 0.0 {
-        ctx.send_viewport_cmd(Cmd::InnerSize(size.max(USAGE_MINIMUM)));
+        ctx.send_viewport_cmd(Cmd::InnerSize(size.max(minimum)));
     }
 }
 
@@ -350,12 +350,16 @@ fn command_icon() -> egui::Button<'static> {
     egui::Button::new("").min_size(vec2(32.0, 32.0)).corner_radius(6).frame_when_inactive(false)
 }
 
-fn about_panel(ui: &mut egui::Ui, look: dock::Look, just_opened: bool) -> bool {
+fn about_panel(ui: &mut egui::Ui, look: dock::Look, open: &mut bool, more: &egui::Response, selected: bool) {
+    *open |= selected;
+    if !*open {
+        return;
+    }
     let mut frame = egui::Frame::group(ui.style());
     if look == dock::Look::Classic {
         frame = frame.fill(classic::SURFACE);
     }
-    frame
+    let dismissed = frame
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             if look == dock::Look::Classic {
@@ -365,15 +369,18 @@ fn about_panel(ui: &mut egui::Ui, look: dock::Look, just_opened: bool) -> bool {
             ui.horizontal(|ui| {
                 ui.label(concat!("Pulse ", env!("CARGO_PKG_VERSION")));
                 let close = ui.button("Close");
-                if just_opened {
+                if selected {
                     close.request_focus();
                 }
-                close.clicked()
-                    || (close.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+                close.clicked() || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             })
             .inner
         })
-        .inner
+        .inner;
+    if dismissed {
+        *open = false;
+        more.request_focus();
+    }
 }
 
 fn name_command(ui: &egui::Ui, response: egui::Response, name: &str) -> egui::Response {
@@ -399,32 +406,36 @@ fn settings_button(ui: &mut egui::Ui) -> egui::Response {
     name_command(ui, response, "Settings…")
 }
 
-fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatch: &Dispatch) -> egui::Response {
-    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, dispatch: &Dispatch) -> (egui::Response, bool) {
     let response = ui.add(command_icon());
     // Some UIA clients treat buttons as leaves. Put the popup beside its opener in the tree.
     let menu = egui::Popup::menu(&response).anchor_widget(ui.unique_id()).accessible_name("More commands").show(|ui| {
+        // A top-level menu has no parent menu to move left into.
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
         let first = ui.checkbox(&mut dock.show, "Show rings on desktop");
         if response.has_focus() && (response.clicked() || ui.input(|i| i.key_pressed(egui::Key::ArrowDown))) {
             first.request_focus();
         }
         ui.add_enabled_ui(dock.show, |ui| ui.checkbox(&mut dock.tucked, "Minimize rings to edge"));
-        if ui.button("About Pulse").clicked() {
-            *about = true;
+        let about = ui.button("About Pulse").clicked();
+        if about {
             ui.close();
         }
         if ui.button("Quit Pulse").clicked() {
             dispatch.send(Action::Quit);
         }
+        about
     });
     ui.ctx().accesskit_node_builder(response.id, |n| n.set_has_popup(egui::accesskit::HasPopup::Menu));
-    if escape && menu.is_some() {
+    if menu.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         response.request_focus();
     }
     for x in [-5.0, 0.0, 5.0] {
         ui.painter().circle_filled(response.rect.center() + vec2(x, 0.0), 1.5, ui.visuals().text_color());
     }
-    name_command(ui, response, "More")
+    (name_command(ui, response, "More"), menu.is_some_and(|m| m.inner))
 }
 
 #[cfg(any(windows, test))]
@@ -559,7 +570,7 @@ impl eframe::App for Pulse {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         #[cfg(windows)]
-        enforce_usage_minimum(&ctx, &mut self.usage_scale);
+        enforce_window_minimum(&ctx, USAGE_MINIMUM, &mut self.usage_scale);
         let mut repaint_children = std::mem::take(&mut self.repaint_children);
         let report = self.service.report(SystemTime::now());
         let mut rail = self.rail.lock().unwrap();
@@ -584,8 +595,7 @@ impl eframe::App for Pulse {
                 }
                 return;
             }
-            let about_was_open = self.about;
-            let more = ui
+            let (more, selected_about) = ui
                 .horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.style_mut().text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(24.0));
@@ -602,13 +612,10 @@ impl eframe::App for Pulse {
                     if settings.clicked() {
                         self.dispatch.send(Action::Settings);
                     }
-                    more_menu(ui, &mut rail.dock, &mut self.about, &self.dispatch)
+                    more_menu(ui, &mut rail.dock, &self.dispatch)
                 })
                 .inner;
-            if self.about && about_panel(ui, rail.dock.look, !about_was_open) {
-                self.about = false;
-                more.request_focus();
-            }
+            about_panel(ui, rail.dock.look, &mut self.about, &more, selected_about);
             if let Some(error) = &rail.save_error {
                 ui.label(error);
             }
@@ -753,7 +760,7 @@ mod tests {
             view.native_pixels_per_point = Some(dpi);
             view.inner_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 440.0)));
             view.minimized = Some(minimized);
-            let mut output = ctx.run_ui(input, |ui| enforce_usage_minimum(ui.ctx(), &mut scale));
+            let mut output = ctx.run_ui(input, |ui| enforce_window_minimum(ui.ctx(), USAGE_MINIMUM, &mut scale));
             output.textures_delta.clear();
             let commands = &output.viewport_output[&Id::ROOT].commands;
             assert_eq!(commands.contains(&Cmd::MinInnerSize(USAGE_MINIMUM)), set_limit);
@@ -772,8 +779,9 @@ mod tests {
                     if look == dock::Look::Classic {
                         classic::palette(ui);
                     }
-                    let _ = ui.button("Settings…");
-                    about_panel(ui, look, false);
+                    let toolbar = ui.button("Settings…");
+                    let mut open = true;
+                    about_panel(ui, look, &mut open, &toolbar, false);
                     ui.label("Provider readings");
                 })
             };
@@ -882,10 +890,9 @@ mod tests {
         let (sender, _) = mpsc::channel();
         let dispatch = Dispatch { sender, ctx: ctx.clone() };
         let mut dock = dock::Dock::default();
-        let mut about = false;
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                more_menu(ui, &mut dock, &mut about, &dispatch);
+                more_menu(ui, &mut dock, &dispatch);
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
@@ -913,16 +920,59 @@ mod tests {
     }
 
     #[test]
+    fn about_selection_focuses_close_each_time_and_escape_dismisses_one_level() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let (sender, _) = mpsc::channel();
+        let dispatch = Dispatch { sender, ctx: ctx.clone() };
+        let mut dock = dock::Dock::default();
+        let mut about = false;
+        let mut render = |input| {
+            let mut out = ctx.run_ui(input, |ui| {
+                let (more, selected) = more_menu(ui, &mut dock, &dispatch);
+                about_panel(ui, dock.look, &mut about, &more, selected);
+            });
+            out.textures_delta.clear();
+            (out.platform_output.accesskit_update.unwrap(), about)
+        };
+        let mut tree = render(Default::default()).0;
+        let activate = |tree: &egui::accesskit::TreeUpdate, label| {
+            let id = tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).unwrap().0;
+            egui::RawInput { events: vec![click(id)], ..Default::default() }
+        };
+        for _ in 0..2 {
+            render(activate(&tree, "More"));
+            let menu = render(Default::default()).0;
+            let mut focus = activate(&menu, "About Pulse");
+            let egui::Event::AccessKitActionRequest(request) = &mut focus.events[0] else { unreachable!() };
+            request.action = egui::accesskit::Action::Focus;
+            assert_eq!(focused(&render(focus).0), Some("About Pulse"));
+            render(key(egui::Key::Enter, egui::Modifiers::NONE));
+            let (opened, visible) = render(Default::default());
+            assert!(visible);
+            assert_eq!(focused(&opened), Some("Close"));
+            tree = opened;
+        }
+        render(activate(&tree, "More"));
+        render(Default::default());
+        let escape = || key(egui::Key::Escape, egui::Modifiers::NONE);
+        assert!(render(escape()).1);
+        assert_eq!(focused(&render(Default::default()).0), Some("More"));
+        assert_eq!(focused(&render(key(egui::Key::Tab, egui::Modifiers::NONE)).0), Some("Close"));
+        assert!(!render(escape()).1);
+        assert_eq!(focused(&render(Default::default()).0), Some("More"));
+    }
+
+    #[test]
     fn more_menu_can_be_opened_and_operated_by_keyboard() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let (sender, actions) = mpsc::channel();
         let dispatch = Dispatch { sender, ctx: ctx.clone() };
         let mut dock = dock::Dock::default();
-        let mut about = false;
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                more_menu(ui, &mut dock, &mut about, &dispatch);
+                more_menu(ui, &mut dock, &dispatch);
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
@@ -938,6 +988,8 @@ mod tests {
         render(enter());
         let opened = render(Default::default());
         assert_eq!(focused(&opened), Some("Show rings on desktop"));
+        render(key(egui::Key::ArrowLeft, egui::Modifiers::NONE));
+        assert_eq!(focused(&render(Default::default())), Some("Show rings on desktop"));
         let mut reached = std::collections::HashSet::new();
         reached.insert("Show rings on desktop".to_owned());
         for _ in 0..20 {
