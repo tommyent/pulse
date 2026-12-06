@@ -17,12 +17,42 @@ pub fn refresh_button(ui: &mut egui::Ui, busy: bool, button: egui::Button<'_>) -
     crate::name_command(ui, response, "Refresh").on_disabled_hover_text("Refreshing…").clicked()
 }
 
-fn detail_label(ui: &mut egui::Ui, text: impl Into<egui::RichText>) {
+fn detail_text(ui: &egui::Ui, text: impl Into<egui::RichText>) -> egui::RichText {
     let mut text = text.into().small();
     if let Some(color) = ui.visuals().weak_text_color {
         text = text.color(color);
     }
-    ui.label(text);
+    text
+}
+
+fn reading_and_reset(ui: &mut egui::Ui, reading: &str, reset: Option<&str>) {
+    let reading = detail_text(ui, reading);
+    let Some(reset) = reset else {
+        ui.label(reading);
+        return;
+    };
+    let reset = detail_text(ui, reset);
+    let measure = |text: &egui::RichText| {
+        egui::WidgetText::from(text.clone()).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Small,
+        )
+    };
+    let left = measure(&reading);
+    let right = measure(&reset);
+    if left.size().x + ui.spacing().item_spacing.x + right.size().x <= ui.available_width() {
+        let size = vec2(ui.available_width(), left.size().y.max(right.size().y));
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.label(left);
+            ui.add_space((ui.available_width() - right.size().x).max(0.0));
+            ui.label(right);
+        });
+    } else {
+        ui.add(egui::Label::new(reading).wrap());
+        ui.add(egui::Label::new(reset).wrap());
+    }
 }
 
 fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool) {
@@ -37,29 +67,28 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
         }
         ui.add_space(4.0);
         ui.label(&w.label);
-        if w.kind == WindowKind::Share {
-            detail_label(ui, w.share_label.as_deref().unwrap_or("Unavailable"));
-        } else if let Some(shown) = w.percent_shown(remaining) {
+        let reading = if w.kind == WindowKind::Share {
+            w.share_label.as_deref().unwrap_or("Unavailable").to_owned()
+        } else if let (Some(shown), Some(whole)) = (w.percent_shown(remaining), w.whole_percent(remaining)) {
             // The tray includes windows even when their ring is hidden. Keep their original pool color.
             let index = usize::from(p.windows.first().is_some_and(|first| first.pool != w.pool));
             let fill = if w.near_limit { ui.visuals().error_fg_color } else { ring::accent(p.id, index) };
             let bar = ui.add(egui::ProgressBar::new((shown / 100.0) as f32).desired_height(6.0).fill(fill));
-            if let Some(whole) = w.whole_percent(remaining) {
-                let value = format!("{whole}% {}", if remaining { "left" } else { "used" });
-                ui.ctx().accesskit_node_builder(bar.id, |n| {
-                    n.set_label(format!("{} · {}", p.name, w.label));
-                    n.set_value(value.clone());
-                    n.set_numeric_value(f64::from(whole));
-                    n.set_min_numeric_value(0.0);
-                    n.set_max_numeric_value(100.0);
-                });
-                detail_label(ui, value);
-            }
+            let value = format!("{whole}% {}", if remaining { "left" } else { "used" });
+            ui.ctx().accesskit_node_builder(bar.id, |n| {
+                n.set_label(format!("{} · {}", p.name, w.label));
+                n.set_value(value.clone());
+                n.set_numeric_value(f64::from(whole));
+                n.set_min_numeric_value(0.0);
+                n.set_max_numeric_value(100.0);
+            });
+            value
         } else {
-            detail_label(ui, "Unavailable");
-        }
-        for text in [&w.reset_label, &w.forecast_label].into_iter().flatten() {
-            detail_label(ui, text);
+            "Unavailable".to_owned()
+        };
+        reading_and_reset(ui, &reading, w.reset_label.as_deref());
+        if let Some(forecast) = &w.forecast_label {
+            ui.label(detail_text(ui, forecast));
         }
     }
 }
@@ -353,7 +382,7 @@ fn card_contents(
                     .collect::<Vec<_>>()
                     .join(" · ");
                 if !detail.is_empty() {
-                    detail_label(ui, detail);
+                    ui.label(detail_text(ui, detail));
                 }
             });
             let button = || egui::Button::new("").min_size(action_size).frame_when_inactive(false);
@@ -394,6 +423,58 @@ mod tests {
     use crate::tests::{focused, key};
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn reading_and_reset_share_a_line_when_they_fit_and_wrap_in_reading_order() {
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let mut report = service.report(SystemTime::now());
+        let provider = report.providers.iter_mut().find(|p| p.id == ProviderId::Claude).unwrap();
+        provider.windows.truncate(1);
+        let window = &mut provider.windows[0];
+        window.percent_used = Some(14.0);
+        let reset = "Resets Sat 10:42 AM";
+        let forecast = "At this rate you hit the limit Thu 10 PM";
+        window.reset_label = Some(reset.into());
+        window.forecast_label = Some(forecast.into());
+        for width in [320.0, 100.0] {
+            for (remaining, reading) in [(false, "14% used"), (true, "86% left")] {
+                let ctx = egui::Context::default();
+                ctx.enable_accesskit();
+                let frame = Rect::from_min_size(Pos2::ZERO, vec2(width, 300.0));
+                let input = egui::RawInput { screen_rect: Some(frame), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| rows(ui, provider, None, remaining));
+                out.textures_delta.clear();
+                let rect = |text: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == text => {
+                                Some(Rect::from_min_size(t.pos, t.galley.size()))
+                            }
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let (value, when, next) = (rect(reading), rect(reset), rect(forecast));
+                assert!(frame.contains_rect(value) && frame.contains_rect(when));
+                assert!(next.top() >= when.bottom());
+                if width == 320.0 {
+                    assert_eq!(value.top(), when.top());
+                    assert!(value.right() < when.left());
+                    assert!((when.right() - frame.right()).abs() < 1.0);
+                } else {
+                    assert!(when.top() >= value.bottom());
+                }
+                let tree = out.platform_output.accesskit_update.unwrap();
+                for text in [reading, reset, forecast] {
+                    assert!(tree.nodes.iter().any(|(_, n)| n.role() == egui::Role::Label && n.value() == Some(text)));
+                }
+                assert!(tree.nodes.iter().any(|(_, n)| n.role() == egui::Role::ProgressIndicator
+                    && n.label() == Some("Claude · Current session")
+                    && n.value() == Some(reading)));
+            }
+        }
+    }
 
     #[test]
     fn opening_card_builder_matches_its_first_painted_frame() {

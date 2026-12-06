@@ -19,6 +19,7 @@ pub struct Settings {
     initial_viewport: std::cell::OnceCell<egui::ViewportBuilder>,
     focus_move: Option<(ProviderId, bool)>,
     copied_until: f64,
+    version_copied_until: f64,
 }
 
 fn section(ui: &mut Ui, group_fill: Color32, title: &str, contents: impl FnOnce(&mut Ui)) {
@@ -43,8 +44,8 @@ fn section(ui: &mut Ui, group_fill: Color32, title: &str, contents: impl FnOnce(
         });
 }
 
-fn row(ui: &mut Ui, height: f32, contents: impl FnOnce(&mut Ui)) {
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), Layout::left_to_right(Align::Center), contents);
+fn row<R>(ui: &mut Ui, height: f32, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), height), Layout::left_to_right(Align::Center), contents).inner
 }
 
 fn choice<T: Copy + PartialEq>(
@@ -194,6 +195,7 @@ impl Settings {
             initial_viewport: Default::default(),
             focus_move: None,
             copied_until: 0.0,
+            version_copied_until: 0.0,
         }
     }
 
@@ -424,24 +426,14 @@ impl Settings {
             }
         });
         section(ui, group, "About", |ui| {
-            row(ui, 32.0, |ui| {
-                let version = concat!("Pulse ", env!("CARGO_PKG_VERSION"));
-                ui.label(version);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Copy version").clicked() {
-                        self.copy(version);
-                    }
-                });
-            });
+            if let Some(result) = version_row(ui, &mut self.version_copied_until, platform::copy_text) {
+                self.message = result.err().map_or_else(String::new, |e| format!("Copy failed: {e}"));
+            }
         });
         if !self.message.is_empty() {
             let status = ui.label(&self.message);
             ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
-    }
-
-    fn copy(&mut self, text: &str) {
-        self.message = platform::copy_text(text).map_or_else(|e| format!("Copy failed: {e}"), |()| "Copied".into());
     }
 }
 
@@ -534,14 +526,65 @@ fn instructions_box(
         }
     });
     ui.add_space(6.0);
+    copy_button(
+        ui,
+        "Copy agent instructions",
+        copied_until,
+        |ui, copied| ui.add(egui::Button::new(if copied { "Copied" } else { "Copy" }).min_size(vec2(62.0, 26.0))),
+        || copy_text(instructions),
+    )
+}
+
+fn version_row(
+    ui: &mut Ui,
+    copied_until: &mut f64,
+    copy: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Option<std::io::Result<()>> {
+    let version = concat!("Pulse ", env!("CARGO_PKG_VERSION"));
+    row(ui, 32.0, |ui| {
+        ui.label(version);
+        copy_button(ui, "Copy version", copied_until, version_icon, || copy(version))
+    })
+}
+
+fn version_icon(ui: &mut Ui, copied: bool) -> egui::Response {
+    let button = ui.add(egui::Button::new("").min_size(vec2(28.0, 28.0)).frame_when_inactive(false));
+    let center = button.rect.center();
+    let stroke = Stroke::new(1.5, ui.visuals().text_color());
+    if copied {
+        ui.painter().line(vec![center + vec2(-6.0, 0.0), center + vec2(-2.0, 4.0), center + vec2(6.0, -5.0)], stroke);
+    } else {
+        ui.painter().line(
+            vec![
+                center + vec2(-5.0, 3.0),
+                center + vec2(-6.5, 3.0),
+                center + vec2(-6.5, -6.5),
+                center + vec2(2.5, -6.5),
+                center + vec2(2.5, -5.0),
+            ],
+            stroke,
+        );
+        let front = egui::Rect::from_min_max(center + vec2(-3.0, -3.0), center + vec2(6.0, 6.5));
+        ui.painter().rect_stroke(front, 1.5, stroke, egui::StrokeKind::Middle);
+    }
+    button.on_hover_text(if copied { "Copied" } else { "Copy version" })
+}
+
+fn copy_button(
+    ui: &mut Ui,
+    name: &str,
+    copied_until: &mut f64,
+    draw: impl FnOnce(&mut Ui, bool) -> egui::Response,
+    copy: impl FnOnce() -> std::io::Result<()>,
+) -> Option<std::io::Result<()>> {
     let now = ui.input(|i| i.time);
     let copied = now < *copied_until;
     if copied {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(*copied_until - now));
     }
-    let button = ui.add(egui::Button::new(if copied { "Copied" } else { "Copy" }).min_size(vec2(62.0, 26.0)));
-    ui.ctx().accesskit_node_builder(button.id, |n| n.set_label("Copy agent instructions"));
-    ui.ctx().accesskit_node_builder(ui.make_persistent_id("copy feedback"), |n| {
+    let button = draw(ui, copied);
+    ui.ctx().accesskit_node_builder(button.id, |n| n.set_label(name));
+    ui.ctx().accesskit_node_builder(button.id.with("copy feedback"), |n| {
         n.set_role(Role::Status);
         n.set_live(egui::accesskit::Live::Polite);
         if copied {
@@ -549,7 +592,7 @@ fn instructions_box(
         }
     });
     button.clicked().then(|| {
-        let result = copy_text(instructions);
+        let result = copy();
         *copied_until = if result.is_ok() { now + 2.0 } else { 0.0 };
         ui.ctx().request_repaint();
         result
@@ -566,6 +609,39 @@ mod tests {
     #[test]
     fn command_quotes_windows_paths() {
         assert_eq!(powershell(r"C:\User's Apps\pulse.exe"), r"& 'C:\User''s Apps\pulse.exe' usage");
+    }
+
+    #[test]
+    fn about_icon_copies_the_version_and_announces_success_temporarily() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut until = 0.0;
+        let mut clipboard = String::new();
+        let mut render = |time, events| {
+            let mut out = ctx.run_ui(egui::RawInput { time: Some(time), events, ..Default::default() }, |ui| {
+                version_row(ui, &mut until, |text| {
+                    clipboard = text.to_owned();
+                    Ok(())
+                });
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let tree = render(0.0, vec![]);
+        let (button, _) =
+            tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Copy version")).unwrap();
+        render(1.0, vec![click(*button)]);
+        for (time, copied) in [(1.1, true), (3.1, false)] {
+            let tree = render(time, vec![]);
+            assert!(tree.nodes.iter().any(|(id, n)| id == button && n.label() == Some("Copy version")));
+            assert_eq!(
+                tree.nodes.iter().any(|(_, n)| n.role() == Role::Status
+                    && n.label() == Some("Copied")
+                    && n.live() == Some(egui::accesskit::Live::Polite)),
+                copied
+            );
+        }
+        assert_eq!(clipboard, concat!("Pulse ", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]
@@ -664,6 +740,7 @@ mod tests {
             focus_move: None,
             initial_viewport: Default::default(),
             copied_until: 0.0,
+            version_copied_until: 0.0,
         };
         let mut dock = Dock::default();
         let mut render = |mut input: egui::RawInput| {
@@ -997,6 +1074,7 @@ mod tests {
             focus_move: None,
             initial_viewport: Default::default(),
             copied_until: 0.0,
+            version_copied_until: 0.0,
         };
         let mut dock = Dock::default();
         let mut render = |events| {
