@@ -1,0 +1,12 @@
+[package]
+name = "pulse-app"
+description = "Pulse desktop usage window"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+license.workspace = true
+
+[dependencies]
+pulse-core = { path = "../core" }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+tray-icon = { version = "0.28", default-features = false }
