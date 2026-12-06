@@ -392,8 +392,13 @@ fn settings_button(ui: &mut egui::Ui) -> egui::Response {
 
 fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatch: &Dispatch) -> egui::Response {
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    let (response, menu) = egui::containers::menu::MenuButton::from_button(command_icon()).ui(ui, |ui| {
-        ui.checkbox(&mut dock.show, "Show rings on desktop");
+    let response = ui.add(command_icon());
+    // Some UIA clients treat buttons as leaves. Put the popup beside its opener in the tree.
+    let menu = egui::Popup::menu(&response).anchor_widget(ui.unique_id()).accessible_name("More commands").show(|ui| {
+        let first = ui.checkbox(&mut dock.show, "Show rings on desktop");
+        if response.has_focus() && (response.clicked() || ui.input(|i| i.key_pressed(egui::Key::ArrowDown))) {
+            first.request_focus();
+        }
         ui.add_enabled_ui(dock.show, |ui| ui.checkbox(&mut dock.tucked, "Minimize rings to edge"));
         if ui.button("About Pulse").clicked() {
             *about = true;
@@ -403,6 +408,7 @@ fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatc
             dispatch.send(Action::Quit);
         }
     });
+    ui.ctx().accesskit_node_builder(response.id, |n| n.set_has_popup(egui::accesskit::HasPopup::Menu));
     if escape && menu.is_some() {
         response.request_focus();
     }
@@ -866,6 +872,43 @@ mod tests {
     }
 
     #[test]
+    fn open_more_menu_exposes_all_four_commands_outside_the_button_subtree() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let (sender, _) = mpsc::channel();
+        let dispatch = Dispatch { sender, ctx: ctx.clone() };
+        let mut dock = dock::Dock::default();
+        let mut about = false;
+        let mut render = |input| {
+            let mut out = ctx.run_ui(input, |ui| {
+                more_menu(ui, &mut dock, &mut about, &dispatch);
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let closed = render(Default::default());
+        let more = closed.nodes.iter().find(|(_, n)| n.label() == Some("More")).unwrap().0;
+        render(egui::RawInput { events: vec![click(more)], ..Default::default() });
+        let open = render(Default::default());
+        assert!(open.nodes.iter().any(|(_, n)| n.role() == egui::Role::Menu && n.label() == Some("More commands")));
+        let mut pending = vec![open.tree.unwrap().root];
+        let mut commands = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            let node = &open.nodes.iter().find(|(child, _)| *child == id).unwrap().1;
+            if id == more || node.is_hidden() {
+                continue;
+            }
+            if node.supports_action(egui::accesskit::Action::Click) {
+                commands.extend(node.label());
+            }
+            pending.extend_from_slice(node.children());
+        }
+        for label in ["Show rings on desktop", "Minimize rings to edge", "About Pulse", "Quit Pulse"] {
+            assert!(commands.contains(label), "missing {label}: {commands:?}");
+        }
+    }
+
+    #[test]
     fn more_menu_can_be_opened_and_operated_by_keyboard() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -889,7 +932,10 @@ mod tests {
         render(key(egui::Key::Escape, egui::Modifiers::NONE));
         assert_eq!(focused(&render(Default::default())), Some("More"));
         render(enter());
+        let opened = render(Default::default());
+        assert_eq!(focused(&opened), Some("Show rings on desktop"));
         let mut reached = std::collections::HashSet::new();
+        reached.insert("Show rings on desktop".to_owned());
         for _ in 0..20 {
             let tree = render(tab());
             if let Some(label) = focused(&tree) {
