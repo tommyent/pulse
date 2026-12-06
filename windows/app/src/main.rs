@@ -305,8 +305,35 @@ fn restored_popup_origin(
     Some(popup_origin(dock::logical_rect(icon, scale), size, dock::logical_rect(area, scale)))
 }
 
+fn command_icon() -> egui::Button<'static> {
+    egui::Button::new("").min_size(vec2(32.0, 32.0)).corner_radius(6).frame_when_inactive(false)
+}
+
+fn name_command(ui: &egui::Ui, response: egui::Response, name: &str) -> egui::Response {
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
+    response.on_hover_ui(|ui| {
+        ui.label(name);
+    })
+}
+
+fn settings_button(ui: &mut egui::Ui) -> egui::Response {
+    let response = ui.add(command_icon());
+    let center = response.rect.center();
+    let stroke = egui::Stroke::new(1.6, ui.visuals().text_color());
+    let mut teeth = Vec::with_capacity(32);
+    for tooth in 0..8 {
+        for (offset, radius) in [(-0.42, 6.3), (-0.25, 8.0), (0.25, 8.0), (0.42, 6.3)] {
+            let angle = (tooth as f32 + offset) * std::f32::consts::FRAC_PI_4;
+            teeth.push(center + egui::Vec2::angled(angle) * radius);
+        }
+    }
+    ui.painter().add(egui::Shape::closed_line(teeth, stroke));
+    ui.painter().circle_stroke(center, 2.2, stroke);
+    name_command(ui, response, "Settings…")
+}
+
 fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatch: &Dispatch) {
-    ui.menu_button("More", |ui| {
+    let (response, _) = egui::containers::menu::MenuButton::from_button(command_icon()).ui(ui, |ui| {
         ui.checkbox(&mut dock.show, "Show rings on desktop");
         ui.add_enabled_ui(dock.show, |ui| ui.checkbox(&mut dock.tucked, "Minimize rings to edge"));
         if ui.button("About Pulse").clicked() {
@@ -317,6 +344,10 @@ fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, about: &mut bool, dispatc
             dispatch.send(Action::Quit);
         }
     });
+    for x in [-5.0, 0.0, 5.0] {
+        ui.painter().circle_filled(response.rect.center() + vec2(x, 0.0), 1.5, ui.visuals().text_color());
+    }
+    name_command(ui, response, "More");
 }
 
 impl eframe::App for Pulse {
@@ -440,12 +471,16 @@ impl eframe::App for Pulse {
                 }
                 return;
             }
-            heading(ui, "Usage");
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.style_mut().text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(24.0));
+                heading(ui, "Usage");
+                let controls_width = 96.0 + 2.0 * 32.0 + 2.0 * ui.spacing().item_spacing.x;
+                ui.add_space((ui.available_width() - controls_width).max(0.0));
                 if usage::refresh_button(ui, report.refreshing) {
                     self.service.refresh();
                 }
-                let settings = ui.button("Settings…");
+                let settings = settings_button(ui);
                 if report.providers.iter().all(|p| p.rings.is_empty()) {
                     self.browser.focus_entry(&settings);
                 }

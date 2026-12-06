@@ -4,7 +4,13 @@ use pulse_core::{Provider, ProviderId, UsageReport, WindowKind};
 
 pub fn refresh_button(ui: &mut egui::Ui, busy: bool) -> bool {
     let label = if busy { "Refreshing…" } else { "Refresh" };
-    ui.add_enabled(!busy, egui::Button::new(label).min_size(vec2(96.0, 0.0))).clicked()
+    let dark = ui.visuals().dark_mode;
+    let button = egui::Button::new(label)
+        .min_size(vec2(96.0, 32.0))
+        .corner_radius(6)
+        .fill(if dark { egui::Color32::from_gray(48) } else { egui::Color32::WHITE })
+        .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(if dark { 65 } else { 218 })));
+    ui.add_enabled(!busy, button).clicked()
 }
 
 fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool) {
