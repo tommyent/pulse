@@ -25,12 +25,13 @@ fn arc(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke, percent: f3
 }
 
 pub fn accent(id: ProviderId, pool: usize) -> Color32 {
+    // Classic's Display P3 accents converted to the renderer's sRGB gamut.
     match (id, pool) {
-        (ProviderId::Claude, _) => Color32::from_rgb(255, 102, 41),
-        (ProviderId::Codex, _) => Color32::from_rgb(20, 82, 255),
-        (ProviderId::Grok, _) => Color32::from_rgb(255, 184, 26),
-        (ProviderId::Antigravity, 0) => Color32::from_rgb(117, 41, 250),
-        (ProviderId::Antigravity, _) => Color32::from_rgb(51, 204, 242),
+        (ProviderId::Claude, _) => Color32::from_rgb(255, 87, 0),
+        (ProviderId::Codex, _) => Color32::from_rgb(0, 83, 255),
+        (ProviderId::Grok, _) => Color32::from_rgb(255, 180, 0),
+        (ProviderId::Antigravity, 0) => Color32::from_rgb(128, 33, 255),
+        (ProviderId::Antigravity, _) => Color32::from_rgb(0, 208, 247),
     }
 }
 
@@ -40,6 +41,8 @@ pub struct Marks {
     grok: TextureHandle,
     antigravity: TextureHandle,
     openai: TextureHandle,
+    cap_level: TextureHandle,
+    cap_glint: TextureHandle,
 }
 
 impl Marks {
@@ -50,7 +53,24 @@ impl Marks {
                 egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
             ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
         };
+        let glint = (0..64 * 64)
+            .map(|i| {
+                let uv = (egui::vec2((i % 64) as f32, (i / 64) as f32) + Vec2::splat(0.5)) / 64.0;
+                let light = (1.0 - (uv - egui::vec2(0.31, 0.25)).length() / 0.21).max(0.0);
+                Color32::from_white_alpha((255.0 * 0.22 * light).round() as u8)
+            })
+            .collect();
         Self {
+            cap_level: ctx.load_texture(
+                "Cap level",
+                egui::ColorImage::new([1, 2], vec![Color32::from_white_alpha(107), Color32::from_white_alpha(51)]),
+                egui::TextureOptions::LINEAR,
+            ),
+            cap_glint: ctx.load_texture(
+                "Cap glint",
+                egui::ColorImage::new([64, 64], glint),
+                egui::TextureOptions::LINEAR,
+            ),
             claude: load("Claude", include_bytes!("../assets/claude.png")),
             codex: load("Codex", include_bytes!("../assets/codex.png")),
             grok: load("Grok", include_bytes!("../assets/grok.png")),
@@ -144,9 +164,16 @@ impl Reading<'_> {
             let radius = size * 0.305;
             face.circle_filled(center, radius, Color32::from_white_alpha(36));
             let level = self.percent(self.ring.disc).unwrap_or_default() / 100.0;
-            let mut clip = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
-            clip.min.y = clip.max.y - clip.height() * level;
-            face.with_clip_rect(clip).circle_filled(center, radius, Color32::from_white_alpha(79));
+            let rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+            let disc = egui::epaint::RectShape::filled(rect, radius, Color32::WHITE);
+            if level > 0.0 {
+                let mut clip = rect;
+                clip.min.y = clip.max.y - clip.height() * level;
+                // The centers of the two texels span just the filled part of the disc.
+                let uv = Rect::from_min_max(egui::pos2(0.0, 0.75 - 0.5 / level), egui::pos2(1.0, 0.75));
+                face.with_clip_rect(clip).add(disc.clone().with_texture(marks.cap_level.id(), uv));
+            }
+            face.add(disc.with_texture(marks.cap_glint.id(), Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0))));
             let rim = (2.0 * radius * 0.03).max(0.5);
             arc(&face, center, radius - rim / 2.0, Stroke::new(rim, Color32::from_white_alpha(41)), 100.0);
         }
@@ -158,7 +185,14 @@ impl Reading<'_> {
         if let Some(inner) = self.percent(self.ring.inner) {
             arc(&face, center, size * 0.34, Stroke::new(size * 0.07, self.color()), inner);
         }
-        marks.paint(&face, self.provider.id, self.ring.pool.as_deref(), center, size * 0.4, Color32::WHITE);
+        marks.paint(
+            &face,
+            self.provider.id,
+            self.ring.pool.as_deref(),
+            center,
+            size * 0.4,
+            Color32::from_white_alpha(217),
+        );
         if self.near_limit() {
             let badge = center + Vec2::splat(size * 0.34);
             let radius = (size * 0.14).max(5.0);

@@ -9,6 +9,28 @@ use std::time::Duration;
 
 const SURFACE: Color32 = Color32::from_rgb(6, 6, 8);
 
+fn caption_font(ctx: &egui::Context) -> FontId {
+    #[cfg(windows)]
+    let file = std::env::var_os("WINDIR").map(std::path::PathBuf::from).map(|dir| dir.join("Fonts/seguisb.ttf"));
+    #[cfg(not(windows))]
+    let file = Some(std::path::PathBuf::from("/System/Library/Fonts/SFNS.ttf"));
+    let Some(bytes) = file.and_then(|path| std::fs::read(path).ok()) else { return FontId::proportional(15.0) };
+    let mut data = egui::FontData::from_owned(bytes);
+    data.tweak.coords.push(b"wght", 600.0);
+    data.tweak.coords.push(b"opsz", 15.0);
+    let name = "Rail semibold";
+    let family = egui::FontFamily::Name(name.into());
+    ctx.add_font(egui::epaint::text::FontInsert::new(
+        name,
+        data,
+        vec![egui::epaint::text::InsertFontFamily {
+            family: family.clone(),
+            priority: egui::epaint::text::FontPriority::Highest,
+        }],
+    ));
+    FontId::new(15.0, family)
+}
+
 fn rail_gloss(ctx: &egui::Context) -> egui::TextureHandle {
     // PulseLight uses a white elliptical highlight at (0.16, -0.08) in the capsule's unit rect.
     let side = 64;
@@ -105,6 +127,7 @@ pub struct Rail {
     pub save_error: Option<String>,
     pub marks: Marks,
     gloss: egui::TextureHandle,
+    caption_font: FontId,
     preview: Option<crate::preview::Preview>,
     press: Option<Press>,
     glide: Option<(Pos2, f64)>,
@@ -121,6 +144,7 @@ impl Rail {
             save_error: None,
             marks: Marks::load(ctx),
             gloss: rail_gloss(ctx),
+            caption_font: caption_font(ctx),
             preview: None,
             press: None,
             glide: None,
@@ -362,12 +386,12 @@ impl Rail {
                     reading.paint(ui.painter(), &self.marks, center + offset, diameter.min(stride));
                     if caption_fits {
                         let (offset, align) = if stacked {
-                            (vec2(0.0, if vertical { 26.0 } else { 19.0 }), Align2::CENTER_CENTER)
+                            (vec2(0.0, if vertical { 32.0 } else { 19.0 }), Align2::CENTER_CENTER)
                         } else {
                             (vec2(9.0, 0.0), Align2::LEFT_CENTER)
                         };
-                        let color = if provider.stale { Color32::from_white_alpha(128) } else { Color32::WHITE };
-                        ui.painter().text(center + offset, align, reading.caption(), FontId::proportional(15.0), color);
+                        let color = Color32::from_white_alpha(if provider.stale { 109 } else { 217 });
+                        ui.painter().text(center + offset, align, reading.caption(), self.caption_font.clone(), color);
                     }
                 }
                 if response.clicked() && !drop_was_drag {
