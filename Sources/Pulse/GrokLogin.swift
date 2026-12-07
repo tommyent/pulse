@@ -9,8 +9,10 @@ enum Keychain {
 
     /// Update in place, add if absent: a failed write never destroys the existing item.
     @discardableResult
-    static func save(_ account: String, _ value: String, flavor: PulseFlavor = .current) -> Bool {
+    static func save(_ account: String, _ value: String, flavor: PulseFlavor = .current,
+                     write: ((String, String) -> Bool)? = nil) -> Bool {
         guard flavor.isRealApp else { return false }
+        if let write { return write(account, value) }
         let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
         let data = [kSecValueData: Data(value.utf8)] as [CFString: Any]
         let st = SecItemUpdate(q as CFDictionary, data as CFDictionary)
@@ -21,8 +23,10 @@ enum Keychain {
     }
 
     /// Pure lookup. Keychain ACLs are per-executable, so always run the /Applications build.
-    static func read(_ account: String, flavor: PulseFlavor = .current) -> String? {
+    static func read(_ account: String, flavor: PulseFlavor = .current,
+                     lookup: ((String) -> String?)? = nil) -> String? {
         guard flavor.isRealApp else { return nil }
+        if let lookup { return lookup(account) }
         let q: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: service,
             kSecAttrAccount: account, kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
@@ -33,8 +37,10 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func delete(_ account: String, flavor: PulseFlavor = .current) {
+    static func delete(_ account: String, flavor: PulseFlavor = .current,
+                       remove: ((String) -> Void)? = nil) {
         guard flavor.isRealApp else { return }
+        if let remove { remove(account); return }
         let q: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
         ]

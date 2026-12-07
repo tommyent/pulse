@@ -63,12 +63,18 @@ final class BatteryAlerts {
     }
 
     /// nil when Pushover took it; otherwise why not. Never includes the keys.
-    static func push(title: String, message: String, flavor: PulseFlavor = .current) async -> String? {
+    static func push(
+        title: String,
+        message: String,
+        flavor: PulseFlavor = .current,
+        readEnv: () -> String? = { try? String(contentsOf: Pushover.envFile, encoding: .utf8) },
+        send: (URLRequest) async -> (Data, URLResponse)? = { try? await ProviderHTTP.session.data(for: $0) }
+    ) async -> String? {
         guard flavor.isRealApp else { return flavor.isPreview ? "Pushover is off in Pulse Preview" : "Pushover is off outside Pulse" }
-        guard let text = try? String(contentsOf: Pushover.envFile, encoding: .utf8),
+        guard let text = readEnv(),
               let req = Pushover.request(title: title, message: message, keys: Pushover.keys(from: text))
         else { return "No PUSHOVER_USER and PUSHOVER_TOKEN in ~/.config/pushover.env" }
-        guard let (data, resp) = try? await ProviderHTTP.session.data(for: req), let http = resp as? HTTPURLResponse
+        guard let (data, resp) = await send(req), let http = resp as? HTTPURLResponse
         else { return "Couldn't reach Pushover" }
         if http.statusCode == 200 { return nil }
         let errors = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["errors"] as? [String]

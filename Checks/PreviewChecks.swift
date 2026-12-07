@@ -20,7 +20,9 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         await MainActor.run {
             _ = NSApplication.shared
             checkFlavorAndPaths()
+            checkLaunchPolicy()
             checkInertOutsideBundle()
+            checkMicrophoneOff()
             checkHotKeyAndShortcuts()
             checkUpdaterOff()
             checkLoginItemOff()
@@ -28,9 +30,10 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             checkSeededStateMatchesOwner()
             checkVisualMarks()
         }
+        await checkRealCallerAuthorityAndRefusal()
         await checkProvidersAndPushoverOff()
         await checkInertProvidersAndKeychainOff()
-        print("Preview checks passed: three-state flavor (real/preview/inert), inert bare-binary guards (paths, save, fetch/keychain, poll), isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
+        print("Preview checks passed: three-state flavor (real/preview/inert), launch policy, process-bound real-folder refusal, inert bare-binary guards (paths, save, fetch/keychain, poll, mic), isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
     }
 
     // Requirements 1, 2, 6: single three-state bundle-ID flavor check and shared Application Support path helper.
@@ -76,39 +79,91 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "real directory must be 'Pulse', got: \(realDir.path)")
         assert(previewDir != realDir, "preview and real Application Support directories must differ")
     }
+    // Item 2 (Finding 3): PulseApp.init replaces only exact matching recognized bundle IDs and refuses inert launches.
+    @MainActor static func checkLaunchPolicy() {
+        assert(PulseLaunchPolicy.evaluate(bundleIdentifier: "io.github.tommyent.pulse")
+            == .run(replaceBundleIdentifier: "io.github.tommyent.pulse"),
+               "real bundle ID must replace only real Pulse")
+        assert(PulseLaunchPolicy.evaluate(bundleIdentifier: "io.github.tommyent.pulse.preview")
+            == .run(replaceBundleIdentifier: "io.github.tommyent.pulse.preview"),
+               "preview bundle ID must replace only Pulse Preview")
+        assert(PulseLaunchPolicy.evaluate(bundleIdentifier: nil)
+            == .refuseInert(message: PulseLaunchPolicy.inertMessage),
+               "nil bundle ID must refuse inert launch and never fall back to real Pulse")
+        assert(PulseLaunchPolicy.evaluate(bundleIdentifier: "com.example.other")
+            == .refuseInert(message: PulseLaunchPolicy.inertMessage),
+               "unknown bundle ID must refuse inert launch and never replace real Pulse")
+    }
 
-    // Inert bare-binary guarantees: no real paths, cannot save, no poll, no Keychain/system hooks.
+    // Item 3 (Finding 6): MicrophoneWatch.isCallActive/isAppRecording stay off outside .real without starting MicrophoneWatch.shared.
+    @MainActor static func checkMicrophoneOff() {
+        var micTouched = false
+        assert(MicrophoneWatch.isCallActive(flavor: .preview, check: { micTouched = true; return true }) == false,
+               "preview must report no call without touching MicrophoneWatch.shared")
+        assert(MicrophoneWatch.isAppRecording(flavor: .preview, check: { micTouched = true; return true }) == false,
+               "preview must report no recording without touching MicrophoneWatch.shared")
+        assert(MicrophoneWatch.isCallActive(flavor: .inert, check: { micTouched = true; return true }) == false,
+               "inert must report no call without touching MicrophoneWatch.shared")
+        assert(MicrophoneWatch.isAppRecording(flavor: .inert, check: { micTouched = true; return true }) == false,
+               "inert must report no recording without touching MicrophoneWatch.shared")
+        assert(!micTouched, "MicrophoneWatch.shared must never be invoked outside .real")
+
+        var settings = AgentSettings()
+        settings.holdDuringCalls = true
+        let hold = AgentHold.current(settings, now: .now, locked: false, onBreak: false, voiceCall: false,
+                                     pausedUntil: nil,
+                                     microphone: { MicrophoneWatch.isCallActive(flavor: .preview, check: { micTouched = true; return true }) })
+        assert(hold == nil && !micTouched, "AgentsMonitor call-hold must act as no call in preview without touching MicrophoneWatch")
+    }
+
+    // Inert bare-binary guarantees: no real paths, no fs probe, cannot save, no poll, no Keychain/system hooks.
     @MainActor static func checkInertOutsideBundle() {
         let fm = FileManager.default
         let scratch = fm.temporaryDirectory.appending(path: "pulse-inert-save-check-\(UUID().uuidString)")
         try! fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: scratch) }
 
-        // 1. Bare AppState() resolves no state/snapshots path and starts no poll.
-        let bare = AppState()
+        // 1. Bare AppState() resolves no state/snapshots path, makes no fs probe, and schedules no poll.
+        var bareFsProbed = false
+        var barePollScheduled = false
+        let bare = AppState(
+            fileExists: { _ in bareFsProbed = true; return false },
+            schedulePoll: { _ in barePollScheduled = true }
+        )
         assert(bare.flavor == .inert, "bare AppState() must be .inert, got \(bare.flavor)")
         assert(bare.storageDirectory == nil && bare.stateURL == nil && bare.snapshotsURL == nil,
                "bare AppState() must resolve no real state or snapshots path: dir=\(String(describing: bare.storageDirectory)) state=\(String(describing: bare.stateURL)) snaps=\(String(describing: bare.snapshotsURL))")
+        assert(!bareFsProbed, "bare AppState() must reject before any fileExists probe")
         assert(!ThemeStore.shared.folder.path.contains("Application Support/Pulse"),
                "ThemeStore.shared must never target Application Support/Pulse in a bare binary: \(ThemeStore.shared.folder.path)")
         assert(!BatterySounds.folder.path.contains("Application Support/Pulse"),
                "BatterySounds.folder must never target Application Support/Pulse in a bare binary: \(BatterySounds.folder.path)")
-        assert(bare.didStartPoll == false, "bare AppState() must never start the live poll")
+        assert(!barePollScheduled && bare.didStartPoll == false, "bare AppState() must never start the live poll")
 
-        // 2. Writing to state.persisted cannot save anywhere (both bare and scratch-dir inert instances).
+        // 2. Writing to state.persisted cannot save anywhere; inert with explicit directory rejects BEFORE fileExists.
         bare.persisted.dock = .left
         bare.persisted.showOverlay = false
         assert(bare.saveCount == 0, "bare AppState() must never save when state.persisted changes (saveCount=\(bare.saveCount))")
 
-        let scratchInert = AppState(flavor: .inert, directory: scratch)
+        var inertDirFsProbed = false
+        var inertPollScheduled = false
+        let scratchInert = AppState(
+            flavor: .inert,
+            directory: scratch,
+            fileExists: { _ in inertDirFsProbed = true; return false },
+            schedulePoll: { _ in inertPollScheduled = true }
+        )
+        assert(!inertDirFsProbed, "inert AppState with a directory must reject before any fileExists probe")
+        assert(scratchInert.storageDirectory == nil && scratchInert.stateURL == nil && scratchInert.snapshotsURL == nil,
+               "inert AppState with a directory must resolve no storage URLs")
         scratchInert.persisted.dock = .left
         scratchInert.persisted.showOverlay = false
         let written = (try? fm.contentsOfDirectory(atPath: scratch.path)) ?? []
         assert(scratchInert.saveCount == 0 && written.isEmpty,
                "inert AppState must never write files anywhere (saveCount=\(scratchInert.saveCount), files=\(written))")
-        assert(scratchInert.didStartPoll == false, "inert AppState must never start the live poll")
+        assert(!inertPollScheduled && scratchInert.didStartPoll == false, "inert AppState must never start the live poll")
 
-        // 3. Keychain, HotKey, Sparkle, LoginItem, and Pushover are all inert by default in a bare binary.
+        // 3. Keychain, HotKey, Sparkle, LoginItem, and Pushover are all inert by default (fakes prevent real OS calls on regression).
         var claudeKeychainTouched = false
         let claudeCreds = ClaudeKeychain.shared.credentials(
             newestModified: { claudeKeychainTouched = true; return Date() },
@@ -116,11 +171,25 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         )
         assert(!claudeKeychainTouched && claudeCreds == nil,
                "ClaudeKeychain.credentials must never touch Keychain in an unbundled binary")
-        assert(Keychain.read("pulse-inert-probe") == nil, "Keychain.read must return nil in an unbundled binary")
-        assert(Keychain.save("pulse-inert-probe", "x") == false, "Keychain.save must return false in an unbundled binary")
+
+        var pulseKeychainTouched = false
+        let kcRead = Keychain.read("pulse-inert-probe", lookup: { _ in pulseKeychainTouched = true; return "leaked" })
+        let kcSave = Keychain.save("pulse-inert-probe", "x", write: { _, _ in pulseKeychainTouched = true; return true })
+        Keychain.delete("pulse-inert-probe", remove: { _ in pulseKeychainTouched = true })
+        assert(!pulseKeychainTouched && kcRead == nil && kcSave == false,
+               "Keychain.read/save/delete must never touch Keychain in an unbundled binary")
+
         assert(HotKey(.voiceDefault) == nil, "HotKey must return nil in an unbundled binary")
         assert(Updates.allowsUpdater() == false, "Updates.allowsUpdater must be false in an unbundled binary")
-        assert(Pushover.configured == false, "Pushover.configured must be false in an unbundled binary")
+
+        var pushoverEnvRead = false
+        let pushoverConfigured = Pushover.configured(readEnv: {
+            pushoverEnvRead = true
+            return "PUSHOVER_USER=u\nPUSHOVER_TOKEN=t"
+        })
+        assert(!pushoverEnvRead && pushoverConfigured == false,
+               "Pushover.configured must never read pushover.env in an unbundled binary")
+
         let inertLogin = LoginItemController()
         inertLogin.refresh()
         inertLogin.setEnabled(true)
@@ -128,18 +197,158 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "default LoginItemController must stay inert and never touch SMAppService in an unbundled binary")
     }
 
+    // Item 1 & Item 5 (Findings 1 & 5): caller-forced `.real` outside the real app bundle, symlinked synthetic real folder refusal,
+    // and injected non-real directory + fetch continuing to work for tests.
+    static func checkRealCallerAuthorityAndRefusal() async {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appending(path: "pulse-authority-check-\(UUID().uuidString)")
+        let synthBase = tmp.appending(path: "AppSupport")
+        let synthReal = synthBase.appending(path: "Pulse")
+        let synthPreview = synthBase.appending(path: "Pulse Preview")
+        let symlinkAlias = tmp.appending(path: "alias-to-real")
+        let scratchDir = tmp.appending(path: "injected-scratch")
+        try! fm.createDirectory(at: synthReal, withIntermediateDirectories: true)
+        try! fm.createDirectory(at: scratchDir, withIntermediateDirectories: true)
+        try! fm.createSymbolicLink(at: symlinkAlias, withDestinationURL: synthReal)
+        defer { try? fm.removeItem(at: tmp) }
+
+        // Write corrupt JSON into synthetic real folder to prove Persisted.load & AppState write ZERO unreadable backups there.
+        let corruptBytes = Data("{corrupt-state".utf8)
+        let synthStateURL = synthReal.appending(path: "state.json")
+        try! corruptBytes.write(to: synthStateURL)
+
+        // Canonical real-folder detection follows symlinks and nested paths.
+        assert(PulseStorage.isInRealFolder(synthReal, appSupport: synthBase) == true,
+               "synthetic real folder must be recognized as real folder")
+        assert(PulseStorage.isInRealFolder(symlinkAlias, appSupport: synthBase) == true,
+               "symlink to synthetic real folder must be recognized as real folder")
+        assert(PulseStorage.isInRealFolder(symlinkAlias.appending(path: "nested/state.json"), appSupport: synthBase) == true,
+               "non-existent child inside symlinked real folder must be recognized as real folder")
+        assert(PulseStorage.isInRealFolder(synthPreview, appSupport: synthBase) == false,
+               "synthetic preview folder must not be classified as real folder")
+
+        // Neg 1a: caller passes flavor: .real in bare check binary with NO directory and NO fetch.
+        let defaultFetchCalled = LockedFlag()
+        let neg1a = await MainActor.run { () -> (AppState, Bool, Bool) in
+            var fsProbed = false
+            var pollScheduled = false
+            let state = AppState(
+                flavor: .real,
+                appSupport: synthBase,
+                fileExists: { _ in fsProbed = true; return false },
+                defaultFetch: { id, _ in
+                    defaultFetchCalled.set()
+                    return AccountSnapshot(id: id, displayName: id.displayName, planLabel: "Live",
+                                           health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
+                },
+                schedulePoll: { _ in pollScheduled = true }
+            )
+            state.persisted.dock = .left
+            return (state, fsProbed, pollScheduled)
+        }
+        await neg1a.0.refreshAll(manual: true)
+        await MainActor.run {
+            assert(neg1a.0.storageDirectory == nil && neg1a.0.stateURL == nil && neg1a.0.snapshotsURL == nil,
+                   "caller .real with no directory outside real bundle must get no storage path")
+            assert(!neg1a.1, "caller .real with no directory outside real bundle must not probe fileExists")
+            assert(!neg1a.2 && neg1a.0.didStartPoll == false,
+                   "caller .real outside real bundle must never schedule the live poll")
+            assert(neg1a.0.saveCount == 0, "caller .real with no directory outside real bundle must never save")
+        }
+        assert(!defaultFetchCalled.value,
+               "caller .real with no fetch outside real bundle must never reach default live fetch")
+
+        // Neg 1b: Persisted.load & AppState refuse synthetic real folder (directly and via symlink) without writing any backup.
+        await MainActor.run {
+            let directLoad = AppState.Persisted.load(from: synthStateURL, appSupport: synthBase)
+            let aliasLoad = AppState.Persisted.load(from: symlinkAlias.appending(path: "state.json"), appSupport: synthBase)
+            let filesAfterLoad = (try? fm.contentsOfDirectory(atPath: synthReal.path)) ?? []
+            assert(!directLoad.canReplace && !aliasLoad.canReplace,
+                   "Persisted.load must refuse real folder and symlinked real folder outside real process")
+            assert(filesAfterLoad == ["state.json"],
+                   "Persisted.load must write zero unreadable backups in refused real folder: \(filesAfterLoad)")
+        }
+        for claimed: PulseFlavor in [.real, .preview] {
+            let fetchSpy = LockedFlag()
+            let refused = await MainActor.run { () -> (AppState, Bool) in
+                var pollScheduled = false
+                let state = AppState(
+                    flavor: claimed,
+                    directory: symlinkAlias,
+                    appSupport: synthBase,
+                    defaultFetch: { id, _ in
+                        fetchSpy.set()
+                        return AccountSnapshot(id: id, displayName: id.displayName, planLabel: "Live",
+                                               health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
+                    },
+                    schedulePoll: { _ in pollScheduled = true }
+                )
+                state.persisted.dock = .left
+                return (state, pollScheduled)
+            }
+            await refused.0.refreshAll(manual: true)
+            await MainActor.run {
+                assert(refused.0.flavor == .inert,
+                       "AppState(flavor: \(claimed)) with symlinked real folder must degrade to .inert, got \(refused.0.flavor)")
+                assert(refused.0.storageDirectory == nil && refused.0.stateURL == nil && refused.0.snapshotsURL == nil,
+                       "refused real-folder AppState must resolve nil URLs")
+                assert(!refused.1 && refused.0.didStartPoll == false,
+                       "refused real-folder AppState must never start a poll")
+                assert(refused.0.saveCount == 0, "refused real-folder AppState must never save")
+            }
+            assert(!fetchSpy.value, "refused real-folder AppState must never reach live fetch")
+            let files = (try? fm.contentsOfDirectory(atPath: synthReal.path)) ?? []
+            let currentBytes = try? Data(contentsOf: synthStateURL)
+            assert(files == ["state.json"] && currentBytes == corruptBytes,
+                   "refused real-folder AppState must leave synthetic real folder untouched: files=\(files)")
+        }
+
+        // Positive check: tests injecting BOTH a non-real directory AND a fetch closure keep working.
+        let injectedCalled = LockedFlag()
+        let injected = await MainActor.run { () -> (AppState, Bool) in
+            var pollScheduled = false
+            let state = AppState(
+                flavor: .real,
+                directory: scratchDir,
+                fetch: { id in
+                    injectedCalled.set()
+                    return AccountSnapshot(id: id, displayName: id.displayName, planLabel: "Test",
+                                           health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
+                },
+                appSupport: synthBase,
+                schedulePoll: { _ in pollScheduled = true }
+            )
+            state.persisted.dock = .left
+            return (state, pollScheduled)
+        }
+        await injected.0.refreshAll(manual: true)
+        await MainActor.run {
+            assert(injected.0.storageDirectory == scratchDir, "injected non-real directory must be kept")
+            assert(!injected.1 && injected.0.didStartPoll == false, "injected test AppState must not auto-start background poll")
+            assert(injected.0.saveCount > 0 && fm.fileExists(atPath: scratchDir.appending(path: "state.json").path),
+                   "injected non-real directory must still allow saving")
+            assert(injected.0.snapshots[.claude]?.planLabel == "Test",
+                   "injected fetch must populate snapshots on refreshAll")
+        }
+        assert(injectedCalled.value, "injected fetch closure must be invoked on refreshAll")
+    }
+
     // Inert bare-binary provider fetch check: AppState.refreshAll and fetchSnapshot never invoke live fetch.
     static func checkInertProvidersAndKeychainOff() async {
         let called = LockedFlag()
+        let pollFlag = LockedFlag()
         let state = await MainActor.run {
-            AppState(fetch: { id in
-                called.set()
-                return AccountSnapshot(id: id, displayName: id.displayName, planLabel: "Live",
-                                       health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
-            })
+            AppState(
+                fetch: { id in
+                    called.set()
+                    return AccountSnapshot(id: id, displayName: id.displayName, planLabel: "Live",
+                                           health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
+                },
+                schedulePoll: { _ in pollFlag.set() }
+            )
         }
         let startedPoll = await MainActor.run { state.didStartPoll }
-        assert(!startedPoll, "AppState(fetch:) in an unbundled binary must never start the live poll")
+        assert(!pollFlag.value && !startedPoll, "AppState(fetch:) in an unbundled binary must never start the live poll")
         await state.refreshAll(manual: true)
         try? await Task.sleep(for: .milliseconds(50))
         assert(!called.value, "AppState.refreshAll in an unbundled binary must never reach a provider fetch")
@@ -187,9 +396,29 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                        "Accounts pane must show Sample data without Connect/Disconnect for \(id)")
             }
         }
-        assert(Pushover.configured(flavor: .preview) == false, "Pushover.configured must be false in preview")
-        let pushResult = await BatteryAlerts.push(title: "Test", message: "Body", flavor: .preview)
-        assert(pushResult == "Pushover is off in Pulse Preview", "Pushover push must refuse in preview: \(String(describing: pushResult))")
+        var previewEnvRead = false
+        var previewHttpSent = false
+        let previewConfigured = Pushover.configured(flavor: .preview, readEnv: {
+            previewEnvRead = true
+            return "PUSHOVER_USER=u\nPUSHOVER_TOKEN=t"
+        })
+        assert(!previewEnvRead && previewConfigured == false,
+               "Pushover.configured must be false and never read pushover.env in preview")
+        let pushResult = await BatteryAlerts.push(
+            title: "Test",
+            message: "Body",
+            flavor: .preview,
+            readEnv: {
+                previewEnvRead = true
+                return "PUSHOVER_USER=u\nPUSHOVER_TOKEN=t"
+            },
+            send: { _ in
+                previewHttpSent = true
+                return nil
+            }
+        )
+        assert(!previewEnvRead && !previewHttpSent && pushResult == "Pushover is off in Pulse Preview",
+               "Pushover push must refuse before reading env or sending HTTP in preview: \(String(describing: pushResult))")
     }
 
     // Requirement 4: HotKey is never created in preview and agents shortcut is suppressed.
@@ -234,13 +463,17 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
     // Requirement 3 & 5: Rex is never invoked in preview; stand-in agents are quiet (0 needing attention).
     @MainActor static func checkRexOffAndSimulatedQuiet() {
         var findCalled = false
+        let nonexistentScratchRex = FileManager.default.temporaryDirectory
+            .appending(path: "pulse-nonexistent-rex-\(UUID().uuidString)/rex")
         let rex = RexAgents(flavor: .preview, find: {
             findCalled = true
-            return URL(filePath: "/usr/local/bin/rex")
+            return nonexistentScratchRex
         })
         rex.want(true, for: "preview-check")
         assert(!findCalled, "Rex executable lookup must never be called in preview")
         assert(rex.agents.count == 3, "preview stand-in must supply 3 agents: \(rex.agents)")
+        assert(rex.agents.map(\.status) == [.working, .working, .idle],
+               "preview stand-in statuses must stay quiet (2 working, 1 idle): \(rex.agents.map(\.status))")
         let board = AgentBoard(rex.agents, dismissed: [:], now: .now)
         assert(board.needsYou == 0, "preview stand-in agents must not trigger alerts/sounds: \(board)")
         rex.want(false, for: "preview-check")

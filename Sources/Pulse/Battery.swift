@@ -287,9 +287,10 @@ enum Pushover {
         return req
     }
 
-    static func configured(flavor: PulseFlavor = .current) -> Bool {
+    static func configured(flavor: PulseFlavor = .current,
+                           readEnv: () -> String? = { try? String(contentsOf: envFile, encoding: .utf8) }) -> Bool {
         guard flavor.isRealApp else { return false }
-        return request(title: "", message: "", keys: keys(from: (try? String(contentsOf: envFile, encoding: .utf8)) ?? "")) != nil
+        return request(title: "", message: "", keys: keys(from: readEnv() ?? "")) != nil
     }
 
     static var configured: Bool { configured(flavor: .current) }
