@@ -65,7 +65,7 @@ final class ClaudeKeychain {
     func credentials(flavor: PulseFlavor = .current,
                      newestModified: () -> Date? = ClaudeKeychain.newestModified,
                      readSecret: () -> Data? = ClaudeKeychain.readSecret) -> Creds? {
-        guard flavor.isRealApp else { return nil }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return nil }
         lock.lock(); defer { lock.unlock() }
         guard let modified = newestModified() else {
             // no keychain item: some installs write the file instead
@@ -120,8 +120,8 @@ enum ClaudeAdapter {
     static func fetch() async -> AccountSnapshot {
         var snap = AccountSnapshot(id: .claude, displayName: "Claude", planLabel: "Anthropic",
                                    health: .needsAuth, windows: [], fetchedAt: .now, source: .officialProtocol)
+        guard PulseFlavor.current.isRealApp else { return snap }
         var failure: String?   // an answer that isn't about the sign-in: the web session may still work, and if not the last numbers stay
-
         // Preferred: Claude Code's own token against the endpoint its /usage reads. No WebKit, no cookies.
         if let creds = ClaudeKeychain.shared.credentials() {
             func get(_ path: String) async -> (Int, [String: Any]?) {
@@ -237,19 +237,24 @@ enum ClaudeAdapter {
 enum CodexAdapter {
     // Codex's own sign-in (~/.codex/auth.json) against the usage endpoint the Codex app reads.
     // Replaces spawning `codex app-server` every poll: one HTTPS call, real reset timestamps.
-    static func fetch(authFile: URL = home.appending(path: ".codex/auth.json"),
-                      cliFound: Bool = locateBinary("codex") != nil,
-                      session: URLSession = ProviderHTTP.session) async -> AccountSnapshot {
+    static func fetch(authFile: URL? = nil,
+                      cliFound: Bool? = nil,
+                      session: URLSession? = nil) async -> AccountSnapshot {
         var snap = AccountSnapshot(id: .codex, displayName: "Codex", planLabel: "OpenAI",
                                    health: .needsAuth, windows: [], fetchedAt: .now, source: .officialProtocol)
-        guard let auth = try? JSONSerialization.jsonObject(with: Data(contentsOf: authFile)) as? [String: Any],
+        let fullyInjected = authFile != nil && cliFound != nil && session != nil
+        guard fullyInjected || PulseFlavor.current.isRealApp else { return snap }
+        let resolvedAuthFile = authFile ?? home.appending(path: ".codex/auth.json")
+        let resolvedCLIFound = cliFound ?? (locateBinary("codex") != nil)
+        let resolvedSession = session ?? ProviderHTTP.session
+        guard let auth = try? JSONSerialization.jsonObject(with: Data(contentsOf: resolvedAuthFile)) as? [String: Any],
               let tokens = auth["tokens"] as? [String: Any],
               let token = tokens["access_token"] as? String, !token.isEmpty,
               let account = tokens["account_id"] as? String, !account.isEmpty
         else {
             // An auth file means Codex has run here, perhaps from a folder Pulse doesn't search, so it's only missing with neither.
             // shortcut: signed out with the CLI off the search path also reads as not installed; the README's fix is a link in ~/.local/bin.
-            if !cliFound, !FileManager.default.fileExists(atPath: authFile.path) { snap.health = .missingClient }
+            if !resolvedCLIFound, !FileManager.default.fileExists(atPath: resolvedAuthFile.path) { snap.health = .missingClient }
             return snap
         }
         var req = URLRequest(url: URL(string: "https://chatgpt.com/backend-api/wham/usage")!, timeoutInterval: 15)
@@ -257,7 +262,7 @@ enum CodexAdapter {
         req.setValue(account, forHTTPHeaderField: "ChatGPT-Account-Id")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await resolvedSession.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401 || status == 403 { return snap }                 // token rotated or signed out: run codex
             guard status == 200, let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -332,6 +337,15 @@ private extension URLRequest {
     init(grok url: String) { self.init(url: URL(string: url)!, timeoutInterval: 15) }
 }
 
+/// Live Grok CLI diagnostic entry: enabled only in the real app bundle or when `scripts/grok-check.sh` compiles with `-D PULSE_LIVE_GROK_DIAGNOSTIC`.
+private var grokCLILiveAllowed: Bool {
+    #if PULSE_LIVE_GROK_DIAGNOSTIC
+    return true
+    #else
+    return PulseFlavor.current.isRealApp
+    #endif
+}
+
 /// Status + body, with transport failures mapped to `.network` and 401/403 to `.unauthorized`.
 private func grokSend(_ req: URLRequest, what: String) async throws -> (Int, Data) {
     let data: Data, resp: URLResponse
@@ -366,6 +380,7 @@ actor GrokCLIAuth {
 
     /// A usable access token. Pass the key the server just rejected to force a refresh of it.
     func token(rejected: String? = nil) async throws -> Entry {
+        guard grokCLILiveAllowed else { throw GrokError.noCLIAuth }
         let (_, _, entry) = try load()
         if !Self.needsRefresh(expiresAt: entry.expiresAt, diskKey: entry.key, rejectedKey: rejected) { return entry }
         if let inflight { return try await inflight.value }   // one refresh per process, others wait on it
@@ -497,8 +512,11 @@ enum GrokAdapter {
         // the billing reply names no plan (checked 2026-11-03), so the card names the company, not a guessed plan
         var snap = AccountSnapshot(id: .grok, displayName: "Grok", planLabel: "xAI",
                                    health: .needsAuth, windows: [], fetchedAt: .now, source: .cliStatus)
+        guard grokCLILiveAllowed else {
+            snap.detail = GrokError.noCLIAuth.description
+            return snap
+        }
         var errors: [GrokError] = []
-
         // Preferred: CLI token -> CLI billing endpoint (weekly credit pool with Build/Chat split).
         do {
             snap.windows = try await fetchCLI()
@@ -532,6 +550,7 @@ enum GrokAdapter {
     /// CLI path end to end. A token that is fresh on disk but rejected upstream (revoked, CLI signed
     /// out elsewhere) gets one forced refresh before we call it unauthorized.
     static func fetchCLI() async throws -> [UsageWindow] {
+        guard grokCLILiveAllowed else { throw GrokError.noCLIAuth }
         let first = try await GrokCLIAuth.shared.token()
         do { return try await billing(first) }
         catch GrokError.unauthorized { return try await billing(GrokCLIAuth.shared.token(rejected: first.key)) }
@@ -610,6 +629,7 @@ enum GrokAdapter {
     /// falling back to the header saved at connect time. Never connected: no header, so WebKit isn't woken.
     @MainActor
     static func cookieHeader() async -> String? {
+        guard PulseFlavor.current.isRealApp else { return nil }
         guard let saved = Keychain.read("grok-cookies") else { return nil }
         let live = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
         return cookieHeader(from: live) ?? saved
@@ -617,6 +637,7 @@ enum GrokAdapter {
 
     /// True only when the header carries a signed-in session that yields real quota numbers.
     static func validate(cookieHeader: String) async -> Bool {
+        guard PulseFlavor.current.isRealApp else { return false }
         guard cookieHeader.contains("sso=") else { return false }
         return ((try? await webWindows(cookieHeader: cookieHeader))?.isEmpty == false)
     }
@@ -753,13 +774,14 @@ enum AntigravityAdapter {
     /// by adding a file (agy's log pruning changes it too, also at a session's start). Pulse's runs pass `--log-file`,
     /// so they never do. Only a change means anything; the date itself may be ahead of or behind the clock.
     static func sessionMarker(flavor: PulseFlavor = .current) -> Date? {
-        guard flavor.isRealApp else { return nil }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return nil }
         return try? home.appending(path: ".gemini/antigravity-cli/log").resourceValues(forKeys: [.contentModificationDateKey])
             .contentModificationDate
     }
     static func fetch() async -> AccountSnapshot {
         var snap = AccountSnapshot(id: .antigravity, displayName: "Antigravity", planLabel: "Google",
                                    health: .missingClient, windows: [], fetchedAt: .now, source: .cliStatus)
+        guard PulseFlavor.current.isRealApp else { return snap }
         guard let agy = locateBinary("agy") else { return snap }
         snap.health = .providerError
         // a version run that couldn't start or had to be killed fails closed, like a usage run
@@ -787,6 +809,7 @@ enum AntigravityAdapter {
     /// in ~/.gemini. An agy that refuses `--log-file` gives no report: a failure like any other, its output still read.
     static func usage(_ agy: URL, into snap: AccountSnapshot) async -> AccountSnapshot {
         var snap = snap
+        guard PulseFlavor.current.isRealApp else { return snap }
         let answer = await run(agy, ["-p", "/usage", "--output-format", "json", "--print-timeout", "45s",
                                      "--log-file", "agy.log"], timeout: .seconds(60))
         guard let report = answer else {
@@ -1097,17 +1120,18 @@ enum PreviewFixtures {
 }
 
 func fetchLiveSnapshot(_ id: AccountID) async -> AccountSnapshot {
+    guard PulseFlavor.current.isRealApp else { return PreviewFixtures.snapshot(for: id) }
     switch id {
-    case .claude: await ClaudeAdapter.fetch()
-    case .codex: await CodexAdapter.fetch()
-    case .grok: await GrokAdapter.fetch()
-    case .antigravity: await AntigravityAdapter.fetch()
+    case .claude: return await ClaudeAdapter.fetch()
+    case .codex: return await CodexAdapter.fetch()
+    case .grok: return await GrokAdapter.fetch()
+    case .antigravity: return await AntigravityAdapter.fetch()
     }
 }
 
 func fetchSnapshot(_ id: AccountID,
                    flavor: PulseFlavor = .current,
                    live: (AccountID) async -> AccountSnapshot = fetchLiveSnapshot) async -> AccountSnapshot {
-    guard flavor.isRealApp else { return PreviewFixtures.snapshot(for: id) }
+    guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return PreviewFixtures.snapshot(for: id) }
     return await live(id)
 }

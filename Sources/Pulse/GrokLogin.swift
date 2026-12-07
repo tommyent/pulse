@@ -198,6 +198,7 @@ final class ClaudeWeb: NSObject, WKNavigationDelegate {
     /// The usage payload, or nil when not signed in or unreachable. `pageLoaded` false: the page never loaded, so a nil
     /// says nothing about the sign-in.
     func fetchUsage() async -> (usage: [String: Any]?, pageLoaded: Bool) {
+        guard PulseFlavor.current.isRealApp else { return (nil, false) }
         let web = await ensureLoaded()
         guard pageReady else { return (nil, false) }
         let js = """
@@ -218,6 +219,7 @@ final class ClaudeWeb: NSObject, WKNavigationDelegate {
 
     /// Disconnect: drop the claude.ai web session (cookies, storage) and the hidden webview.
     func clearSession() async {
+        guard PulseFlavor.current.isRealApp else { return }
         let store = WKWebsiteDataStore.default()
         let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
