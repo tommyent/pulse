@@ -4,7 +4,9 @@ import Combine
 import CoreGraphics
 import SwiftUI
 import os
-
+#if canImport(PulseCore)
+import PulseCore
+#endif
 private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "breaks")
 
 extension UserDefaults {
@@ -61,8 +63,7 @@ final class BreakController: ObservableObject {
     private var saved: BreakClocks?  // what break-clock.json holds
     private var sound: NSSound?      // kept until it has played
 
-    private static let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appending(path: "Pulse")
+    private static let dir = PulseStorage.directory
     private static let clocksURL = dir.appending(path: "break-clock.json")
     private static let historyURL = dir.appending(path: "break-history.jsonl")
     private static let ideasURL = dir.appending(path: "break-ideas.json")

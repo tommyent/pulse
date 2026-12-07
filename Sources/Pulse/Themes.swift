@@ -2,7 +2,9 @@ import AppKit
 import Combine
 import CoreServices
 import SwiftUI
-
+#if canImport(PulseCore)
+import PulseCore
+#endif
 /// A theme Pulse can draw: a built-in, or a file in the Themes folder that passed every check.
 struct PulseTheme: Equatable, Identifiable {
     let id: String   // the file's name without ".json"; what state.json keeps
@@ -188,8 +190,7 @@ extension PulseThemeFile {
 /// are written into the folder at each launch as examples; files with a built-in's name are Pulse's and never read.
 /// Every file is read and written on one background queue (`ThemeFolder`); the results are published on the main actor.
 @MainActor final class ThemeStore: ObservableObject {
-    static let shared = ThemeStore(folder: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appending(path: "Pulse/Themes"))
+    static let shared = ThemeStore(folder: PulseStorage.directory.appending(path: "Themes"))
 
     nonisolated static let maxFileBytes = 64 * 1024
     nonisolated static let maxThemes = 50   // files read, beyond the built-ins

@@ -1,10 +1,30 @@
 import Foundation
 
 public enum PulseStorage {
-    public static let bundleIdentifier = "io.github.tommyent.pulse"
-    public static let directory: URL = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appending(path: "Pulse")
+    public static let realBundleIdentifier = "io.github.tommyent.pulse"
+    public static let previewBundleIdentifier = "io.github.tommyent.pulse.preview"
+    public static let bundleIdentifier = realBundleIdentifier
+
+    /// Single source of truth for whether this process is Pulse Preview, read once from Bundle.main.
+    public static let isPreview: Bool = isPreview(bundleIdentifier: Bundle.main.bundleIdentifier)
+
+    public static func isPreview(bundleIdentifier: String?) -> Bool {
+        bundleIdentifier == previewBundleIdentifier
+    }
+
+    public static let appName: String = isPreview ? "Pulse Preview" : "Pulse"
+
+    public static func folderName(preview: Bool = isPreview) -> String {
+        preview ? "Pulse Preview" : "Pulse"
+    }
+
+    /// Shared Application Support directory builder used by every store, sound, break, theme, and wallpaper path.
+    public static func directory(preview: Bool = isPreview,
+                                 appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) -> URL {
+        appSupport.appending(path: folderName(preview: preview))
+    }
+
+    public static let directory: URL = directory(preview: isPreview)
     public static let stateURL: URL = directory.appending(path: "state.json")
     public static let snapshotsURL: URL = directory.appending(path: "snapshots.json")
 }

@@ -4,7 +4,9 @@ import SwiftUI
 import SystemConfiguration
 import UniformTypeIdentifiers
 import os
-
+#if canImport(PulseCore)
+import PulseCore
+#endif
 private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "battery")
 
 /// Low and critical battery alerts: Pulse's own panel and sound, never Notification Center, where they get lost.
@@ -75,8 +77,7 @@ final class BatteryAlerts {
 
 /// macOS's alert sounds, ~/Library/Sounds, and files imported into Pulse's own folder.
 enum BatterySounds {
-    static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appending(path: "Pulse/Sounds")
+    static let folder = PulseStorage.directory.appending(path: "Sounds")
     private static let folders = [folder, FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Sounds"),
                                   URL(filePath: "/System/Library/Sounds")]
 
