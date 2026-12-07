@@ -50,10 +50,11 @@ enum SecurityChecks {
 
         // Dropping the owner must unregister the old voice shortcut, even before a new one is bound.
         let combo = HotKeyCombo(keyCode: UInt32(kVK_F20), carbonModifiers: UInt32(cmdKey | controlKey | optionKey | shiftKey), label: "test")
-        var registeredCombos: Set<HotKeyCombo> = []
+        var registeredCombos: [HotKeyCombo] = []
         let fakeRegister: (HotKeyCombo, UInt32) -> (() -> Void)? = { c, _ in
-            guard registeredCombos.insert(c).inserted else { return nil }
-            return { registeredCombos.remove(c) }
+            guard !registeredCombos.contains(c) else { return nil }
+            registeredCombos.append(c)
+            return { registeredCombos.removeAll { $0 == c } }
         }
         weak var released: HotKey?
         autoreleasepool {
