@@ -83,12 +83,22 @@ impl Dock {
     }
     pub fn origin(&self, area: Rect, size: Vec2) -> Pos2 {
         let free = (area.size() - size).max(Vec2::ZERO);
+        // Leave room to press against the screen edge on impact. A tucked sliver rests flush.
+        let slack = free.min(Vec2::splat(if self.tucked { 0.0 } else { 16.0 }));
         let along =
             |extent: f32, length: f32| (extent * self.fraction - length * 0.5).clamp(0.0, (extent - length).max(0.0));
         if self.edge.vertical() {
-            area.min + Vec2::new(if self.edge == Edge::Left { 0.0 } else { free.x }, along(area.height(), size.y))
+            area.min
+                + Vec2::new(
+                    if self.edge == Edge::Left { slack.x } else { free.x - slack.x },
+                    along(area.height(), size.y),
+                )
         } else {
-            area.min + Vec2::new(along(area.width(), size.x), if self.edge == Edge::Top { 0.0 } else { free.y })
+            area.min
+                + Vec2::new(
+                    along(area.width(), size.x),
+                    if self.edge == Edge::Top { slack.y } else { free.y - slack.y },
+                )
         }
     }
 
@@ -316,7 +326,7 @@ mod tests {
         let mut dock = Dock::default();
         dock.drop_at(area, pos2(-1200.0, -79.0), vec2(-300.0, -20.0), Vec2::ZERO, false);
         assert_eq!(dock.edge, Edge::Top);
-        assert_eq!(dock.origin(area, vec2(200.0, 42.0)), pos2(-1280.0, -80.0));
+        assert_eq!(dock.origin(area, vec2(200.0, 42.0)), pos2(-1280.0, -64.0));
         assert!(!dock.tucked);
         dock.drop_at(area, area.center(), vec2(15.0, 40.0), vec2(200.0, 1100.0), true);
         assert_eq!(dock.edge, Edge::Bottom);
