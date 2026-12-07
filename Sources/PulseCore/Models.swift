@@ -89,10 +89,15 @@ public enum PulseStorage {
         return false
     }
 
+    /// Whether `url` resolves (after following symlinks, including across non-existent trailing path components)
+    /// to `root` or anything inside it.
+    public static func isPath(_ url: URL, inside root: URL) -> Bool {
+        isUnderRoot(canonicalPath(url), root: canonicalPath(root))
+    }
+
     private static func isUnderRoot(_ target: String, root: String) -> Bool {
         target == root || target.hasPrefix(root + "/")
     }
-
     private static func canonicalPath(_ url: URL) -> String {
         var tail: [String] = []
         var cur = url.standardizedFileURL

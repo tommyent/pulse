@@ -549,18 +549,37 @@ final class CodexPetSession: ObservableObject {
     private var realtimeRequested = false   // this call sent thread/realtime/start
     private var closesExpected = 0
     private let workspace: URL?
+    private let protectedPetHome: URL?
     static var defaultHome: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("codex-pet") }
     var homeFolder: URL { workspace ?? Self.defaultHome }   // where the pet's conversations run
-    private var canUseServer: Bool {
-        PulseFlavor.current.isRealApp || (workspace != nil && server.locateCodex != nil)
-    }
-    private var canStartVoice: Bool {
-        PulseFlavor.current.isRealApp || (workspace != nil && server.locateCodex != nil && Self.hasCustomMicrophoneAccess)
+
+    /// Whether `url` resolves (following symlinks and missing trailing path components) to the real pet workspace
+    /// (`~/Documents/codex-pet`), the real Pulse folder (`~/Library/Application Support/Pulse`), or an additional
+    /// synthetic protected root supplied by checks (which only adds to protected roots and never exempts the true ones).
+    static func isProtectedWorkspace(_ url: URL, protectedHome: URL? = nil, appSupport: URL? = nil) -> Bool {
+        if PulseStorage.isPath(url, inside: defaultHome) { return true }
+        if PulseStorage.isInRealFolder(url, appSupport: appSupport) { return true }
+        if let protectedHome, PulseStorage.isPath(url, inside: protectedHome) { return true }
+        return false
     }
 
-    init(workspace: URL? = nil, defaults: UserDefaults = .standard) {
+    private static func workspaceAllowed(_ workspace: URL?, protectedHome: URL? = nil, appSupport: URL? = nil) -> Bool {
+        if PulseFlavor.current.isRealApp { return true }
+        guard let workspace else { return false }
+        return !isProtectedWorkspace(workspace, protectedHome: protectedHome, appSupport: appSupport)
+    }
+
+    private var canUseServer: Bool {
+        PulseFlavor.current.isRealApp || (Self.workspaceAllowed(workspace, protectedHome: protectedPetHome) && server.locateCodex != nil)
+    }
+    private var canStartVoice: Bool {
+        PulseFlavor.current.isRealApp || (Self.workspaceAllowed(workspace, protectedHome: protectedPetHome) && server.locateCodex != nil && Self.hasCustomMicrophoneAccess)
+    }
+
+    init(workspace: URL? = nil, defaults: UserDefaults = .standard, protectedPetHome: URL? = nil) {
         self.workspace = workspace
         self.defaults = defaults
+        self.protectedPetHome = protectedPetHome
         preferredModel = defaults.string(forKey: Self.workModelKey)
         preferredEffort = defaults.string(forKey: Self.workEffortKey)
         server.onNotification = { [weak self] method, params in self?.handle(method, params) }
@@ -738,7 +757,7 @@ final class CodexPetSession: ObservableObject {
             defer { if conversation == epoch { lookup = nil } }
             do {
                 try await server.start()
-                let found = try await newestPetThread(in: Self.petHome(at: workspace))
+                let found = try await newestPetThread(in: Self.petHome(at: workspace, protectedHome: protectedPetHome))
                 guard conversation == epoch, threadId == nil else { return }
                 if let found { legacyCandidate = found } else { defaults.set(true, forKey: Self.legacyCheckedKey) }
             } catch is CancellationError {
@@ -1009,15 +1028,11 @@ final class CodexPetSession: ObservableObject {
     // MARK: plumbing
 
     /// Default workspace. Extra access requires an approval; existing custom instructions survive migration.
-    static func petHome(at workspace: URL? = nil) throws -> URL {
-        let fm = FileManager.default
-        if let workspace {
-            guard PulseFlavor.current.isRealApp || !PulseStorage.isInRealFolder(workspace) else {
-                throw CodexAppServer.Failure.notRunning
-            }
-        } else {
-            guard PulseFlavor.current.isRealApp else { throw CodexAppServer.Failure.notRunning }
+    static func petHome(at workspace: URL? = nil, protectedHome: URL? = nil, appSupport: URL? = nil) throws -> URL {
+        guard workspaceAllowed(workspace, protectedHome: protectedHome, appSupport: appSupport) else {
+            throw CodexAppServer.Failure.notRunning
         }
+        let fm = FileManager.default
         let dir = workspace ?? defaultHome
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let agents = dir.appendingPathComponent("AGENTS.md")
@@ -1049,6 +1064,7 @@ final class CodexPetSession: ObservableObject {
     /// Text, voice and reopening share one open. `clear()` drops an in-flight one, so it never
     /// becomes the new conversation, and only an open that is still current saves its ID.
     private func ensureThread() async throws -> String {
+        guard canUseServer else { throw CodexAppServer.Failure.notRunning }
         let conversation = epoch   // a caller from before New conversation never opens or joins the new one
         if threadId == nil, let pending = lookup { await pending.value }
         try await server.start()
@@ -1092,7 +1108,7 @@ final class CodexPetSession: ObservableObject {
     /// conversation that cannot be reopened stays saved and fails visibly: it never silently
     /// becomes a new one.
     private func openThread() async throws -> Opened {
-        let home = try Self.petHome(at: workspace)
+        let home = try Self.petHome(at: workspace, protectedHome: protectedPetHome)
         // The helper rule and the pet's own effort apply to Pulse's conversations only, in memory; Codex's own limit
         // on helpers applies. The rule replaces Codex's multi-agent mode message (developer instructions are overruled
         // by it, and not resent on resume); models without that mode never see it.
