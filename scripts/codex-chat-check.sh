@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DIR="$(mktemp -d)"
-trap 'trash "$DIR" >/dev/null 2>&1 || true' EXIT
+trap 'rm -rf "$DIR"' EXIT
 OUT="$DIR/codex-chat-check"
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache"
 swiftc -O -D PULSE_LIVE_CODEX_DIAGNOSTIC -o "$OUT" Sources/PulseCore/Models.swift Sources/Pulse/CodexChat.swift Sources/Pulse/VoiceBridge.swift Sources/Pulse/PetApprovals.swift scripts/codex-chat/main.swift

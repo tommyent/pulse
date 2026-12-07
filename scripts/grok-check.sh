@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DIR="$(mktemp -d)"
-trap 'trash "$DIR" >/dev/null 2>&1 || true' EXIT
+trap 'rm -rf "$DIR"' EXIT
 OUT="$DIR/grok-check"
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache"
 LIVE_FLAGS=("-D" "PULSE_LIVE_GROK_DIAGNOSTIC")
