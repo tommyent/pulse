@@ -48,6 +48,23 @@ fn triangle(body: Rect, edge: Edge, anchor: Pos2) -> [Pos2; 3] {
     [base - tangent * 12.0, base + normal * f32::from(TAIL), base + tangent * 12.0]
 }
 
+pub fn bubble_outline(body: Rect, radius: f32, tail: Option<(Edge, Pos2)>) -> (Vec<Pos2>, Option<[Pos2; 3]>) {
+    let mut outline = Vec::new();
+    path::rounded_rectangle(&mut outline, RoundedRect::new(body, radius));
+    let tail = tail.and_then(|(edge, anchor)| {
+        let points = triangle(body, edge, anchor);
+        let along = |p: Pos2| if edge.vertical() { p.x } else { p.y };
+        // The rounded rectangle runs clockwise, including the final segment back to its first vertex.
+        let i = (0..outline.len()).find(|&i| {
+            (along(outline[i]) - along(points[0])).abs() < 0.01
+                && (along(outline[(i + 1) % outline.len()]) - along(points[0])).abs() < 0.01
+        })?;
+        outline.splice(i + 1..i + 1, points);
+        Some(points)
+    });
+    (outline, tail)
+}
+
 // The rail already paints its base below the rings. The other surfaces paint this finish below their controls.
 pub fn finish(ui: &Ui, rect: Rect, radius: f32, gloss: &egui::TextureHandle, rim: bool, tail: Option<(Edge, Pos2)>) {
     let palette = Palette::of(crate::dock::Look::Classic, true);
@@ -58,25 +75,15 @@ pub fn finish(ui: &Ui, rect: Rect, radius: f32, gloss: &egui::TextureHandle, rim
     if !rim {
         return;
     }
-    let mut outline = Vec::new();
-    path::rounded_rectangle(&mut outline, RoundedRect::new(body, radius));
-    if let Some((edge, anchor)) = tail {
-        let points = triangle(body, edge, anchor);
-        let along = |p: Pos2| if edge.vertical() { p.x } else { p.y };
-        // The rounded rectangle runs clockwise, including the final segment back to its first vertex.
-        if let Some(i) = (0..outline.len()).find(|&i| {
-            (along(outline[i]) - along(points[0])).abs() < 0.01
-                && (along(outline[(i + 1) % outline.len()]) - along(points[0])).abs() < 0.01
-        }) {
-            outline.splice(i + 1..i + 1, points);
-            ui.painter().add(egui::Shape::convex_polygon(points.to_vec(), palette.surface, egui::Stroke::NONE));
-            let mut mesh = egui::Mesh::with_texture(gloss.id());
-            for p in points {
-                mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv(p), color: TEXTURE_TINT });
-            }
-            mesh.add_triangle(0, 1, 2);
-            ui.painter().add(mesh);
+    let (outline, tail) = bubble_outline(body, radius, tail);
+    if let Some(points) = tail {
+        ui.painter().add(egui::Shape::convex_polygon(points.to_vec(), palette.surface, egui::Stroke::NONE));
+        let mut mesh = egui::Mesh::with_texture(gloss.id());
+        for p in points {
+            mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv(p), color: TEXTURE_TINT });
         }
+        mesh.add_triangle(0, 1, 2);
+        ui.painter().add(mesh);
     }
     let rim = PathStroke::new_uv(1.0, move |_, p| {
         let diagonal = rect.size();

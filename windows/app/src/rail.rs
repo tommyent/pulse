@@ -302,7 +302,7 @@ impl Rail {
     pub fn preview_expanded(&self) -> Option<bool> {
         use crate::preview::Preview::*;
         match self.preview {
-            Some(Card | Expanded) => Some(true),
+            Some(Card | CardMiddle | CardLast | Expanded) => Some(true),
             Some(Collapsed) => Some(false),
             _ => None,
         }
@@ -310,18 +310,17 @@ impl Rail {
 
     pub fn set_preview(&mut self, state: Option<crate::preview::Preview>, report: &UsageReport) {
         self.preview = state;
-        self.selected = if state == Some(crate::preview::Preview::Card) {
-            report.providers.iter().find_map(|p| {
-                Some(SelectedCard {
-                    provider: p.id,
-                    pool: p.rings.first()?.pool.clone(),
+        let count = report.providers.iter().map(|p| p.rings.len()).sum();
+        self.selected = state.and_then(|state| state.card_index(count)).and_then(|index| {
+            report.providers.iter().flat_map(|p| p.rings.iter().map(move |r| (p.id, r))).nth(index).map(
+                |(provider, ring)| SelectedCard {
+                    provider,
+                    pool: ring.pool.clone(),
                     #[cfg(windows)]
                     dismiss: Default::default(),
-                })
-            })
-        } else {
-            None
-        };
+                },
+            )
+        });
     }
 
     pub fn show(&mut self, ui: &mut Ui, report: &UsageReport, screens: &[Rect]) -> Option<Action> {
@@ -605,9 +604,7 @@ impl Rail {
                     let mut painter = ui.painter().clone();
                     painter.multiply_opacity(faces);
                     let ring_center = center + offset * expansion;
-                    if palette.gloss {
-                        anchor = ring_center;
-                    }
+                    anchor = ring_center;
                     let diameter = diameter.min(stride).min(cross);
                     reading.paint(&painter, &self.marks, ring_center, diameter, palette);
                     if caption_fits && caption_opacity > 0.0 {
@@ -684,7 +681,8 @@ impl Rail {
                 report.refreshing,
                 self.dock,
                 #[cfg(windows)]
-                (self.preview != Some(crate::preview::Preview::Card)).then_some(&mut self.selected.as_mut()?.dismiss),
+                (self.preview.and_then(|preview| preview.card_index(count)).is_none())
+                    .then_some(&mut self.selected.as_mut()?.dismiss),
             );
             if close {
                 self.selected = None;

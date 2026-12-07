@@ -558,6 +558,7 @@ impl eframe::App for Pulse {
                 }
                 Action::PreviewState(state) => {
                     use preview::Preview;
+                    egui::Popup::close_all(ctx);
                     self.about = state == Some(Preview::About);
                     self.preview_more = state == Some(Preview::More);
                     self.settings = matches!(state, Some(Preview::Settings | Preview::SettingsLook)).then(|| {

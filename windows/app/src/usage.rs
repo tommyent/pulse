@@ -286,6 +286,20 @@ impl CardDismiss {
     }
 }
 
+fn flat_card_surface(ui: &egui::Ui, palette: Palette, edge: Edge, anchor: Pos2) {
+    let body = ui.max_rect() - crate::classic::tail_margin(edge);
+    let (outline, tail) = crate::classic::bubble_outline(body, 18.0, Some((edge, anchor)));
+    if let Some([a, tip, b]) = tail {
+        // Extend the fill along each slope into the body so the join has no transparent seam.
+        let depth = f32::from(crate::classic::TAIL);
+        let fill = vec![a + (a - tip) / depth, tip, b + (b - tip) / depth];
+        ui.painter().add(egui::Shape::convex_polygon(fill, palette.surface, egui::Stroke::NONE));
+    }
+    ui.painter().rect_filled(body, 18, palette.surface);
+    let stroke = egui::epaint::PathStroke::new(1.0, palette.border).inside();
+    ui.painter().add(egui::Shape::closed_line(outline, stroke));
+}
+
 pub fn card(
     ui: &mut egui::Ui,
     reading: ring::Reading<'_>,
@@ -299,17 +313,12 @@ pub fn card(
     let rail_scale = ui.ctx().pixels_per_point();
     let available = placement.area_px.size() / rail_scale;
     let palette = Palette::of(dock.look, ui.visuals().dark_mode);
-    let classic = palette.gloss;
-    let tail = if classic { crate::classic::tail_margin(placement.edge) } else { egui::Margin::ZERO };
+    let tail = crate::classic::tail_margin(placement.edge);
     let width = available.x.min(332.0 + tail.sum().x);
-    let mut frame =
-        egui::Frame::central_panel(ui.style()).corner_radius(18).inner_margin(egui::Margin::same(12) + tail);
-    if classic {
-        frame.fill = CLEAR;
-    } else {
-        frame.fill = palette.surface;
-        frame.stroke = egui::Stroke::new(1.0, palette.border);
-    }
+    let frame = egui::Frame::central_panel(ui.style())
+        .corner_radius(18)
+        .inner_margin(egui::Margin::same(12) + tail)
+        .fill(CLEAR);
     let opening = ui.input(|i| !i.raw.viewports.contains_key(&id));
     let mut builder = crate::overlay("Pulse usage card");
     if opening {
@@ -351,13 +360,15 @@ pub fn card(
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         let mut refresh = false;
-        if classic {
-            let size = ui.max_rect().size();
-            let origin = ui
-                .input(|i| i.viewport().inner_rect.map(|r| r.min))
-                .unwrap_or_else(|| placement.origin(size, rail_scale, card_scale));
-            let anchor = ui.max_rect().min + (placement.anchor_px / card_scale - origin);
+        let size = ui.max_rect().size();
+        let origin = ui
+            .input(|i| i.viewport().inner_rect.map(|r| r.min))
+            .unwrap_or_else(|| placement.origin(size, rail_scale, card_scale));
+        let anchor = ui.max_rect().min + (placement.anchor_px / card_scale - origin);
+        if palette.gloss {
             crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor)));
+        } else {
+            flat_card_surface(ui, palette, placement.edge, anchor);
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false, palette);
@@ -626,6 +637,68 @@ mod tests {
                         );
                     });
                     out.textures_delta.clear();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flat_card_tail_points_at_the_ring_and_carries_the_entire_outline() {
+        use egui::{Shape, epaint::ColorMode};
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            let palette = Palette::of(crate::dock::Look::Windows, dark);
+            let area = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
+            for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+                let vertical = edge.vertical();
+                let along = if vertical { area.height() } else { area.width() };
+                let rail = match edge {
+                    Edge::Left => Rect::from_min_size(pos2(16.0, 0.0), vec2(76.0, along)),
+                    Edge::Right => Rect::from_min_size(pos2(908.0, 0.0), vec2(76.0, along)),
+                    Edge::Top => Rect::from_min_size(pos2(0.0, 16.0), vec2(along, 76.0)),
+                    Edge::Bottom => Rect::from_min_size(pos2(0.0, 708.0), vec2(along, 76.0)),
+                };
+                let tail = crate::classic::tail_margin(edge);
+                let size = vec2(332.0, 220.0) + tail.sum();
+                for coordinate in [42.0, along / 2.0, along - 42.0, 10.0, along - 10.0] {
+                    let mut ring = rail.center();
+                    if vertical {
+                        ring.y = coordinate
+                    } else {
+                        ring.x = coordinate
+                    }
+                    let placement = CardPlacement { area_px: area, rail_px: rail, anchor_px: ring, edge };
+                    let origin = placement.origin(size, 1.0, 1.0);
+                    let bounds = Rect::from_min_size(Pos2::ZERO, size);
+                    let body = bounds - tail;
+                    let input = egui::RawInput { screen_rect: Some(bounds), ..Default::default() };
+                    let mut out = ctx.run_ui(input, |ui| flat_card_surface(ui, palette, edge, ring - origin.to_vec2()));
+                    out.textures_delta.clear();
+                    let shapes = crate::palette::tests::painted_shapes(&out);
+                    let mut strokes = shapes.iter().filter_map(|shape| match shape {
+                        Shape::Path(path) if !path.stroke.is_empty() => Some(path),
+                        _ => None,
+                    });
+                    let path = strokes.next().expect("card outline");
+                    assert!(path.closed && strokes.next().is_none(), "one closed outline around body and tail");
+                    assert!(matches!(path.stroke.color, ColorMode::Solid(color) if color == palette.border));
+                    assert_eq!(path.stroke.width, 1.0);
+                    let tip_along = coordinate.clamp(30.0, along - 30.0);
+                    let tip = match edge {
+                        Edge::Left => pos2(bounds.left(), tip_along - origin.y),
+                        Edge::Right => pos2(bounds.right(), tip_along - origin.y),
+                        Edge::Top => pos2(tip_along - origin.x, bounds.top()),
+                        Edge::Bottom => pos2(tip_along - origin.x, bounds.bottom()),
+                    };
+                    let vertex =
+                        path.points.iter().position(|point| point.distance(tip) < 0.001).unwrap_or_else(|| {
+                            panic!("tail tip misses the ring line for {edge:?}, ring at {coordinate}")
+                        });
+                    let a = path.points[(vertex + path.points.len() - 1) % path.points.len()];
+                    let b = path.points[(vertex + 1) % path.points.len()];
+                    assert_eq!(a.distance(b), 24.0);
+                    assert_eq!(body.distance_to_pos(tip), 13.0);
+                    assert!(body.contains(a) && body.contains(b));
                 }
             }
         }

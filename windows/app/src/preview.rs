@@ -11,6 +11,8 @@ pub enum Preview {
     Collapsed,
     Expanded,
     Card,
+    CardMiddle,
+    CardLast,
     KeyboardCard,
     Alert,
 }
@@ -30,8 +32,19 @@ impl Preview {
             "rail-collapsed" => Some(Self::Collapsed),
             "rail-expanded" => Some(Self::Expanded),
             "card" => Some(Self::Card),
+            "card-middle" => Some(Self::CardMiddle),
+            "card-last" => Some(Self::CardLast),
             "keyboard-card" => Some(Self::KeyboardCard),
             "alert" => Some(Self::Alert),
+            _ => None,
+        }
+    }
+
+    pub fn card_index(self, ring_count: usize) -> Option<usize> {
+        match self {
+            Self::Card => Some(0),
+            Self::CardMiddle => Some(ring_count / 2),
+            Self::CardLast => ring_count.checked_sub(1),
             _ => None,
         }
     }
@@ -48,6 +61,8 @@ impl Preview {
                 match command.trim() {
                     "rail-top" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Top)),
                     "rail-right" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Right)),
+                    "rail-left" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Left)),
+                    "rail-bottom" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Bottom)),
                     "classic" => dispatch.send(Action::PreviewLook(crate::dock::Look::Classic)),
                     "windows" => dispatch.send(Action::PreviewLook(crate::dock::Look::Windows)),
                     "light" => dispatch.send(Action::PreviewTheme(ThemePreference::Light)),
