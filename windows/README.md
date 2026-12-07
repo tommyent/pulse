@@ -2,7 +2,7 @@
 
 The Windows version of [Pulse](../README.md): floating usage rings for Claude, Codex, Grok and Antigravity. It reads the sign-ins those tools already keep on your PC, asks each service how much of your plan you have used, and shows the answer as rings on the desktop. No Pulse account, AI API keys or backend.
 
-> **Alpha, version 0.1.0.** The programs are not signed. There is no installer and no updater. No real sign-in has been read on Windows yet: every run so far showed made-up numbers. See [What has been tried, and what has not](#what-has-been-tried-and-what-has-not).
+Pulse for Windows is an alpha. It is not signed and doesn't update itself yet.
 
 Windows 10 or later. x64 or ARM64.
 
@@ -23,14 +23,15 @@ Not in this version, though the Mac app has them: the Agents ring, the Codex pet
 2. Keep `pulse-app.exe` and `pulse.exe` in the same folder and open `pulse-app.exe`. Nothing is installed.
 3. The rings appear at the right edge of the screen. Pulse's icon sits with the hidden icons: click the **^** beside the clock.
 
-To quit, right-click that icon and choose **Quit Pulse**. To remove Pulse, turn off **Launch at login** in Settings if you turned it on, quit, then delete the folder and `%LOCALAPPDATA%\Pulse`.
+To quit, right-click that icon and choose **Quit Pulse**.
 
-### What Windows says about an unsigned program
+### If Windows stops it
 
-This comes from Microsoft's documentation, read on 2026-12-07. Nobody has seen it on a screen with Pulse.
+If Windows shows "Windows protected your PC", choose **Run anyway**: that is what [Microsoft's page on SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) gives for a download that isn't signed. On Windows 11, Smart App Control can block an app that isn't signed, and **Settings > Windows Security > App and Browser Control** shows whether it is on ([Microsoft's page on Smart App Control](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview)).
 
-- **SmartScreen.** For a download with no signature, [Microsoft's page](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) gives: 'Warning — "Windows protected your PC"; User must choose "Run anyway" before the app can run.' It adds that unsigned files 'must build reputation anew with every update'.
-- **Smart App Control** (Windows 11). [Microsoft's page](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview) says 'unknown, unsigned code are blocked by default', and names no way to run a blocked program. To see whether it is on, the page says: 'Go to Settings > Windows Security > App and Browser Control', where it shows as On, Evaluation or Off.
+### Remove it
+
+Turn off **Launch at login** in Settings if you turned it on, quit Pulse, then delete the folder you unzipped and `%LOCALAPPDATA%\Pulse`. If you set `PULSE_DATA_DIR`, that folder is yours to delete as well.
 
 ## The two looks
 
@@ -44,29 +45,30 @@ Pulse has no sign-in of its own. It uses what each provider's own tool has saved
 | --- | --- | --- |
 | Claude | `%USERPROFILE%\.claude\.credentials.json` (Claude Code's file), or the folder `CLAUDE_CONFIG_DIR` names | Reads the token and asks `api.anthropic.com` for usage and plan. |
 | Codex | `%USERPROFILE%\.codex\auth.json`, or the folder `CODEX_HOME` names | Reads the token and asks `chatgpt.com` for usage. |
-| Grok | `%USERPROFILE%\.grok\auth.json`, or the folder `GROK_HOME` names | Reads the token and asks `cli-chat-proxy.grok.com` for usage. When the 6-hour token has run out, Pulse renews it at `auth.x.ai` the way the Grok CLI does and writes the new one back to that file. |
+| Grok | `%USERPROFILE%\.grok\auth.json`, or the folder `GROK_HOME` names | Reads the token and asks `cli-chat-proxy.grok.com` for usage. Shortly before the token expires, or after a request is rejected, Pulse renews it at `auth.x.ai` and writes the new one back to that file. |
 | Antigravity | The `agy` program, on `PATH` or in `%LOCALAPPDATA%\agy\bin`, `%APPDATA%\npm`, `%USERPROFILE%\.local\bin` or `%USERPROFILE%\.codex\bin` | Runs `agy -p /usage` and reads its report. Pulse never reads the Google token. Before a run it checks that `oauth2.googleapis.com` answers. |
 
-Those are the only hosts in the code. Pulse refreshes every two minutes and when you press **Refresh**.
+Those are the hosts Pulse talks to. It refreshes every two minutes and when you press **Refresh**.
 
 If Codex keeps its sign-in in Windows' credential store, Pulse cannot read it and says so. Set `cli_auth_credentials_store = "file"` in Codex's `config.toml`, then run `codex login`.
 
 ## What it keeps on your PC
 
-Its own files are in `%LOCALAPPDATA%\Pulse`:
+Pulse's own files are in `%LOCALAPPDATA%\Pulse`: the last usage readings (`snapshots.json`), your account settings (`state.json`), where the rings sit and how they look (`rail.settings`), and the marker that tells `pulse.exe` and a second copy that Pulse is running (`running.lock`, `running.json`). If Pulse finds a settings file it can't read, it keeps a copy beside it as `state-unreadable-….json` before going on.
 
-- `snapshots.json`: the last usage readings.
-- `state.json`: your account settings.
-- `rail.settings`: where the rings sit and how they look.
-- `running.lock` and `running.json`: how `pulse.exe` and a second copy can tell that Pulse is running.
+Outside that folder:
 
-**Launch at login** adds a value named `Pulse` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and turning it off removes it. While it runs `agy`, Pulse uses a folder of its own in the temporary folder and removes it afterwards. The only other file it writes is Grok's, above.
+- **Launch at login** adds a value named `Pulse` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and turning it off removes it.
+- When Pulse renews Grok's token, it writes Grok's `auth.json` and uses a lock file beside it, `auth.json.lock`, which stays there.
+- While it runs `agy`, Pulse works in a folder of its own in the temporary folder and removes it afterwards.
+
+Setting `PULSE_DATA_DIR` moves the readings and settings to a folder you name; give it a folder of its own. `rail.settings` stays in `%LOCALAPPDATA%\Pulse`.
 
 ## Build and test from source
 
 The code is a Rust workspace in this folder: `core` (the readers, the saved data and the report), `cli` (`pulse.exe`) and `app` (`pulse-app.exe`, built on egui).
 
-On Windows you need Rust 1.95 or later with its MSVC toolchain, and Visual Studio Build Tools with the C++ tools and a Windows SDK. The builds so far used Rust 1.100.1, MSVC 14.52 and SDK 10.0.26100.
+On Windows you need Rust 1.95 or later with its MSVC toolchain, and Visual Studio Build Tools with the C++ tools and a Windows SDK.
 
 ```
 cd windows
@@ -78,7 +80,7 @@ cargo fmt --check
 
 The programs land in `target\release`. Run Cargo from inside `windows` and leave `RUSTFLAGS` unset. `.cargo/config.toml` here links the C runtime into the programs, so they need no Visual C++ runtime installed, and Cargo drops that setting without a word when it is started from another folder or when `RUSTFLAGS` is set, even to nothing.
 
-The workspace also builds on macOS for development: the tests, Clippy, and a type check of the Windows code. Linux is untried.
+The workspace also builds on macOS for development: the tests, Clippy, and a type check of the Windows code.
 
 ```
 rustup target add x86_64-pc-windows-msvc
@@ -89,43 +91,23 @@ cargo check --locked --target x86_64-pc-windows-msvc --workspace --all-targets
 
 Set `PULSE_STUB` to run the app on made-up numbers and leave every sign-in alone: `typical`, `trouble`, `near-limit`, `near-limit-delayed` or `first-launch`. Off Windows the app always runs this way and never reads a real sign-in.
 
-A fixture preview holds one view open for pictures. Start it from a terminal with `PULSE_STUB` and `PULSE_PREVIEW` set (`settings`, `rail-collapsed`, `rail-expanded`, `card`, `alert`, `about` and more in `app/src/preview.rs`), then type a word and Enter in that terminal: `windows` or `gloss` to switch looks, `light` or `dark`, another view's name, or `done`.
+A fixture preview holds one view open for pictures: start the app with `PULSE_STUB` and `PULSE_PREVIEW` set (`settings`, `rail-collapsed`, `rail-expanded`, `card`, `alert`, `about` and more in `app/src/preview.rs`). On Windows the view is the one `PULSE_PREVIEW` names at start. Started from a macOS terminal, the preview also takes a word and Enter in that terminal: `windows` or `gloss` to switch looks, `light` or `dark`, another view's name, or `done`.
 
 ### Third-party notices
 
-[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds the licence notices of the crates built into the two programs and of the fonts egui embeds. A download of the programs carries it. After a change to `Cargo.lock`, write it again with Python 3:
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds the licence notices of the crates built into the two programs and of the fonts egui embeds. A download of the programs carries it, beside Rust's own `COPYRIGHT-library.html` from the toolchain that built them. After a change to `Cargo.lock`, write the notices again with Python 3:
 
 ```
 python3 tools/third-party-notices.py
 ```
 
-`--check` writes nothing and fails when the file is out of date.
+`--check` leaves the notices file untouched and fails when it is out of date. `--offline` keeps Cargo to the crates already in its cache.
 
-## What has been tried, and what has not
-
-Tried, all in one Windows 11 ARM64 virtual machine, on made-up data:
-
-- The ARM64 build, and the x64 build under Windows' own x64 emulation: the rings, the Usage window, Settings, a usage card and About.
-- Dragging the rings to each of the four screen edges, the notification-area icon and its menu, and Quit.
-- The test suite: 114 app tests and 91 core tests pass there, and 114 and 92 on macOS.
-- Neither program lists a Visual C++ runtime DLL among its imports.
-- Narrator reads the rings, the cards and Settings.
-
-Not tried:
-
-- A real sign-in. No real Claude, Codex, Grok or Antigravity usage has been read on Windows.
-- A real Intel or AMD PC.
-- Windows 10.
-- **Launch at login.** The switch was seen, and left off.
-- A PC without the Visual C++ runtime, a second display, and a PC with Smart App Control on.
-- Opening the download by double-click. In the virtual machine the x64 build, unpacked with its download mark, started twice from a script without any warning. Why is not known, so expect the warning above.
-
-Known faults:
+## Known issues
 
 - After Windows' display scaling changes while Pulse runs, the rings keep their old size until the pointer next moves onto them.
 - When the pointer has not moved since a window covered it and was closed from the keyboard, Pulse ignores clicks, hover and the wheel until the pointer moves.
-- One of three screen captures of the limit alert in the Gloss look showed white square corners around the rounded panel. It has not been seen again.
-- Narrator does not announce the limit alert while another app's window is in front.
+- In the Gloss look, the limit alert has appeared with white square corners around its rounded panel.
 
 ## Licence
 
