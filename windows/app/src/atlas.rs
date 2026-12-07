@@ -53,8 +53,19 @@ mod tests {
         time::{Duration, SystemTime},
     };
 
+    struct PendingUploads(egui::TexturesDelta);
+
+    impl Drop for PendingUploads {
+        fn drop(&mut self) {
+            // Keep epaint's unapplied-deltas assertion from masking the original test failure.
+            self.0.clear();
+        }
+    }
+
     fn upload(texture: &mut ColorImage, updates: &mut egui::TexturesDelta) {
-        if let Some(deltas) = updates.set.remove(&TextureId::default()) {
+        let deltas = updates.set.remove(&TextureId::default());
+        updates.clear();
+        if let Some(deltas) = deltas {
             for delta in deltas {
                 let egui::ImageData::Color(image) = delta.image;
                 if let Some([x, y]) = delta.pos {
@@ -69,7 +80,6 @@ mod tests {
                 }
             }
         }
-        updates.clear();
     }
 
     fn check_text(
@@ -136,6 +146,7 @@ mod tests {
         let marks = crate::ring::Marks::load(&ctx);
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         rail.set_preview(Some(Preview::CardLast), &report);
+        let frame = rail.initial_window(&[area], 2.0, 5).unwrap();
         let uploaded = Rc::new(RefCell::new(ColorImage::default()));
         let card_upload = uploaded.clone();
         let card_output = Rc::new(RefCell::new(None));
@@ -187,18 +198,15 @@ mod tests {
                     usage::Browser::default().overview(ui, &report, false, &marks, palette);
                 });
             });
-            let mut pending = root.textures_delta;
+            let mut pending = PendingUploads(root.textures_delta);
             if look == Look::Classic {
                 let full = pending
+                    .0
                     .set
                     .get(&TextureId::default())
                     .is_some_and(|deltas| deltas.iter().any(egui::epaint::ImageDelta::is_whole));
-                if !full {
-                    pending.clear();
-                }
                 assert!(full, "Dark to Gloss should replace the font atlas when restoring the bundled face");
             }
-            let frame = rail.initial_window(&[area], 2.0, 5).unwrap();
             let mut rail_input = input(rail::id(), frame.size());
             let info = rail_input.viewports.get_mut(&rail::id()).unwrap();
             info.inner_rect = Some(frame);
@@ -207,10 +215,10 @@ mod tests {
             let mut out = ctx.run_ui(rail_input, |ui| {
                 rail.show(ui, &report, &[area]);
             });
+            pending.0.append(std::mem::take(&mut out.textures_delta));
             let card = card_output.borrow_mut().take().expect("detached Claude and GPT card");
             let card_texture = uploaded.borrow().clone();
-            pending.append(std::mem::take(&mut out.textures_delta));
-            upload(&mut uploaded.borrow_mut(), &mut pending);
+            upload(&mut uploaded.borrow_mut(), &mut pending.0);
             for (name, ink) in [("Antigravity Usage", palette.primary), ("Claude and GPT · Google", palette.secondary)]
             {
                 check_text(&ctx, &card, &card_texture, name, ink, palette.surface);
