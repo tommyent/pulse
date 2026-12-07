@@ -139,6 +139,9 @@ impl Palette {
             widget.bg_stroke = egui::Stroke::new(1.0, outline);
             widget.fg_stroke.color = self.primary;
         }
+        if self.gloss {
+            v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        }
     }
 
     pub fn light(self) -> bool {
@@ -285,10 +288,11 @@ pub(crate) mod tests {
                     .unwrap_or_else(|| panic!("no painted {prefix}"))
             };
             let outline = Stroke::new(1.0, palette.border);
+            let control_outline = if look == Look::Classic { Stroke::NONE } else { outline };
             let look_bounds = bounds(if palette.gloss { "Gloss" } else { "Windows" });
             let control = smallest_frame_around(&shapes, look_bounds);
             assert_eq!(control.fill, palette.control, "resting Look control fill for {look:?}, dark={dark}");
-            assert_eq!(control.stroke, outline, "resting Look control edge for {look:?}, dark={dark}");
+            assert_eq!(control.stroke, control_outline, "resting Look control edge for {look:?}, dark={dark}");
             assert!(shapes.iter().any(|shape| matches!(shape, Shape::Rect(rect)
                 if rect.fill == palette.group && rect.rect.contains_rect(control.rect) && rect.rect != control.rect)));
             let commands = smallest_frame_around(&shapes, bounds("- Pulse reports plan usage"));
@@ -299,7 +303,8 @@ pub(crate) mod tests {
                 if rect.fill == palette.group && rect.rect.contains_rect(commands.rect) && rect.fill != commands.fill))
             );
             let copy = smallest_frame_around(&shapes, bounds("Copy"));
-            assert_eq!((copy.fill, copy.stroke), (palette.control, outline), "resting Copy for {look:?}, dark={dark}");
+            assert_eq!(copy.fill, palette.control, "resting Copy fill for {look:?}, dark={dark}");
+            assert_eq!(copy.stroke, control_outline, "resting Copy edge for {look:?}, dark={dark}");
         }
     }
 
