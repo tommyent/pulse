@@ -503,7 +503,6 @@ struct AgentSettingsSection: View {
     }
 
     var body: some View {
-        UsageCLISettingsSection(commandPath: cliPath)
         Section("On the rail") {
             // the caption is outside the switch: a link in a disabled control couldn't be clicked
             LabeledContent {
@@ -593,6 +592,7 @@ struct AgentSettingsSection: View {
             }
         }
         .disabled(!rexFound)
+        UsageCLISettingsSection(commandPath: cliPath)
     }
 }
 
