@@ -459,25 +459,31 @@ mod tests {
     #[test]
     fn a_provider_that_overstays_counts_as_not_answering_and_isnt_started_twice() {
         let dir = TempDir::new("live-slow");
-        let calls = Arc::new(AtomicU32::new(0));
-        let c = calls.clone();
+        let (started, first_fetch) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
         let fetch: FetchFn = Arc::new(move |id, now| {
-            c.fetch_add(1, Ordering::SeqCst);
-            thread::sleep(Duration::from_millis(600));
+            let _ = started.send(());
+            let _ = held.lock().unwrap().recv();
             reading(id, 10.0, now)
         });
-        let service =
-            LiveService::with_parts(dir.0.clone(), fetch, no_marker(), clock(), Duration::from_millis(100)).unwrap();
+        let service = LiveService::with_parts(dir.0.clone(), fetch, no_marker(), clock(), Duration::ZERO).unwrap();
         let prefs = AccountPrefs { enabled: vec![ProviderId::Grok], ..AccountPrefs::default() };
         service.set_prefs(prefs);
         let rx = collect(&service);
         service.refresh();
+        first_fetch.recv_timeout(Duration::from_secs(10)).expect("Grok's first fetch starts");
         until_finished(&rx);
         let p = &service.report(SystemTime::now()).providers[0];
         assert_eq!((p.health, p.health_message.as_deref()), (Health::ProviderError, Some("Grok didn't answer")));
         service.refresh();
-        until_finished(&rx);
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "its first fetch hadn't ended");
+        let events = until_finished(&rx);
+        // A duplicate fetch would time out and publish another Grok update, even if its thread has not started yet.
+        assert!(
+            !events.contains(&Event::ProviderUpdated(ProviderId::Grok)),
+            "Grok retried while its first fetch was held"
+        );
+        drop(release);
     }
 
     #[test]
