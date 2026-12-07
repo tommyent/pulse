@@ -72,7 +72,7 @@ fi
 # can be told apart; release.sh sets PULSE_RELEASE.
 if [[ -z "${PULSE_RELEASE:-}" ]]; then
     COMMIT="$(git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"
-    git diff --quiet HEAD -- 2>/dev/null || COMMIT+="-dirty"
+    git diff --quiet HEAD -- . ':(exclude)windows' 2>/dev/null || COMMIT+="-dirty"   # windows/ is not part of this app
     /usr/libexec/PlistBuddy -c "Add :PulseCommit string $COMMIT" "$APP/Contents/Info.plist"
 fi
 

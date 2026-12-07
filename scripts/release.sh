@@ -18,7 +18,8 @@ DRY=0
 if [[ "${1:-}" == --dry-run ]]; then DRY=1; shift; fi
 (( $# == 0 )) || fail "usage: scripts/release.sh [--dry-run]"
 
-git diff --quiet HEAD -- || fail "commit the tracked changes first: a release is built from a commit"
+# windows/ holds the Windows version, which nothing here builds: work in progress there doesn't hold a Mac release.
+git diff --quiet HEAD -- . ':(exclude)windows' || fail "commit the tracked changes first: a release is built from a commit"
 # Untracked files count too: SwiftPM compiles everything in Sources/Pulse, and the manifest would name a commit without them.
 [[ -z "$(git status --porcelain -- Sources Package.swift Package.resolved package.sh scripts)" ]] || fail "commit or remove the untracked build files first: a release is built from a commit"
 if (( ! DRY )) && [[ -z "${DEVELOPER_ID:-}" ]]; then
