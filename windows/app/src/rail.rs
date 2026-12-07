@@ -333,7 +333,10 @@ impl Rail {
         if !down {
             self.press = None;
         }
-        let area_px = monitor_at(screens, self.dock.monitor.unwrap_or(fallback)).unwrap_or(home);
+        let drag = self.press.as_ref().filter(|p| p.dragged);
+        let area_px = drag
+            .and_then(|p| monitor_at(screens, p.last))
+            .unwrap_or_else(|| monitor_at(screens, self.dock.monitor.unwrap_or(fallback)).unwrap_or(home));
         let area = dock::logical_rect(area_px, scale);
         let vertical = self.dock.edge.vertical();
         let tucked = self.dock.tucked && !peeking && self.selected.is_none() && self.preview_expanded().is_none();
@@ -361,15 +364,18 @@ impl Rail {
             }
         };
         let capsule = docked(size);
-        let mut origin = self
-            .press
-            .as_ref()
-            .filter(|p| p.dragged)
-            .map_or(capsule.min, |p| pos2(p.last.x / scale, p.last.y / scale) - p.offset);
+        let (full_size, full_stride, _) = rail_size(1.0, 1.0);
+        let host = if self.fixed_window { docked(full_size) } else { capsule };
+        let on_screen = |point: Pos2| {
+            let offset =
+                (point - capsule.min).clamp(area.min - host.min, (area.max - host.max).max(area.min - host.min));
+            capsule.min + offset
+        };
+        let mut origin = drag.map_or(capsule.min, |p| on_screen(pos2(p.last.x / scale, p.last.y / scale) - p.offset));
         if let Some((from, start)) = self.glide {
             let progress = ((time - start) as f32 / duration.max(0.001)).clamp(0.0, 1.0);
             if duration > 0.0 && progress < 1.0 {
-                origin = pos2(from.x / scale, from.y / scale).lerp(origin, 1.0 - (1.0 - progress).powi(3));
+                origin = on_screen(pos2(from.x / scale, from.y / scale)).lerp(origin, 1.0 - (1.0 - progress).powi(3));
                 ctx.request_repaint();
             } else {
                 self.glide = None;
@@ -378,11 +384,10 @@ impl Rail {
         let displacement = origin - capsule.min;
         let desired = capsule.translate(displacement);
         let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
-        let (full_size, full_stride, _) = rail_size(1.0, 1.0);
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
         let window = if self.fixed_window {
             // Windows can present the previous swap-chain frame after moving or resizing its window.
-            docked(full_size).translate(displacement)
+            host.translate(displacement)
         } else if size != target && !self.press.as_ref().is_some_and(|p| p.dragged) && self.glide.is_none() {
             let room = self.window_frame.unwrap_or(desired).size().max(target).max(size);
             Rect::from_min_size(self.dock.origin(area, room), room)
@@ -746,6 +751,7 @@ mod tests {
         stationary_hover_survives_resize_without_another_pointer_event,
         slow_push_to_retuck_starts_a_fresh_hover_delay,
         fast_drag_keeps_a_peeked_rail_under_the_pointer_until_release,
+        dragging_low_on_a_vertical_rail_keeps_the_window_on_the_destination_screen,
         hover_expansion_rounds_the_current_frame_while_waiting_for_the_resize,
         desktop_ring_buttons_expose_each_pools_core_sentence_and_health,
         tucked_rail_draws_only_known_ticks_and_only_distinct_limit_badges,
@@ -875,7 +881,19 @@ mod tests {
         button: Option<bool>,
     ) {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
-        let frame = rail.window_frame.unwrap_or(screen);
+        pointer_frame_on(rail, ctx, report, time, cursor, button, &[screen]);
+    }
+
+    fn pointer_frame_on(
+        rail: &mut Rail,
+        ctx: &egui::Context,
+        report: &UsageReport,
+        time: f64,
+        cursor: Option<Pos2>,
+        button: Option<bool>,
+        screens: &[Rect],
+    ) {
+        let frame = rail.window_frame.unwrap_or(screens[0]);
         let mut input = RawInput {
             time: Some(time),
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, frame.size())),
@@ -895,10 +913,47 @@ mod tests {
             }
         }
         ctx.run_ui(input, |ui| {
-            rail.show(ui, report, &[screen]);
+            rail.show(ui, report, screens);
         })
         .textures_delta
         .clear();
+    }
+
+    fn dragging_low_on_a_vertical_rail_keeps_the_window_on_the_destination_screen(fixed_window: bool) {
+        let screens = [
+            Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0)),
+            Rect::from_min_size(pos2(-800.0, -160.0), vec2(800.0, 650.0)),
+        ];
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        for target in screens {
+            for tucked in [false, true] {
+                let ctx = egui::Context::default();
+                let mut rail = Rail::new(&ctx, Some(screens[0].center()), Dock { tucked, ..Dock::default() });
+                rail.fixed_window = fixed_window;
+                pointer_frame_on(&mut rail, &ctx, &report, 0.0, None, None, &screens);
+                let grab = rail.last_frame.unwrap().center_bottom() - vec2(0.0, 6.0);
+                pointer_frame_on(&mut rail, &ctx, &report, 0.1, Some(grab), Some(true), &screens);
+                let end = target.center_top();
+                for i in 0..24 {
+                    let button = (i == 2).then_some(false);
+                    pointer_frame_on(
+                        &mut rail,
+                        &ctx,
+                        &report,
+                        0.12 + f64::from(i) / 60.0,
+                        (i <= 2).then_some(end),
+                        button,
+                        &screens,
+                    );
+                    assert!(target.contains_rect(rail.window_frame.unwrap()), "host on frame {i}");
+                    assert!(target.contains_rect(rail.last_frame.unwrap()), "rail on frame {i}");
+                }
+                assert_eq!(rail.dock.edge, dock::Edge::Top);
+                assert_eq!(rail.dock.monitor, Some(target.center()));
+                assert_eq!(rail.last_frame.unwrap().top(), target.top());
+                assert!(rail.glide.is_none());
+            }
+        }
     }
 
     fn stationary_hover_survives_resize_without_another_pointer_event(fixed_window: bool) {
