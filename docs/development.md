@@ -18,14 +18,14 @@ Development builds are signed ad-hoc by default, so no certificate is needed, an
 
 ## Pulse Preview
 
-For UI work, you can run a separate preview copy beside your real Pulse without modifying `/Applications/Pulse.app` or `~/Library/Application Support/Pulse`:
+For UI work, you can run a separate preview copy beside your real Pulse without reading or writing `/Applications/Pulse.app` or `~/Library/Application Support/Pulse`:
 
 ```sh
 ./package.sh --preview   # builds .build/preview/Pulse Preview.app (never installs)
-./scripts/preview.sh     # builds, quits an older preview, seeds once, and opens in the background
+./scripts/preview.sh     # builds, quits an older preview, and opens in the background
 ```
 
-`Pulse Preview` uses bundle ID `io.github.tommyent.pulse.preview`, executable name `Pulse Preview`, and its own folder (`~/Library/Application Support/Pulse Preview`). `scripts/preview.sh` reads your real settings, themes, and wallpapers once to seed (and on `--reseed`), switches break reminders and battery alerts off, and places the preview rail on the screen edge opposite your real rail; the `Pulse Preview` app itself never reads or writes `~/Library/Application Support/Pulse`. Its menu bar icon, app icon, rail caption, Settings title, and About panel are marked so it cannot be mistaken for Pulse.
+`Pulse Preview` uses bundle ID `io.github.tommyent.pulse.preview`, executable name `Pulse Preview`, and its own folder (`~/Library/Application Support/Pulse Preview`). It starts fresh, like a new install, with its own settings (break reminders and battery alerts off, rail on the left edge); neither the app nor `./scripts/preview.sh` reads or writes `~/Library/Application Support/Pulse`. Its menu bar icon, app icon, rail caption, Settings title, and About panel are marked so it cannot be mistaken for Pulse.
 
 Switched off in Pulse Preview: live provider accounts, sign-ins, Keychain and CLI auth reads (uses built-in sample usage instead), Rex (uses stand-in agents instead), Sparkle update checks, Launch at login, global shortcuts, Pushover, and the Codex pet and live voice.
 
