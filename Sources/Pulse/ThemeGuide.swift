@@ -192,7 +192,7 @@ themes pass them all. If someone wants a theme readable, keep to these:
   `ink.secondary`, `ink.alert`, and `ink.primary` at the `stale` opacity.
 - **The agents' counter ("+3"), 4.5:1**: `groove.bubbleInk` on
   `groove.bubble`, or Pulse's defaults for whichever is left out.
-- **A ring's or a bar's colour, 3:1**: every colour in `accents`, on
+- **A ring's or a bar's colour, 2.75:1**: every colour in `accents`, on
   `groove.floor` and on `groove.barFloor` (a flat theme: on `surface`).
 - **Marks on a hub, 3:1**: `groove.onFace` anywhere along the hub's
   gradient, from `groove.faceTop` through `groove.face` to

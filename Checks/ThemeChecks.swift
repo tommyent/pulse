@@ -426,7 +426,7 @@ enum ThemeChecks {
         expectWarned(.grooveWhite, "ink.alert", "#FF6B61", mentioning: ["ink.alert", "text needs 4.5:1"])
         expectWarned(.groove, "stale", 0.3, mentioning: ["stale", "text needs 4.5:1"])
         // dark Groove's amber on White's floor: the reason Groove White deepens its colours
-        expectWarned(.grooveWhite, "accents.grok", "#DBB572", mentioning: ["accents.grok", "groove.floor", "needs 3:1"])
+        expectWarned(.grooveWhite, "accents.grok", "#DBB572", mentioning: ["accents.grok", "groove.floor", "needs 2.75:1"])
         expectWarned(.groove, "accents.codex", "#2A3A66", mentioning: ["accents.codex", "groove.barFloor"])
         expectWarned(.groove, "groove.onFace", "#2B2D32", mentioning: ["groove.onFace", "a mark on the hub"])
         expectWarned(.groove, "ink.secondary", "#E6E6E640", mentioning: ["translucent"])
@@ -449,6 +449,27 @@ enum ThemeChecks {
         expectWarned(.grooveWhite, "ink.alert", "#BF2318", mentioning: ["ink.alert", "groove.slabBottom"])
         // a flat theme is held to its surface
         expectWarned(.classicSolid, "accents.codex", "#202060", mentioning: ["accents.codex", "surface"])
+        // Ring floor is 2.75:1 (2.76 passes, 2.74 warns); text stays at 4.5:1 (4.4 warns) and hub marks stay at 3:1.
+        let passRing: SkinColor = "srgb:0.337,0.337,0.337"
+        let warnRing: SkinColor = "srgb:0.336,0.336,0.336"
+        let warnText: SkinColor = "srgb:0.459,0.459,0.459"
+        let solidGround = PulseThemeFile.classicSolid.look.surface
+        assert((2.755 ... 2.765).contains(passRing.contrast(with: solidGround)), "fixture is ~2.76:1")
+        assert((2.735 ... 2.745).contains(warnRing.contrast(with: solidGround)), "fixture is ~2.74:1")
+        assert((4.38 ... 4.42).contains(warnText.contrast(with: solidGround)), "fixture is ~4.40:1")
+        guard case .success(let ringPass) = ThemeStore.decode(edited(.classicSolid, "accents.codex", passRing.hex)) else {
+            fatalError("2.76:1 ring colour should decode")
+        }
+        assert(ThemeStore.warnings(ringPass) == nil, "2.76:1 ring colour passes: \(String(describing: ThemeStore.warnings(ringPass)))")
+        expectWarned(.classicSolid, "accents.codex", warnRing.hex, mentioning: ["accents.codex", "needs 2.75:1"])
+        expectWarned(.classicSolid, "ink.secondary", warnText.hex, mentioning: ["ink.secondary", "text needs 4.5:1"])
+        var hubFloor = PulseThemeFile.groove
+        hubFloor.look.groove!.faceTop = "#202226"
+        hubFloor.look.groove!.face = "#202226"
+        hubFloor.look.groove!.faceBottom = "#202226"
+        hubFloor.look.groove!.onFace = "srgb:0.412,0.412,0.412"
+        assert((2.88 ... 2.92).contains(hubFloor.look.groove!.onFace.contrast(with: "#202226")), "fixture is ~2.90:1")
+        assert(warning(ThemeStore.file(hubFloor), "hub mark at 2.90:1").contains("a mark on the hub needs 3:1"))
         // Sol's re-review of ad17df2: grey text on a black-to-white slab passes at every stop (4.56:1 on black, 4.61:1
         // on white) and reads at 1:1 where the gradient crosses its own grey
         var grey = PulseThemeFile.groove

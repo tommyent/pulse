@@ -421,8 +421,8 @@ extension PulseThemeFile {
 }
 
 extension PulseSkin {
-    /// Ranges, the rings' geometry and the contrast floor (Fable's: 4.5:1 for text on its slab, 3:1 for a ring's or a
-    /// bar's colour on the floor it lies on, and for marks on a ring's hub).
+    /// Ranges, the rings' geometry and the contrast floor (4.5:1 for text on its slab, 2.75:1 for a ring's or a bar's
+    /// colour on the floor it lies on, and 3:1 for marks on a ring's hub).
     func problems(_ at: String, appearance: ColorScheme, warnings: inout [String]) -> [String] {
         var out: [String] = []
         func range(_ path: String, _ v: Double, _ r: ClosedRange<Double>) {
@@ -485,7 +485,7 @@ extension PulseSkin {
         let floors = groove.map { [("groove.floor", $0.floor), ("groove.barFloor", $0.barFloor)] } ?? [("surface", surface)]
         for (name, c) in colours {
             guard let c else { continue }
-            for (fp, f) in floors { floor("accents.\(name)", c, on: fp, f, 3, "a ring's colour") }
+            for (fp, f) in floors { floor("accents.\(name)", c, on: fp, f, 2.75, "a ring's colour") }
         }
 
         guard let g = groove else { return out }
