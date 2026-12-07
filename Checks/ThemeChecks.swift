@@ -1101,6 +1101,56 @@ enum ThemeChecks {
         guard case .added(let addedID, let addedName, _, _) = otherImport.outcome else { fatalError("an exported theme imports: \(otherImport)") }
         guard case .success(let file) = ThemeFolder.load(other.appending(path: "\(addedID).json")) else { fatalError("and loads") }
         assert(file == .grooveWhite && addedName == "Groove White", "the exported file is the whole theme")
+
+        // Fix A1: a 51st file saved past the 50-theme cap is never reported as added or already imported.
+        let cappedDir = self.folder("capped")
+        defer { try? fm.removeItem(at: cappedDir) }
+        let cappedStore = ThemeStore(folder: cappedDir)
+        settle(cappedStore, cappedStore.writeExamples())
+        for i in 0 ..< 50 {
+            try! guideExample.write(to: cappedDir.appending(path: String(format: "aa-%02d.json", i)))
+        }
+        settle(cappedStore, cappedStore.reload())
+        let extraFile = elsewhere.appending(path: "zz-extra.json")
+        try! Data(String(decoding: guideExample, as: UTF8.self).replacingOccurrences(of: "\"Ember\"", with: "\"ZZ Extra\"").utf8).write(to: extraFile)
+        var capFirst: [ThemeImportItem] = []
+        settle(cappedStore, cappedStore.importThemes([extraFile]) { capFirst = $0 })
+        assert(fm.fileExists(atPath: cappedDir.appending(path: "zz-extra.json").path), "51st file is saved on disk")
+        assert(!cappedStore.themes.contains { $0.id == "zz-extra" }, "51st file is not in published list")
+        assert(capFirst.count == 1 && capFirst[0].outcome == .savedNotListed(id: "zz-extra", name: "ZZ Extra", alreadyInFolder: false, maxThemes: 50),
+               "51st file must not report as added: \(capFirst)")
+        let capBatch = ThemeImportBatch(items: capFirst)
+        assert(capBatch.added.isEmpty && capBatch.existing.isEmpty && capBatch.savedNotListed.count == 1 && capBatch.preferredThemeID(for: .dark) == nil,
+               "51st batch agrees with list: \(capBatch)")
+        assert(cappedStore.notice?.contains("50") == true, "folder limit notice is set")
+        var capSecond: [ThemeImportItem] = []
+        settle(cappedStore, cappedStore.importThemes([extraFile]) { capSecond = $0 })
+        assert(capSecond.count == 1 && capSecond[0].outcome == .savedNotListed(id: "zz-extra", name: "ZZ Extra", alreadyInFolder: true, maxThemes: 50),
+               "re-importing unlisted 51st file must not report as already imported: \(capSecond)")
+        assert(ThemeBrowser.itemLine(capFirst[0]).contains("not listed") && ThemeBrowser.itemLine(capFirst[0]).contains("50"),
+               ThemeBrowser.itemLine(capFirst[0]))
+
+        // Fix A2/A3/A4: a broken file sitting directly in the Themes folder is surfaced with a plain sentence + field.
+        let brokenDir = self.folder("broken-direct")
+        defer { try? fm.removeItem(at: brokenDir) }
+        let brokenStore = ThemeStore(folder: brokenDir)
+        try! Data(#"{"format": 1, "name": "Typo"}"#.utf8).write(to: brokenDir.appending(path: "agent-typo.json"))
+        settle(brokenStore, brokenStore.reload())
+        assert(brokenStore.problems["agent-typo"] != nil, "direct broken file recorded in problems")
+        assert(ThemeBrowser.folderIssuesHeadline(problemCount: brokenStore.problems.count, notice: brokenStore.notice) == "1 file in the Themes folder can't be used")
+        assert(ThemeBrowser.folderIssuesHeadline(problemCount: 0, notice: cappedStore.notice) == "Some files in the Themes folder weren't loaded")
+        let describedMissing = ThemeRejectionSummary.describe(brokenStore.problems["agent-typo"]!)
+        assert(describedMissing.summary == "This file is missing a required theme setting." && describedMissing.detail == "appearance: missing",
+               "plain sentence before exact field: \(describedMissing)")
+
+        // Fix A5: dropped web links and non-.json files are refused with plain sentences before reaching the loader.
+        let webLink = URL(string: "https://example.com/theme")!
+        let notJSON = elsewhere.appending(path: "photo.png")
+        var dropped: [ThemeImportItem] = []
+        settle(brokenStore, brokenStore.importDropped([webLink, notJSON]) { dropped = $0 })
+        assert(dropped.count == 2, "both bad drops reported: \(dropped)")
+        assert(dropped[0].outcome == .failed(reason: "Drop a theme .json file from your Mac — web links can't be imported."), "\(dropped[0])")
+        assert(dropped[1].outcome == .failed(reason: "Pulse themes must be .json files."), "\(dropped[1])")
     }
 
     /// A theme's appearance changed while it's in use: the drawn theme comes from the new list each time, and the

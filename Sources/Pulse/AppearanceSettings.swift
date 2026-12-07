@@ -157,7 +157,7 @@ struct AppearanceSettings: View {
         .overlay { if isDropTarget { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
-            themes.importThemes(urls) { items in
+            themes.importDropped(urls) { items in
                 pendingImport = ThemeImportBatch(items: items)
                 browsesThemes = true
             }
@@ -253,6 +253,7 @@ struct ThemeBrowser: View {
     @State private var importBatch: ThemeImportBatch?
     @State private var actionMessage: String?
     @State private var warningExpanded: Bool
+    @State private var folderIssuesExpanded: Bool
     @State private var showsCreate = false
     @State private var pendingRemoval: PulseTheme?
     @State private var isDropTarget = false
@@ -260,7 +261,8 @@ struct ThemeBrowser: View {
 
     init(slot: ColorScheme, saved: Binding<AppState.Persisted>, themes: ThemeStore,
          initialImport: ThemeImportBatch? = nil, initialSelection: String? = nil,
-         initialWarningExpanded: Bool = false, initialRemovalTarget: PulseTheme? = nil,
+         initialWarningExpanded: Bool = false, initialFolderIssuesExpanded: Bool = false,
+         initialRemovalTarget: PulseTheme? = nil,
          trash: ThemeTrash = .system) {
         self.slot = slot
         self._saved = saved
@@ -272,6 +274,7 @@ struct ThemeBrowser: View {
         _selection = State(initialValue: preferred)
         _importBatch = State(initialValue: initialImport)
         _warningExpanded = State(initialValue: initialWarningExpanded)
+        _folderIssuesExpanded = State(initialValue: initialFolderIssuesExpanded)
         _pendingRemoval = State(initialValue: initialRemovalTarget)
     }
 
@@ -416,7 +419,7 @@ struct ThemeBrowser: View {
         }
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
-            handleImport(urls)
+            handleDrop(urls)
             return true
         } isTargeted: { isDropTarget = $0 }
         .sheet(isPresented: $showsCreate) {
@@ -477,11 +480,20 @@ struct ThemeBrowser: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
+    static func folderIssuesHeadline(problemCount: Int, notice: String?) -> String? {
+        if problemCount > 0 {
+            let files = problemCount == 1 ? "1 file in the Themes folder can't be used" : "\(problemCount) files in the Themes folder can't be used"
+            return notice == nil ? files : "\(files) · folder limit reached"
+        }
+        return notice == nil ? nil : "Some files in the Themes folder weren't loaded"
+    }
+
     @ViewBuilder
     private func feedbackSection(candidate: PulseTheme, fitsSlot: Bool) -> some View {
         let warningText = themes.warnings[candidate.id]
         let problemText = themes.problems[candidate.id]
-        let hasFeedback = !fitsSlot || warningText != nil || problemText != nil || importBatch != nil || actionMessage != nil
+        let folderHeadline = Self.folderIssuesHeadline(problemCount: themes.problems.count, notice: themes.notice)
+        let hasFeedback = !fitsSlot || warningText != nil || problemText != nil || folderHeadline != nil || importBatch != nil || actionMessage != nil
         if hasFeedback {
             let content = VStack(alignment: .leading, spacing: 6) {
                 if !fitsSlot {
@@ -518,12 +530,50 @@ struct ThemeBrowser: View {
                     }
                 }
                 if let problemText {
-                    let first = ThemeWarningSummary.lines(for: problemText).first ?? problemText
-                    ThemeFileWarning(text: "\(candidate.id).json couldn't be reloaded: \(first)")
+                    let described = ThemeRejectionSummary.describe(problemText)
+                    ThemeFileWarning(text: "\(candidate.id).json couldn't be reloaded: \(described.summary)")
                         .font(.caption)
                 }
                 if let batch = importBatch {
                     importBanner(batch)
+                }
+                if let folderHeadline {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button {
+                            folderIssuesExpanded.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: folderIssuesExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.caption.bold()).frame(width: 10).accessibilityHidden(true)
+                                ThemeFileWarning(text: folderHeadline).font(.callout)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Show Themes folder problems: \(folderHeadline)")
+                        .accessibilityValue(folderIssuesExpanded ? "Expanded" : "Collapsed")
+                        if folderIssuesExpanded {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(themes.problems.keys.sorted(), id: \.self) { id in
+                                    let described = ThemeRejectionSummary.describe(themes.problems[id] ?? "")
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("\(id).json — \(described.summary)").font(.caption)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if let detail = described.detail {
+                                            Text(detail).font(.caption2).foregroundStyle(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                                if let notice = themes.notice {
+                                    Text(notice).font(.caption).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 15)
+                        }
+                    }
                 }
                 if let actionMessage {
                     Text(actionMessage).font(.callout).foregroundStyle(.secondary)
@@ -566,13 +616,30 @@ struct ThemeBrowser: View {
             case .existing(let id, _, _, _):
                 Text("Already in your Themes folder — selected \(id).json.")
                     .font(.callout).foregroundStyle(.secondary)
+            case .savedNotListed(let id, let name, let alreadyInFolder, let maxThemes):
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(alreadyInFolder
+                         ? "\(id).json is in your Themes folder, but Pulse shows at most \(maxThemes) imported themes"
+                         : "\(name) was saved as \(id).json, but Pulse shows at most \(maxThemes) imported themes")
+                        .font(.callout.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Remove an unused imported theme or choose More › Open Themes Folder to make room.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             case .failed(let reason):
+                let described = ThemeRejectionSummary.describe(reason)
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(only.fileName) couldn't be imported").font(.callout.weight(.medium))
-                        Text(ThemeWarningSummary.lines(for: reason).first ?? reason)
+                        Text(described.summary)
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let detail = described.detail {
+                            Text(detail)
+                                .font(.caption2).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer()
                     Button("Choose Another…", action: importPanel).controlSize(.small)
@@ -587,9 +654,15 @@ struct ThemeBrowser: View {
             return "\(item.fileName): added \(name) as \(id).json"
         case .existing(let id, let name, _, _):
             return "\(item.fileName): already imported (\(name), \(id).json)"
+        case .savedNotListed(let id, let name, let alreadyInFolder, let maxThemes):
+            let whereText = alreadyInFolder ? "already in Themes folder as \(id).json" : "saved \(name) as \(id).json"
+            return "\(item.fileName): \(whereText), but not listed (Pulse shows at most \(maxThemes) imported themes)"
         case .failed(let reason):
-            let first = ThemeWarningSummary.lines(for: reason).first ?? reason
-            return "\(item.fileName): couldn't be imported — \(first)"
+            let described = ThemeRejectionSummary.describe(reason)
+            if let detail = described.detail {
+                return "\(item.fileName): \(described.summary) (\(detail))"
+            }
+            return "\(item.fileName): \(described.summary)"
         }
     }
 
@@ -615,6 +688,16 @@ struct ThemeBrowser: View {
         }
     }
 
+    private func handleDrop(_ urls: [URL]) {
+        actionMessage = nil
+        themes.importDropped(urls) { items in
+            let batch = ThemeImportBatch(items: items)
+            importBatch = batch
+            if let target = batch.preferredThemeID(for: slot) {
+                selection = target
+            }
+        }
+    }
     private func applyTheme(_ theme: PulseTheme, to targetSlot: ColorScheme) {
         if targetSlot == .light { saved.themeChoice.light = theme.id } else { saved.themeChoice.dark = theme.id }
         if ThemeStore.classicIDs.contains(theme.id) { saved.themeChoice.classic = theme.id }

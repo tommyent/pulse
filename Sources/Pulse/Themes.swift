@@ -33,6 +33,8 @@ struct ThemeImportItem: Equatable, Sendable, Identifiable {
     enum Outcome: Equatable, Sendable {
         case added(id: String, name: String, appearance: ThemeSlot, warnings: [String])
         case existing(id: String, name: String, appearance: ThemeSlot, warnings: [String])
+        /// The file is on disk in the Themes folder, but wasn't loaded into the published list (past the 50-file cap).
+        case savedNotListed(id: String, name: String, alreadyInFolder: Bool, maxThemes: Int)
         case failed(reason: String)
     }
 
@@ -48,13 +50,13 @@ struct ThemeImportItem: Equatable, Sendable, Identifiable {
     var themeID: String? {
         switch outcome {
         case .added(let id, _, _, _), .existing(let id, _, _, _): id
-        case .failed: nil
+        case .savedNotListed, .failed: nil
         }
     }
 
     var themeName: String? {
         switch outcome {
-        case .added(_, let name, _, _), .existing(_, let name, _, _): name
+        case .added(_, let name, _, _), .existing(_, let name, _, _), .savedNotListed(_, let name, _, _): name
         case .failed: nil
         }
     }
@@ -62,7 +64,7 @@ struct ThemeImportItem: Equatable, Sendable, Identifiable {
     var appearance: ThemeSlot? {
         switch outcome {
         case .added(_, _, let slot, _), .existing(_, _, let slot, _): slot
-        case .failed: nil
+        case .savedNotListed, .failed: nil
         }
     }
 
@@ -73,6 +75,11 @@ struct ThemeImportItem: Equatable, Sendable, Identifiable {
 
     var isExisting: Bool {
         if case .existing = outcome { return true }
+        return false
+    }
+
+    var isSavedNotListed: Bool {
+        if case .savedNotListed = outcome { return true }
         return false
     }
 
@@ -92,6 +99,7 @@ struct ThemeImportBatch: Equatable, Sendable {
 
     var added: [ThemeImportItem] { items.filter(\.isAdded) }
     var existing: [ThemeImportItem] { items.filter(\.isExisting) }
+    var savedNotListed: [ThemeImportItem] { items.filter(\.isSavedNotListed) }
     var failed: [ThemeImportItem] { items.filter { $0.failureReason != nil } }
 
     /// Headline for multi-file batches, e.g. "1 theme added · 1 file couldn't be imported".
@@ -100,6 +108,7 @@ struct ThemeImportBatch: Equatable, Sendable {
         var parts: [String] = []
         if !added.isEmpty { parts.append("\(added.count) \(added.count == 1 ? "theme" : "themes") added") }
         if !existing.isEmpty { parts.append("\(existing.count) already imported") }
+        if !savedNotListed.isEmpty { parts.append("\(savedNotListed.count) saved but over the \(ThemeStore.maxThemes)-theme limit") }
         if !failed.isEmpty { parts.append("\(failed.count) \(failed.count == 1 ? "file" : "files") couldn't be imported") }
         return parts.joined(separator: " · ")
     }
@@ -110,6 +119,51 @@ struct ThemeImportBatch: Equatable, Sendable {
         if let match = existing.first(where: { $0.appearance?.fits(slot) == true })?.themeID { return match }
         if let match = added.first?.themeID { return match }
         return existing.first?.themeID
+    }
+}
+
+/// Plain-language summary for a rejected theme file or folder problem, with the exact field detail after it.
+enum ThemeRejectionSummary {
+    static func describe(_ rawReason: String) -> (summary: String, detail: String?) {
+        let first = ThemeWarningSummary.lines(for: rawReason).first ?? rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !first.isEmpty else { return ("This file isn't a valid Pulse theme.", nil) }
+        if first.hasPrefix("Drop a theme") || first.hasPrefix("Pulse themes must be") {
+            return (first, nil)
+        }
+        if first.contains("is Pulse's own") {
+            return ("Built-in example files can't be edited directly.", first)
+        }
+        if first.contains("made for a newer Pulse") {
+            return ("This theme was made for a newer version of Pulse.", first)
+        }
+        if first.contains("over 64 KB") || first.contains("at most 64 KB") {
+            return ("This file is too large for a Pulse theme (64 KB max).", nil)
+        }
+        if first.hasPrefix("not JSON:") {
+            return ("This file isn't valid JSON.", first)
+        }
+        if first.contains("one JSON object") {
+            return ("This file isn't a Pulse theme.", first)
+        }
+        if first.contains("it's a link") || first.contains("it's a folder") || first.contains("not a regular file") {
+            return ("Only regular theme files can be imported.", first)
+        }
+        if first.contains("isn't there") || first.contains("went away") {
+            return ("The file couldn't be found.", first)
+        }
+        if first.contains("can't be read:") {
+            return ("Pulse couldn't read this file.", first)
+        }
+        if first.contains("not a key Pulse knows") {
+            return ("This file has a setting Pulse doesn't recognise.", first)
+        }
+        if first.contains(": missing") {
+            return ("This file is missing a required theme setting.", first)
+        }
+        if first.contains("should be ") || first.contains("is outside ") || first.contains("flat theme (no groove) is dark only") || first.contains("for a flat theme only") {
+            return ("A setting in this theme file isn't valid.", first)
+        }
+        return ("This file isn't a valid Pulse theme.", first)
     }
 }
 
@@ -267,15 +321,65 @@ extension PulseThemeFile {
         run { folder, cache in (ThemeFolder.scan(folder, cache: cache), ()) }
     }
 
+    /// Checks a URL dropped onto Settings before it reaches the theme loader: only local `.json` files pass.
+    nonisolated static func validateDroppedURL(_ url: URL) -> ThemeImportItem? {
+        guard url.isFileURL else {
+            return ThemeImportItem(fileName: url.absoluteString,
+                                   outcome: .failed(reason: "Drop a theme .json file from your Mac — web links can't be imported."))
+        }
+        guard url.pathExtension.lowercased() == "json" else {
+            return ThemeImportItem(fileName: url.lastPathComponent,
+                                   outcome: .failed(reason: "Pulse themes must be .json files."))
+        }
+        return nil
+    }
+
+    /// Reconciles raw import outcomes against the published folder scan so a file saved past the 50-theme cap is never
+    /// reported as added or already imported.
+    nonisolated static func reconcile(_ items: [ThemeImportItem], with scan: ThemeFolder.Scan) -> [ThemeImportItem] {
+        let listed = Set(scan.found.map(\.id))
+        return items.map { item in
+            switch item.outcome {
+            case .added(let id, let name, _, _) where !listed.contains(id):
+                return ThemeImportItem(fileName: item.fileName,
+                                       outcome: .savedNotListed(id: id, name: name, alreadyInFolder: false, maxThemes: maxThemes))
+            case .existing(let id, let name, _, _) where !listed.contains(id):
+                return ThemeImportItem(fileName: item.fileName,
+                                       outcome: .savedNotListed(id: id, name: name, alreadyInFolder: true, maxThemes: maxThemes))
+            default:
+                return item
+            }
+        }
+    }
+
     /// Imports one or more theme files in one pass, rescans and publishes the new list, then calls `done` on the main
-    /// actor with each file's outcome.
+    /// actor with each file's reconciled outcome.
     @discardableResult func importThemes(_ sources: [URL], done: @escaping @MainActor ([ThemeImportItem]) -> Void = { _ in }) -> Int {
         run({ folder, cache in
-            let items = sources.map { ThemeFolder.importTheme($0, into: folder) }
-            return (ThemeFolder.scan(folder, cache: cache), items)
+            let raw = sources.map { ThemeFolder.importTheme($0, into: folder) }
+            let scan = ThemeFolder.scan(folder, cache: cache)
+            return (scan, Self.reconcile(raw, with: scan))
         }, after: done)
     }
 
+    /// Imports URLs dropped onto Settings: rejects non-file URLs and non-`.json` files before they reach the loader.
+    @discardableResult func importDropped(_ sources: [URL], done: @escaping @MainActor ([ThemeImportItem]) -> Void = { _ in }) -> Int {
+        run({ folder, cache in
+            var raw: [ThemeImportItem] = []
+            var touchedFolder = false
+            for url in sources {
+                if let rejected = Self.validateDroppedURL(url) {
+                    raw.append(rejected)
+                } else {
+                    touchedFolder = true
+                    raw.append(ThemeFolder.importTheme(url, into: folder))
+                }
+            }
+            guard touchedFolder else { return (nil, raw) }
+            let scan = ThemeFolder.scan(folder, cache: cache)
+            return (scan, Self.reconcile(raw, with: scan))
+        }, after: done)
+    }
     /// Moves an imported theme file to Trash, rescans and publishes the updated list, then calls `done`.
     @discardableResult func trashTheme(id: String,
                                        trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
