@@ -1,9 +1,9 @@
 #!/bin/zsh
-# Classic (Solid and Glass) draws byte for byte as it did before skins: ClassicRender.swift's fixture, rendered with the sources at
-# BASE (the last commit before skins) and with today's, must give identical RGBA bytes at 1x and 2x. Classic's colours changed
-# since, on purpose (0.5.0: surface, track, gloss, Codex and Antigravity), so BASE gets ClassicColours.patch first: the same
-# colours in the code before skins. A later colour change goes into that patch too. So did the usage bar, once Classic
-# stopped drawing it with a native ProgressView (grey in a window that isn't key): BASE draws today's capsule.
+# Gloss and Glass (ids classic-solid and classic-glass) draw byte for byte as they did before skins: ClassicRender.swift's
+# fixture, rendered with the sources at BASE (the last commit before skins) and with today's, must give identical RGBA bytes
+# at 1x and 2x. Their colours changed since, on purpose (0.5.0: surface, track, gloss, Codex and Antigravity), so BASE gets
+# ClassicColours.patch first: the same colours in the code before skins. A later colour change goes into that patch too. So
+# did the usage bar, once flat themes stopped drawing it with a native ProgressView (grey in a window that isn't key): BASE draws today's capsule.
 # Usage: Checks/ClassicRenderChecks.sh [base-revision]. Needs the repository's history.
 set -euo pipefail
 cd "$(dirname "$0")/.."

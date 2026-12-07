@@ -13,7 +13,7 @@ struct PulseTheme: Equatable, Identifiable {
 /// Settings › Appearance: when Pulse is light or dark, and the theme for each.
 enum AppearanceMode: String, Codable, CaseIterable { case auto, light, dark }
 
-/// What the person chose: the mode, a light theme and a dark theme by id, and their Classic (Glass or Solid), which
+/// What the person chose: the mode, a light theme and a dark theme by id, and their fallback (Glass or Gloss), which
 /// draws in a slot whose theme Pulse doesn't have or that doesn't fit it.
 struct ThemeChoice: Equatable {
     var mode: AppearanceMode = .auto
@@ -36,7 +36,7 @@ extension PulseThemeFile {
 
 /// Pulse's themes: the built-ins, always there, and one JSON file per theme in Application Support/Pulse/Themes,
 /// re-read when the folder changes. A file that fails a check never draws: Pulse keeps its last good version (or
-/// Classic) and writes why to `<name>.error` beside it, removed once the file is fixed. The built-ins and the guide
+/// Glass or Gloss) and writes why to `<name>.error` beside it, removed once the file is fixed. The built-ins and the guide
 /// are written into the folder at each launch as examples; files with a built-in's name are Pulse's and never read.
 /// Every file is read and written on one background queue (`ThemeFolder`); the results are published on the main actor.
 @MainActor final class ThemeStore: ObservableObject {
@@ -70,7 +70,7 @@ extension PulseThemeFile {
     /// The mode in effect: the system's in Auto, else the one pinned.
     func mode(_ c: ThemeChoice) -> ColorScheme { c.mode == .auto ? systemScheme : c.mode == .light ? .light : .dark }
 
-    /// What a slot draws: its chosen theme if Pulse has it and it fits the slot, else the person's Classic.
+    /// What a slot draws: its chosen theme if Pulse has it and it fits the slot, else the person's fallback (Glass or Gloss).
     func theme(for slot: ColorScheme, in c: ThemeChoice) -> PulseTheme {
         let id = slot == .light ? c.light : c.dark
         if let chosen = themes.first(where: { $0.id == id }), chosen.file.appearance.fits(slot) { return chosen }
@@ -414,7 +414,7 @@ extension PulseThemeFile {
         text("author", author, max: 80)
         text("description", description, max: 300, lines: true)
         if look.groove == nil, !allowsFlatLight, scheme == .light {
-            out.append("appearance: a flat theme (no groove) uses Classic's drawing, which is dark only; give it a dark surface, or groove")
+            out.append("appearance: a flat theme (no groove) is dark only; give it a dark surface, or groove")
         }
         if look.glass != nil, look.groove != nil { out.append("glass: for a flat theme only; a theme with groove draws its own slab") }
         if look.gloss != nil, look.groove != nil { out.append("gloss: for a flat theme only; a theme with groove draws its own slab") }

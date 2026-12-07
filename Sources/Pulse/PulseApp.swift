@@ -87,7 +87,7 @@ struct PulseApp: App {
         }
         .menuBarExtraStyle(.window)
         // The panel's window follows its content both ways. Left to itself it only grows: rows that got shorter (a Groove
-        // theme to Classic, a finish, an account turned off) left the panel floating in a window as tall as before.
+        // theme to Gloss, a finish, an account turned off) left the panel floating in a window as tall as before.
         .windowResizability(.contentSize)
 
         Settings {

@@ -17,7 +17,7 @@ extension Color {
 extension AccountID {
     /// Display P3, not sRGB: the same hues as before, deep enough to hold their own next to
     /// macOS's P3 system colours on wide-gamut displays (sRGB screens clip them to their nearest).
-    /// Classic's colour: the voice tint and the chat use it; rings and bars take their skin's (`PulseSkin.accent`).
+    /// Default colour: the voice tint and the chat use it; rings and bars take their skin's (`PulseSkin.accent`).
     var accent: Color { PulseSkin.classic.accent(self) }
     /// A later pool of models on one account (Antigravity's Claude and GPT) has its own colour, so its ring can't pass for the first.
     func accent(pool: Int) -> Color { PulseSkin.classic.accent(self, pool: pool) }
@@ -48,7 +48,7 @@ struct PulseThemeFile: Codable, Equatable {
     var look: PulseSkin
 
     /// The appearance Pulse's windows take with this theme: its own for a light or dark one; for "any", the one its
-    /// surface reads as (Classic: dark, as Pulse always was).
+    /// surface reads as (Glass, Gloss and Flat: dark, as Pulse always was).
     var scheme: ColorScheme {
         switch appearance {
         case .light: .light
@@ -80,9 +80,9 @@ struct PulseThemeFile: Codable, Equatable {
         try look.encode(to: encoder)
     }
 
-    static let classicGlass = PulseThemeFile(name: "Classic Glass", description: "Pulse's own look, on untinted dark Liquid Glass.",
+    static let classicGlass = PulseThemeFile(name: "Glass", description: "Pulse's own look, on untinted dark Liquid Glass.",
                                              appearance: .any, look: .classicGlass)
-    static let classicSolid = PulseThemeFile(name: "Classic Solid", description: "Pulse's own look, on an opaque dark surface.",
+    static let classicSolid = PulseThemeFile(name: "Gloss", description: "Pulse's own look, on an opaque dark surface.",
                                              appearance: .any, look: .classic)
     static let flat = PulseThemeFile(name: "Flat", description: "One flat dark gray surface with white headings, after Pulse on Windows.",
                                      appearance: .any, look: .flat)
@@ -100,14 +100,14 @@ struct PulseThemeFile: Codable, Equatable {
 /// One appearance's half of a skin: what the views read from the environment. Views hold no colour or shadow of their own.
 struct PulseSkin: Codable, Equatable {
     var accents: Accents
-    var surface: SkinColor   // a flat panel (Classic's Solid)
-    var track: SkinColor     // an empty ring's track (Classic)
+    var surface: SkinColor   // a flat panel (Gloss, Flat)
+    var track: SkinColor     // an empty ring's track (flat themes)
     var ink: Ink
     var stale: Double        // opacity of a ring and number from an earlier refresh
-    var glass: Bool? = nil   // a flat look's panels: untinted dark Liquid Glass instead of `surface` (Classic Glass)
+    var glass: Bool? = nil   // a flat look's panels: untinted dark Liquid Glass instead of `surface` (Glass)
     var gloss: Bool? = nil   // nil or true: top-left gloss on a flat look; false: no gloss (Flat)
     var border: SkinColor? = nil   // nil: lit rim on a flat look; set: even 1 pt edge in this colour (Flat)
-    var groove: Groove?      // nil = flat: Classic's surface, tracks and text
+    var groove: Groove?      // nil = flat: Glass/Gloss/Flat surface, tracks and text
 
     struct Accents: Codable, Equatable {
         var claude, codex, grok, antigravity: SkinColor
@@ -132,7 +132,7 @@ struct PulseSkin: Codable, Equatable {
         }
     }
     var battery: Color { accents.battery?.color ?? .green }
-    /// The break screen's ground. Its words are white (BreakViews), so a light theme's break lies on Classic's dark
+    /// The break screen's ground. Its words are white (BreakViews), so a light theme's break lies on Gloss's dark
     /// instead: Glass's veil keeps any surface dark, a light surface or slab doesn't.
     var breakGround: PulseSkin { glass != true && (groove?.slab ?? surface).luminance > 0.18 ? .classic : self }
     var primary: Color { ink.primary?.color ?? .primary }
@@ -140,7 +140,7 @@ struct PulseSkin: Codable, Equatable {
     var alert: Color { ink.alert?.color ?? .red }
 
     /// Increase Contrast: black or white ink, whichever stands further from the slab (and from the hub, for marks on
-    /// it), no shade over the rings' colour, and Classic's full colours where the rings' floor is dark (on a light
+    /// it), no shade over the rings' colour, and Pulse's full colours where the rings' floor is dark (on a light
     /// floor those would read worse than the theme's own, which are already deepened for it).
     func increasedContrast() -> PulseSkin {
         guard var g = groove else { return self }
@@ -157,7 +157,7 @@ struct PulseSkin: Codable, Equatable {
     }
 
     static let classic = PulseSkin(
-        // exact components (hex only for whole 255ths): Classic draws exactly as the code before skins does with these colours
+        // exact components (hex only for whole 255ths): Gloss draws exactly as the code before skins does with these colours
         accents: Accents(claude: "p3:1,0.40,0.16", codex: "p3:0.08,0.32,1", grok: "p3:1,0.72,0.10",
                          antigravity: "p3:0.46,0.16,0.98",   // indigo, not green: the battery's ring is
                          antigravity2: "p3:0.20,0.80,0.95"),   // aqua: clear of Codex's blue and the battery's green
@@ -169,7 +169,7 @@ struct PulseSkin: Codable, Equatable {
         stale: 0.5,
         groove: nil)
 
-    /// Classic on untinted dark Liquid Glass.
+    /// Glass: Pulse's own look on untinted dark Liquid Glass.
     static let classicGlass: PulseSkin = { var s = classic; s.glass = true; return s }()
 
     /// Flat dark gray surface with white headings, after Pulse on Windows.
@@ -472,12 +472,12 @@ enum Grain {
 // MARK: - text and icons
 
 extension View {
-    /// Groove's embossed text: a lit edge above and two shadows below, in ems of `size`. Nothing in Classic.
+    /// Groove's embossed text: a lit edge above and two shadows below, in ems of `size`. Nothing in flat themes.
     func embossed(_ skin: PulseSkin, size: CGFloat) -> some View {
         modifier(SkinShadows(shadows: skin.groove?.type ?? [], scale: size))
     }
 
-    /// Groove's raised icons and logos: a lit edge and two cast shadows, in points. Nothing in Classic.
+    /// Groove's raised icons and logos: a lit edge and two cast shadows, in points. Nothing in flat themes.
     func raised(_ skin: PulseSkin) -> some View {
         modifier(SkinShadows(shadows: skin.groove?.glyph ?? [], scale: 1))
     }
@@ -599,7 +599,7 @@ struct GrooveRing<Mark: View>: View {
                 mark.tag(0)
             }
         }
-        // 20% of room around the ring: the channel reaches past the ring's frame, as Classic's stroke does
+        // 20% of room around the ring: the channel reaches past the ring's frame, as a flat theme's stroke does
         .frame(width: size * 1.2, height: size * 1.2)
         .frame(width: size, height: size)
         .allowsHitTesting(false)
@@ -706,7 +706,7 @@ struct GrooveBar: View {
             .frame(height: groove.barSlot)
             .overlay(alignment: .leading) {
                 GeometryReader { geo in
-                    // nothing at 0, as Classic's bar; any use at all shows at least a dot
+                    // nothing at 0, as a flat theme's bar; any use at all shows at least a dot
                     if value > 0 {
                         RoundedRectangle(cornerRadius: max(0, groove.barRadius - 2))
                             .fill(colour.skinShadows(inner: groove.fillInner, drop: [groove.fillDrop]))

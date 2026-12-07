@@ -105,7 +105,7 @@ struct AgentsRing: View, Animatable {
             .opacity(i < shown.colour ? 1 : 0.6)
     }
 
-    /// An agent's disc: raised off the slab in Groove; in Classic a grey disc with a light rim over the icon and a dark
+    /// An agent's disc: raised off the slab in Groove; in flat themes a grey disc with a light rim over the icon and a dark
     /// edge, so overlapping discs read apart.
     private struct AgentDisc: ViewModifier {
         let groove: PulseSkin.Groove?

@@ -202,7 +202,7 @@ struct PercentText: View {
     }
 }
 
-/// A ring's badge in its frame's corner: the near-limit mark, the paused mic, the agents ring's tick. Flat in Classic,
+/// A ring's badge in its frame's corner: the near-limit mark, the paused mic, the agents ring's tick. Flat in flat themes,
 /// a raised disc in Groove.
 struct RingBadge: View {
     @Environment(\.pulseSkin) private var skin
@@ -452,7 +452,7 @@ struct WindowRow: View {
                 if let groove = skin.groove {
                     GrooveBar(groove: groove, value: value,
                               colour: alert ? skin.alert : dim ? tint.pulseMix(with: groove.secondBarGround.color, by: 0.5) : tint)
-                        .accessibilityRepresentation { ProgressView(value: value, total: 100) }   // as Classic's bar reads
+                        .accessibilityRepresentation { ProgressView(value: value, total: 100) }   // as a flat theme's bar reads
                 } else {
                     // Drawn, never a native ProgressView: that one is grey in a window that isn't key, and Pulse's panels rarely are.
                     GeometryReader { geometry in

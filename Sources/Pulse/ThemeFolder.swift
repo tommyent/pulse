@@ -174,7 +174,7 @@ enum ThemeFolder {
         if listing.more { notes.append("The Themes folder has more than \(maxEntries) entries; Pulse looked at the first \(maxEntries) it was given.") }
         if !skipped.isEmpty {
             let named = skipped.prefix(3).map { "\($0).json" }.joined(separator: ", ")
-            notes.append("Pulse reads at most \(ThemeStore.maxThemes) theme files, in order of name; \(skipped.count) more aren't read (\(named)\(skipped.count > 3 ? ", …" : "")), and one of those chosen in Settings draws Classic.")
+            notes.append("Pulse reads at most \(ThemeStore.maxThemes) theme files, in order of name; \(skipped.count) more aren't read (\(named)\(skipped.count > 3 ? ", …" : "")), and one of those chosen in Settings draws Glass or Gloss.")
         }
         scan.notice = notes.isEmpty ? nil : notes.joined(separator: " ")
 
@@ -189,7 +189,7 @@ enum ThemeFolder {
         for id in scan.issues.keys.sorted(by: { (builtIns.contains($0) ? 0 : 1, $0) < (builtIns.contains($1) ? 0 : 1, $1) }).prefix(maxProblems) {
             let url = folder.appending(path: "\(id).error")
             let builtIn = PulseThemeFile.builtIn.first { $0.id == id }?.file.name
-            let shown = builtIn.map { "its own \($0)" } ?? (cache.lastGood[id] == nil ? "Classic" : "its last good version")
+            let shown = builtIn.map { "its own \($0)" } ?? (cache.lastGood[id] == nil ? "Glass or Gloss" : "its last good version")
             let data = Data("\(errorHeader(id)), so Pulse draws \(shown) instead. Fix it and Pulse reads it again by itself; \(ThemeStore.guideName) here describes every key.\n\n\(scan.issues[id]!)\n".utf8)
                 .prefix(maxDiagnosticBytes)
             if differs(url, from: data) { writeDiagnostic(data, to: url) }

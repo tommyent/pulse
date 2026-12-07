@@ -46,7 +46,7 @@ the light or the dark theme as one file to share.
 
 | File | What it is |
 |---|---|
-| `classic-glass.json`, `classic-solid.json`, `flat.json`, `groove.json`, `groove-white.json`, `groove-black.json` | Pulse's own themes, as examples to copy. They are built into Pulse and always there; these copies are rewritten at each launch, and edits to them never apply (an edited copy is first moved beside it as `<name>.json.replaced-<time>`; if it can't be moved, it stays as it is and its `.error` says why). Copy one under a new name to make your own. |
+| `classic-glass.json`, `classic-solid.json`, `flat.json`, `groove.json`, `groove-white.json`, `groove-black.json` | Pulse's own themes (Glass, Gloss, Flat and Groove), as examples to copy. They are built into Pulse and always there; these copies are rewritten at each launch, and edits to them never apply (an edited copy is first moved beside it as `<name>.json.replaced-<time>`; if it can't be moved, it stays as it is and its `.error` says why). Copy one under a new name to make your own. |
 | `glacier.json`, `orchard.json`, `matcha-washi.json`, `linen.json`, `abyss.json`, `forest-canopy.json`, `velvet.json`, `synthwave-chrome.json`, `espresso-brass.json`, `newsprint.json` | picks from Pulse's theme collection, built in the same way: always there, rewritten at each launch, never read back. Copy one under a new name to change it. |
 | `<name>.json` | a theme. `<name>` is its id: what Pulse saves as the chosen theme. Rename the file and it is a different theme. |
 | `<name>.error` | written by Pulse when `<name>.json` can't be used: every problem, with the key it is in. Removed once the file is fixed or gone. **Check for it after every edit.** |
@@ -54,17 +54,17 @@ the light or the dark theme as one file to share.
 
 Limits: a theme is a regular file (a link, a pipe or a folder is refused) of
 at most 64 KB. Pulse reads at most 50 theme files, in order of name; one past
-that isn't read, draws Classic if chosen, and Settings says so once for them
+that isn't read, draws Glass or Gloss if chosen, and Settings says so once for them
 all. Pulse marks each `.error` file it writes (an extended attribute) and
 removes or rewrites only those: any other `.error` entry is left alone,
 whatever it says. In one pass it writes `.error` files for at most 10 theme
 files (Settings lists every problem), each at most 8 KB.
 
 **A file that fails any check never draws.** Pulse keeps showing the last
-good version of that theme from this run (or the person's Classic, if it had
+good version of that theme from this run (or your fallback theme, Glass or Gloss, if it had
 none) and writes the reasons to `<name>.error`. Settings marks the theme with
 ⚠︎ and shows the first problem. A theme chosen for a menu it doesn't belong in,
-or one Pulse doesn't have, draws the person's Classic (Glass or Solid) there.
+or one Pulse doesn't have, draws your fallback theme (Glass or Gloss) there.
 
 ## The format
 
@@ -87,8 +87,8 @@ One theme is one look, in one JSON object:
   under Dark theme, and `"any"` under both, drawing the same in either mode.
   Pulse's windows take the theme's appearance (system controls, menus): light
   for a light theme, dark for a dark one, and for "any" the one its surface
-  reads as (Classic: dark).
-- **A flat theme** (no `groove`) uses Classic's drawing, which is dark only:
+  reads as (Glass, Gloss and Flat: dark).
+- **A flat theme** (no `groove`) is dark only:
   its appearance is "dark", or "any" with a dark surface.
 
 Every key below is required unless it says optional. Keys Pulse doesn't know
@@ -122,7 +122,7 @@ Set a wallpaper and choose Liquid, Glass or Frosted under **Settings → Appeara
 | `accents.battery` | colour, optional | the battery ring at a normal charge; left out: the system's green. Low and critical stay the system's yellow and red |
 | `accents.breakBar` | colour, optional | the break countdown's ring, for the default break colour |
 | `surface` | colour | a flat theme's rail, cards and popover; unused by a Groove theme, whose panels draw `groove.slab` (set it to the slab's colour) |
-| `glass` | true, optional | a flat theme's panels on untinted dark Liquid Glass instead of `surface` (Classic Glass); flat themes only |
+| `glass` | true, optional | a flat theme's panels on untinted dark Liquid Glass instead of `surface` (the Glass theme); flat themes only |
 | `gloss` | false, optional | set to `false` to drop the top-left gloss highlight on a flat theme (Flat); flat themes only |
 | `border` | colour, optional | a flat theme's even 1 pt edge in one colour instead of the lit rim (Flat); flat themes only |
 | `track` | colour | a flat theme's empty ring track |
@@ -130,7 +130,7 @@ Set a wallpaper and choose Liquid, Glass or Frosted under **Settings → Appeara
 | `ink.secondary` | colour | captions |
 | `ink.alert` | colour, optional | text near a limit, a critical battery; left out: the system's red |
 | `stale` | 0 to 1 | the opacity of a ring and number from an earlier refresh |
-| `groove` | object, optional | the sculpted look (next section). Left out: the flat look, Classic's drawing with these colours |
+| `groove` | object, optional | the sculpted look (next section). Left out: a flat theme with these colours |
 
 ### `groove`: the sculpted look
 
@@ -210,7 +210,7 @@ darker) until the warning goes, as Groove White does (Grok's amber becomes
 `#986300`).
 
 Increase Contrast (System Settings › Accessibility › Display) makes Pulse
-draw ink black or white, drop the wall's shadow, and use Classic's full
+draw ink black or white, drop the wall's shadow, and use Pulse's full
 colours on a dark floor; a theme needs nothing for it.
 
 ## Worked examples
@@ -226,7 +226,7 @@ Settings).
   "format": 1,
   "name": "Ember",
   "author": "Your name",
-  "description": "Classic's drawing on a warm dark brown.",
+  "description": "A glossy dark brown flat theme.",
   "appearance": "dark",
   "accents": {
     "claude": "#FF7A45",

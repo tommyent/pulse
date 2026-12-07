@@ -6,7 +6,7 @@ import os
 private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "glass")
 
 // At the Default finish each theme draws as its file says. Other finishes put wallpaper under glass and choose ink
-// for the picture's brightness. Classic Solid always draws its own surface.
+// for the picture's brightness. Gloss always draws its own surface.
 
 /// Settings › Appearance › Finish, from clear glass to regular glass with a frosted veil.
 enum GlassLevel: String, Codable, CaseIterable {

@@ -129,7 +129,7 @@ struct AppearanceSettings: View {
                         }
                         .accessibilityElement(children: .combine)
                         if theme.id == "classic-solid" {
-                            Text("Classic Solid is opaque. Choose another theme to use a wallpaper.").font(.caption).foregroundStyle(.secondary)
+                            Text("Gloss is opaque. Choose another theme to use a wallpaper.").font(.caption).foregroundStyle(.secondary)
                         } else {
                             Picker("Finish for both looks", selection: $saved.glassLevel) {
                                 Text("Default").tag(GlassLevel?.none)
@@ -333,7 +333,7 @@ private struct LookPreview: View {
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Rail and usage card preview")
-        .accessibilityValue(theme.file.name + ", " + (saved.glass(for: theme, slot: slot)?.level.name ?? "theme default"))
+        .accessibilityValue("Theme \(theme.file.name), Finish \(saved.glass(for: theme, slot: slot)?.level.name ?? "theme default")")
     }
 }
 

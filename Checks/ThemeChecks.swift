@@ -34,7 +34,7 @@ enum ThemeChecks {
         checkBarColours()
         checkHiddenLabels()
         checkFlatGlossAndEdge()
-        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Classic identical in both modes, the agent prompt, every theme's bars in the provider's colour and red when nearly spent at every finish, no backing behind a hidden label")
+        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Glass and Gloss identical in both modes, the agent prompt, every theme's bars in the provider's colour and red when nearly spent at every finish, no backing behind a hidden label, Flat gloss and edge")
     }
 
     /// Settings' Copy Agent Prompt: the guide's whole path in quotes (spaces and all), the name when there is one.
@@ -98,7 +98,7 @@ enum ThemeChecks {
     }
 
     /// Every built-in and collection theme, in each mode it fits, at Default, Liquid, Glass and Frosted: each
-    /// provider's usage bar is drawn in that provider's colour, and a nearly spent one in red (pulse-a4i: Classic's
+    /// provider's usage bar is drawn in that provider's colour, and a nearly spent one in red (pulse-a4i: flat themes'
     /// were grey in the rail's card). The real cards, drawn empty and used: the bar is what the fuller card adds.
     /// The colour expected comes from the theme's own fields, never through the lookup the card draws with.
     @MainActor static func checkBarColours() {
@@ -441,10 +441,11 @@ enum ThemeChecks {
         assert(text.contains(##""wall" : [4.4, 4.4, 3.2, "#000000", 0.8]"##), "a shadow is written on one line")
         assert(text.contains(#""format" : 1"#) && text.contains(#""name" : "Groove""#) && text.contains(#""appearance" : "dark""#), text.prefix(300).description)
         assert(!text.contains(#""light""#) && !text.contains(#""dark" : {"#), "one look per file, no halves")
-        assert(String(decoding: ThemeStore.file(.classicGlass), as: UTF8.self).contains(#""glass" : true"#), "Classic Glass is Classic with the glass flag")
+        assert(String(decoding: ThemeStore.file(.classicGlass), as: UTF8.self).contains(#""glass" : true"#), "Glass is Gloss with the glass flag")
+        assert(PulseThemeFile.classicGlass.name == "Glass" && PulseThemeFile.classicSolid.name == "Gloss" && PulseThemeFile.flat.name == "Flat")
         let glass = PulseThemeFile.classicGlass.look, solid = PulseThemeFile.classicSolid.look
-        assert(glass.material == .glass && solid.material == .solid && { var g = glass; g.glass = nil; return g }() == solid, "Glass and Solid differ in the flag only")
-        assert(PulseThemeFile.classicGlass.scheme == .dark && PulseThemeFile.classicSolid.scheme == .dark, "Classic draws dark, as always")
+        assert(glass.material == .glass && solid.material == .solid && { var g = glass; g.glass = nil; return g }() == solid, "Glass and Gloss differ in the flag only")
+        assert(PulseThemeFile.classicGlass.scheme == .dark && PulseThemeFile.classicSolid.scheme == .dark, "Glass and Gloss draw dark, as always")
         assert(PulseThemeFile.grooveWhite.scheme == .light && PulseThemeFile.grooveBlack.scheme == .light && PulseThemeFile.groove.scheme == .dark)
         assert(PulseThemeFile.flat.scheme == .dark && PulseThemeFile.flat.appearance == .any && PulseThemeFile.flat.look == .flat)
         assert(PulseSkin.flat.surface == "#202020" && PulseSkin.flat.track == "#454545"
@@ -682,12 +683,12 @@ enum ThemeChecks {
         try! guideExample.write(to: ember)
         assert(waitUntil { !fm.fileExists(atPath: error.path) && store.problems["ember"] == nil }, "a fixed file's .error is removed")
         assert(listed("ember")?.file.name == "Ember")
-        // a theme that was never good: the person's Classic draws, and the error says so
+        // a theme that was never good: the person's fallback (Glass or Gloss) draws, and the error says so
         let broken = folder.appending(path: "broken.json")
         try! Data("{\"format\": 1, \"name\": \"Broken\"}".utf8).write(to: broken)
         assert(waitUntil { store.problems["broken"] != nil })
         assert(listed("broken") == nil && store.current(both("broken", classic: "classic-glass")).id == "classic-glass")
-        assert(try! String(contentsOf: folder.appending(path: "broken.error"), encoding: .utf8).contains("draws Classic"))
+        assert(try! String(contentsOf: folder.appending(path: "broken.error"), encoding: .utf8).contains("draws Glass or Gloss"))
         try! fm.removeItem(at: broken)
         assert(waitUntil { !fm.fileExists(atPath: folder.appending(path: "broken.error").path) }, "a removed file's .error is removed")
 
@@ -831,7 +832,7 @@ enum ThemeChecks {
         // a note in Pulse's own words, beside no theme and beside a good one: kept
         let note = folder.appending(path: "note.error"), alike = folder.appending(path: "alike.error")
         try! Data("note.json can't be used, so I wrote this down to remember".utf8).write(to: note)
-        try! Data("alike.json can't be used, so Pulse draws Classic instead.".utf8).write(to: alike)
+        try! Data("alike.json can't be used, so Pulse draws Glass or Gloss instead.".utf8).write(to: alike)
         try! guideExample.write(to: folder.appending(path: "alike.json"))
         _ = ThemeFolder.scan(folder, cache: cache)
         assert(fm.fileExists(atPath: note.path) && fm.fileExists(atPath: alike.path), "notes in Pulse's words are kept")
@@ -954,14 +955,14 @@ enum ThemeChecks {
             steps.append((theme.appearance == .light, store.current(store.choice).id, store.scheme(store.choice), NSApp.appearance?.name))
         }
         for step in steps {
-            // light mode: the file draws while it's a light theme; while it's dark, the light slot falls back to Classic
+            // light mode: the file draws while it's a light theme; while it's dark, the light slot falls back to Gloss
             assert(step.drawn == (step.light ? "selected" : "classic-solid") && step.scheme == (step.light ? .light : .dark),
                    "the slot is resolved from the new list: \(steps)")
             assert(step.app == .darkAqua, "the application stays dark; only Pulse's themed windows follow the theme: \(steps)")
         }
     }
 
-    /// A good theme pushed past the cap draws Classic and the notice says so, with no `.error` of its own; the cache
+    /// A good theme pushed past the cap draws Glass or Gloss and the notice says so, with no `.error` of its own; the cache
     /// holds only files read in the pass. The watch starts, stops, and outlives its store without reaching it.
     @MainActor static func checkCapAndWatch() {
         let fm = FileManager.default
@@ -973,7 +974,7 @@ enum ThemeChecks {
         for i in 0 ..< ThemeStore.maxThemes { try! ThemeStore.file(.classicSolid).write(to: folder.appending(path: String(format: "a-%03d.json", i))) }
         let scan = ThemeFolder.scan(folder, cache: cache)
         assert(!scan.found.contains { $0.id == "zzz" } && scan.issues["zzz"] == nil, "a file past the cap isn't drawn from the cache")
-        assert(scan.notice?.contains("zzz.json") == true && scan.notice?.contains("draws Classic") == true, String(describing: scan.notice))
+        assert(scan.notice?.contains("zzz.json") == true && scan.notice?.contains("draws Glass or Gloss") == true, String(describing: scan.notice))
         assert(cache.lastGood.count == ThemeStore.maxThemes && cache.lastGood["zzz"] == nil, "the cache holds what was read: \(cache.lastGood.count)")
         assert(!fm.fileExists(atPath: folder.appending(path: "zzz.error").path))
 
@@ -1018,15 +1019,15 @@ enum ThemeChecks {
         store.setSystem(.light)
         choice.mode = .dark
         assert(store.current(choice).id == "groove" && store.scheme(choice) == .dark, "Dark is pinned while the system is light")
-        // "any" draws the same in both; Classic stays dark in Light
-        let classic = ThemeChoice(mode: .light, light: "classic-solid", dark: "classic-solid", classic: "classic-solid")
-        assert(store.scheme(classic) == .dark && store.skin(classic) == .classic, "Classic in Light mode draws dark, as always")
+        // "any" draws the same in both; Gloss stays dark in Light
+        let gloss = ThemeChoice(mode: .light, light: "classic-solid", dark: "classic-solid", classic: "classic-solid")
+        assert(store.scheme(gloss) == .dark && store.skin(gloss) == .classic, "Gloss in Light mode draws dark, as always")
         assert(store.skin(both("ember-glass")).glass == true && store.scheme(both("ember-glass")) == .dark)
 
-        // a mismatched or unknown slot: the person's Classic draws there, and the menu shows it
+        // a mismatched or unknown slot: the person's fallback (Glass or Gloss) draws there, and the menu shows it
         let mismatched = ThemeChoice(mode: .dark, light: "groove", dark: "groove-white", classic: "classic-glass")
         assert(store.theme(for: .dark, in: mismatched).id == "classic-glass" && store.theme(for: .light, in: mismatched).id == "classic-glass",
-               "a light theme in the dark slot, and a dark one in the light slot, fall back to Classic")
+               "a light theme in the dark slot, and a dark one in the light slot, fall back to Glass or Gloss")
         assert(store.theme(for: .light, in: ThemeChoice(mode: .light, light: "gone", dark: "groove", classic: "classic-solid")).id == "classic-solid")
 
         // Increase Contrast
@@ -1039,19 +1040,19 @@ enum ThemeChecks {
     }
 
     /// state.json from before Settings › Appearance, and after.
-    static func checkMigration() {
+    @MainActor static func checkMigration() {
         func persisted(_ json: String) -> AppState.Persisted { try! JSONDecoder().decode(AppState.Persisted.self, from: Data(json.utf8)) }
         let base = #""enabled":[],"order":[],"alwaysOnTop":true,"showOverlay":true"#
-        // Classic with Glass, Classic with Solid: that Classic in both slots, Auto; nothing visibly changes
+        // Glass and Gloss: that theme in both slots, Auto; nothing visibly changes
         assert(persisted("{\(base),\"appearance\":\"glass\"}").themeChoice == ThemeChoice(mode: .auto, light: "classic-glass", dark: "classic-glass", classic: "classic-glass"))
         assert(persisted("{\(base),\"appearance\":\"solid\"}").themeChoice == ThemeChoice(mode: .auto, light: "classic-solid", dark: "classic-solid", classic: "classic-solid"))
         assert(persisted("{\(base),\"glassTint\":false}").themeChoice.light == "classic-glass", "the older Tint setting still picks Glass")
         // Groove (the owner's Air): Auto, Groove White in light, Groove in dark
         assert(persisted("{\(base),\"appearance\":\"solid\",\"skin\":\"groove\"}").themeChoice == ThemeChoice(mode: .auto, light: "groove-white", dark: "groove", classic: "classic-solid"))
         assert(persisted("{\(base),\"skin\":\"groove-black\"}").themeChoice.light == "groove-black")
-        // an unknown skin: that install's Classic
+        // an unknown skin: that install's fallback (Glass or Gloss)
         assert(persisted("{\(base),\"appearance\":\"glass\",\"skin\":\"sunset\"}").themeChoice == ThemeChoice(mode: .auto, light: "classic-glass", dark: "classic-glass", classic: "classic-glass"))
-        // a choice survives a save and a load; choosing writes all three and the Classic
+        // a choice survives a save and a load; choosing writes all three and the fallback
         var p = persisted("{\(base),\"skin\":\"groove\"}")
         p.themeChoice = ThemeChoice(mode: .dark, light: "paper", dark: "classic-glass", classic: "classic-glass")
         let again = try! JSONDecoder().decode(AppState.Persisted.self, from: JSONEncoder().encode(p))
@@ -1059,10 +1060,18 @@ enum ThemeChecks {
         assert(again.themeChoice == p.themeChoice)
         // a mode this version doesn't know costs only the mode
         assert(persisted("{\(base),\"mode\":\"dusk\",\"lightTheme\":\"paper\"}").themeChoice.mode == .auto)
+        // saved state files carrying the stable ids classic-solid / classic-glass still resolve to Gloss / Glass
+        let savedIDs = persisted("{\(base),\"lightTheme\":\"classic-glass\",\"darkTheme\":\"classic-solid\"}")
+        let resolvedLight = ThemeStore.shared.theme(for: .light, in: savedIDs.themeChoice)
+        let resolvedDark = ThemeStore.shared.theme(for: .dark, in: savedIDs.themeChoice)
+        assert(resolvedLight.id == "classic-glass" && resolvedLight.file.name == "Glass",
+               "classic-glass resolves to Glass: \(resolvedLight.id) / \(resolvedLight.file.name)")
+        assert(resolvedDark.id == "classic-solid" && resolvedDark.file.name == "Gloss",
+               "classic-solid resolves to Gloss: \(resolvedDark.id) / \(resolvedDark.file.name)")
     }
 
-    /// Classic draws byte for byte the same through Settings › Appearance in either mode, Glass and Solid, as with the
-    /// values it always had (ClassicRenderChecks.sh compares those with f7e5f5c).
+    /// Glass and Gloss draw byte for byte the same through Settings › Appearance in either mode, as with the
+    /// values they always had (ClassicRenderChecks.sh compares those with f7e5f5c).
     @MainActor static func checkClassicInBothModes() {
         let store = ThemeStore(folder: folder("classic"))
         func render(_ scheme: ColorScheme, _ skin: PulseSkin, _ material: PulseAppearance) -> Data {
@@ -1083,8 +1092,8 @@ enum ThemeChecks {
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             return Data(bytes: ctx.data!, count: image.width * image.height * 4)
         }
-        // Solid: the pixels. Glass: Liquid Glass doesn't draw the same twice under ImageRenderer (measured: two renders of
-        // one view differ), so its inputs: dark, Glass, and Classic's look (the flag aside, which no view reads).
+        // Gloss: the pixels. Glass: Liquid Glass doesn't draw the same twice under ImageRenderer (measured: two renders of
+        // one view differ), so its inputs: dark, Glass, and Gloss's look (the flag aside, which no view reads).
         // The first two renders in a process differ from every later one (measured: a cache warming); after those, a
         // render repeats byte for byte, so the comparison starts there.
         for _ in 0 ..< 3 { _ = render(.dark, .classic, .solid) }
@@ -1098,9 +1107,9 @@ enum ThemeChecks {
                     let material = look.material
                     look.glass = nil
                     assert(store.scheme(choice) == .dark && look == .classic && material == (id == "classic-glass" ? .glass : .solid),
-                           "\(id) in \(mode) with the system \(system) gets Classic's inputs")
+                           "\(id) in \(mode) with the system \(system) gets Glass/Gloss inputs")
                     if id == "classic-solid" {
-                        assert(render(store.scheme(choice), store.skin(choice), material) == before, "\(id) in \(mode) with the system \(system) draws as Classic always did")
+                        assert(render(store.scheme(choice), store.skin(choice), material) == before, "\(id) in \(mode) with the system \(system) draws as Gloss always did")
                     }
                 }
             }

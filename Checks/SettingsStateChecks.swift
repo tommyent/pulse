@@ -404,9 +404,9 @@ enum SettingsStateChecks {
                "no General pane: Launch at login is under the sidebar's list")
         for pane in SettingsPane.allCases { assert(NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil) != nil, "\(pane.symbol) exists") }
 
-        // captions take the theme's secondary ink: Classic's grey in Classic, as before; dark grey on Groove White
+        // captions take the theme's secondary ink: Gloss's grey in Gloss, as before; dark grey on Groove White
         var env = EnvironmentValues()
-        assert(PulseSecondary().resolve(in: env) == PulsePalette.secondary.resolve(in: env), "Classic's captions are Classic's grey")
+        assert(PulseSecondary().resolve(in: env) == PulsePalette.secondary.resolve(in: env), "Gloss's captions are Gloss's grey")
         env.pulseSkin = .grooveWhite
         assert(PulseSecondary().resolve(in: env) == PulseSkin.grooveWhite.secondary.resolve(in: env), "Groove White's captions are its own")
         assert(PulseSkin.grooveWhite.ink.secondary.contrast(with: PulseSkin.grooveWhite.groove!.slab) >= 4.5)
@@ -522,7 +522,7 @@ enum SettingsStateChecks {
     @MainActor private static func checkSkins() {
         let p = try! JSONDecoder().decode(AppState.Persisted.self, from: Data(#"{"enabled":[],"order":[],"alwaysOnTop":true,"showOverlay":true}"#.utf8))
         let themes = ThemeStore.shared   // the built-ins only: nothing read from a folder here
-        assert(p.skin == nil && themes.skin(p.themeChoice) == .classic, "a state from before skins stays Classic")
+        assert(p.skin == nil && themes.skin(p.themeChoice) == .classic, "a state from before skins stays Gloss")
         var groove = AppState.Persisted()
         groove.skin = "groove"
         let reread = try! JSONDecoder().decode(AppState.Persisted.self, from: JSONEncoder().encode(groove))
@@ -530,7 +530,7 @@ enum SettingsStateChecks {
         assert(reread.skin == "groove" && themes.skin(reread.themeChoice) == .groove, "Groove stays picked after a relaunch")
         let unknown = ThemeChoice(mode: .auto, light: "a-skin-this-version-lacks", dark: "a-skin-this-version-lacks", classic: "classic-solid")
         assert(themes.skin(unknown) == .classic && themes.theme(for: .dark, in: unknown).id == "classic-solid",
-               "an unknown theme draws, and shows as, the person's Classic")
+               "an unknown theme draws, and shows as, the person's fallback (Glass or Gloss)")
 
         for (id, file) in PulseThemeFile.builtIn {
             let json = try! JSONEncoder().encode(file)
@@ -566,7 +566,7 @@ enum SettingsStateChecks {
         assert((try? JSONDecoder().decode(PulseThemeFile.self, from: Data(broken.replacingOccurrences(of: "#CF7C5E", with: "#CF7C5").utf8))) == nil)
         assert((try? JSONDecoder().decode(PulseThemeFile.self, from: Data(broken.replacingOccurrences(of: "[4.4,4.4,3.2,\"#000000\",0.8]", with: "[4.4,4.4,\"#000000\",0.8]").utf8))) == nil)
 
-        // Classic's colours are exactly the values in the code before skins with ClassicColours.patch (ClassicRenderChecks.sh
+        // Gloss's colours are exactly the values in the code before skins with ClassicColours.patch (ClassicRenderChecks.sh
         // compares whole renders)
         let env = EnvironmentValues()
         func same(_ a: Color, _ b: Color) -> Bool { a.resolve(in: env) == b.resolve(in: env) }
@@ -608,7 +608,7 @@ enum SettingsStateChecks {
             assert((pixel[0] > 150) == lit, "Groove bar at \(value): \(pixel)")
         }
 
-        // A Groove ring's empty channel is its dark floor, not Classic's grey track, over a light backdrop too
+        // A Groove ring's empty channel is its dark floor, not Gloss's grey track, over a light backdrop too
         let renderer = ImageRenderer(content: RingView(account: .claude, percent: 0, size: 52, showPercent: false).padding(8).background(Color.white)
             .environment(\.colorScheme, .dark).environment(\.pulseSkin, .groove))
         renderer.scale = 2

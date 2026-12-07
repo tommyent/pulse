@@ -15,8 +15,8 @@ final class AppState: ObservableObject {
         var order: [AccountID] = AccountID.allCases
         var alwaysOnTop: Bool = true
         var showOverlay: Bool = true
-        var appearance: PulseAppearance = .solid   // the person's Classic, Glass or Solid: a slot's fallback theme
-        var skin: String?   // before Settings › Appearance (read only, for the move): nil = Classic, "groove", "groove-black"
+        var appearance: PulseAppearance = .solid   // the person's fallback, Glass or Gloss: a slot's fallback theme
+        var skin: String?   // before Settings › Appearance (read only, for the move): nil = Glass/Gloss, "groove", "groove-black"
         var mode: AppearanceMode?   // nil = not chosen yet: see `themeChoice`
         var lightTheme: String?     // a theme's id: a built-in's or a theme file's name (`ThemeStore`)
         var darkTheme: String?
@@ -38,7 +38,7 @@ final class AppState: ObservableObject {
         var railZoomDark: CGFloat?
         var railRotatedDark: Bool?
 
-        /// Settings › Appearance. Until it's first chosen, it's what Pulse drew before: Classic (Glass or Solid) in both
+        /// Settings › Appearance. Until it's first chosen, it's what Pulse drew before: Glass or Gloss in both
         /// modes, or for Groove, Groove White in light and Groove in dark (Groove Black: Groove Black in light), in Auto.
         var themeChoice: ThemeChoice {
             get {
