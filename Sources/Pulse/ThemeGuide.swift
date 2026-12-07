@@ -31,14 +31,15 @@ write a file here. Start from the closest example and change values.
 
 ```
 Mode   ( Auto | Light | Dark )
-Theme  [ Gloss · Browse and Import… ]
+Theme          [ Browse ]
+Gloss
 ```
 
 **Mode** Auto follows the Mac's appearance as it changes; Light and Dark keep
 Pulse in one. Pulse draws the **light look** in light and the **dark look**
 in dark (in Auto, **Edit Light Look** / **Edit Dark Look** switches which look
 you are editing). Each theme says which look it belongs in (`appearance`, below).
-Click the current theme button to open the theme list: **Import…** copies a
+Click **Browse** beside **Theme** to open the theme list: **Import…** copies a
 theme file into this folder after the same checks as every file here (a `.json`
 file dropped on Appearance or on the theme list does the same), selects it under
 **Imported**, and offers **Use for Dark Look** / **Use for Light Look** (an

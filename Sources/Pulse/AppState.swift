@@ -353,6 +353,12 @@ final class AppState: ObservableObject {
     var enabledAccounts: [AccountID] {
         persisted.order.filter { persisted.enabled.contains($0) }
     }
+    /// The snapshot to present at `now`. Preview regenerates its sample fixture at `now`
+    /// so sample rings and cards never dim as `.stale` or expire past `resetsAt`.
+    func displayedSnapshot(for id: AccountID, now: Date = .now) -> AccountSnapshot? {
+        if flavor.isPreview { return PreviewFixtures.snapshot(for: id, now: now) }
+        return snapshots[id]?.displaySnapshot(now: now)
+    }
 
     /// The battery's card or the agents': a second click on the same ring closes it.
     func toggleSide(_ card: String) {

@@ -1287,7 +1287,7 @@ enum ThemeChecks {
                 assert(metrics.isVisible("classic-solid"),
                        "in-use Gloss row must be inside visible list at \(avail): viewport=\(metrics.viewport) frame=\(String(describing: metrics.frames["classic-solid"]))")
                 assert(metrics.isVisible("group-builtin"),
-                       "Built into Pulse heading must be inside visible list at \(avail): viewport=\(metrics.viewport) frame=\(String(describing: metrics.frames["group-builtin"]))")
+                       "Built-in heading must be inside visible list at \(avail): viewport=\(metrics.viewport) frame=\(String(describing: metrics.frames["group-builtin"]))")
             }
         }
         assert(listHeights[600]! > listHeights[376]! + 80, "list must grow at default 600 pt height: \(listHeights)")

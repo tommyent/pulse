@@ -572,6 +572,14 @@ enum SettingsStateChecks {
                "disabled Grok must not offer Retry when refreshAll skips it")
         assert(SettingsView.accountSubtitle(enabled: false, control: .none, snapshot: grokErr) == "Off",
                "disabled Grok row shows Off")
+        let agedGrok = AccountSnapshot(id: .grok, displayName: "Grok", planLabel: "SuperGrok",
+                                       health: .ok, windows: [], fetchedAt: .now.addingTimeInterval(-900), source: .officialUsagePage)
+        assert(SettingsView.accountControl(for: .grok, enabled: true, snapshot: agedGrok) == .disconnect,
+               "aged .ok Grok web reading must keep Disconnect")
+        assert(SettingsView.accountControl(for: .grok, enabled: false, snapshot: agedGrok) == .disconnect,
+               "aged .ok Grok web reading must keep Disconnect when disabled")
+        assert(SettingsView.accountSubtitle(enabled: true, control: .disconnect, snapshot: agedGrok.displaySnapshot())?.hasPrefix("Stale — last updated") == true,
+               "aged .ok Grok subtitle still reports stale")
         let claudeOffControl = SettingsView.accountControl(for: .claude, enabled: false, snapshot: nil)
         assert(claudeOffControl == .connect)
         let claudeOffSub = SettingsView.accountSubtitle(enabled: false, control: claudeOffControl, snapshot: nil)

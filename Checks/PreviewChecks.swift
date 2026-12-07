@@ -589,6 +589,14 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "fresh preview must match new-install ring defaults")
         assert(!pollScheduled && first.didStartPoll == false && !fetchCalled.value,
                "fresh preview must never schedule live poll or reach live fetch")
+        let hoursLater = Date.now.addingTimeInterval(3 * 3600)
+        for id in AccountID.allCases {
+            let shown = first.displayedSnapshot(for: id, now: hoursLater)!
+            assert(shown.health == .ok && !shown.isStale(now: hoursLater) && shown.healthMessage == nil,
+                   "preview sample \(id) must stay fresh hours after launch")
+            assert(shown.shownWindows(now: hoursLater).allSatisfy { $0.percentUsed != nil },
+                   "preview sample \(id) windows must not expire past resetsAt")
+        }
 
         // Once Preview saves a state.json, a second launch keeps the owner's preview choices instead of resetting them.
         first.persisted.breaks.enabled = true

@@ -1095,7 +1095,7 @@ struct OverlayView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0; onCardFrame?($0) }
             }
         } else if state.cardVisible, state.persisted.enabled.contains(state.selected) {
-            let snapshot = (state.snapshots[state.selected] ?? .checking(state.selected)).displaySnapshot()
+            let snapshot = state.displayedSnapshot(for: state.selected) ?? .checking(state.selected)
             let pools = snapshot.shownWindows().pools
             let pool = pools.indices.contains(state.selectedPool) ? state.selectedPool : 0
             UsageCard(snapshot: snapshot, windows: pools[pool], pool: pool,
@@ -1167,7 +1167,7 @@ struct OverlayView: View {
                 .accessibilityHint("Shows the agents open in Rex")
             }
             ForEach(state.enabledAccounts) { id in
-                let shown = state.snapshots[id]?.displaySnapshot()
+                let shown = state.displayedSnapshot(for: id)
                 let stale = shown?.health == .stale
                 ForEach((shown?.shownWindows() ?? []).ringPools { !state.showsPool(id, $0).wrappedValue }, id: \.index) { pool in
                     let windows = pool.windows
@@ -1383,8 +1383,7 @@ struct MenuBarPopover: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(state.enabledAccounts) { id in
-                        if let raw = state.snapshots[id] {
-                            let snap = raw.displaySnapshot()
+                        if let snap = state.displayedSnapshot(for: id) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
                                     BrandIcon(account: id, size: 13).raised(skin)
@@ -1632,8 +1631,9 @@ struct SettingsView: View {
                 Section {
                     ForEach(AccountID.allCases) { id in
                         let enabled = state.persisted.enabled.contains(id)
-                        let snap = state.snapshots[id]
-                        let control = Self.accountControl(for: id, enabled: enabled, snapshot: snap, preview: preview)
+                        let raw = state.snapshots[id]
+                        let snap = state.displayedSnapshot(for: id)
+                        let control = Self.accountControl(for: id, enabled: enabled, snapshot: raw, preview: preview)
                         VStack(alignment: .leading, spacing: 9) {
                             LabeledContent {
                                 switch control {

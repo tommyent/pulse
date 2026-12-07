@@ -108,13 +108,16 @@ struct AppearanceSettings: View {
                 LookPreview(theme: theme, slot: slot, saved: saved)
                 VStack(spacing: 0) {
                     HStack {
-                        Text("Theme")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Theme")
+                            Text(theme.file.name).font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer()
-                        Button("\(theme.file.name) · Browse and Import…") {
+                        Button("Browse") {
                             pendingImport = nil
                             browsesThemes = true
                         }
-                        .accessibilityLabel("Choose or import \(name.lowercased()) themes")
+                        .accessibilityLabel("Browse \(name.lowercased()) themes")
                         .accessibilityValue(theme.file.name)
                         .help("Browse, import and remove themes")
                     }
@@ -463,13 +466,17 @@ struct ThemeBrowser: View {
                                 } header: {
                                     groupHeader("Imported", id: "group-imported", topPadding: 2)
                                 }
+                                Divider()
+                                    .padding(.horizontal, 7)
+                                    .padding(.top, 8)
+                                    .padding(.bottom, 2)
                             }
                             Section {
                                 ForEach(builtIn) { item in
                                     themeRow(item, in: ordered, current: current)
                                 }
                             } header: {
-                                groupHeader("Built into Pulse", id: "group-builtin", topPadding: imported.isEmpty ? 2 : 6)
+                                groupHeader("Built-in", id: "group-builtin", topPadding: imported.isEmpty ? 2 : 4)
                             }
                         }
                         .padding(.vertical, 2)
@@ -511,7 +518,7 @@ struct ThemeBrowser: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(candidate.file.name).font(.headline)
-                    Text(candidate.builtIn ? "Built into Pulse" : "\(candidate.id).json")
+                    Text(candidate.builtIn ? "Built-in" : "Imported · \(candidate.id).json")
                         .font(.caption).foregroundStyle(.secondary)
                     LookPreview(theme: candidate, slot: targetSlot, saved: saved, compact: true)
                     Spacer(minLength: 0)
@@ -583,10 +590,12 @@ struct ThemeBrowser: View {
 
     private func groupHeader(_ title: String, id: String, topPadding: CGFloat) -> some View {
         Text(title)
-            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .font(.caption2.weight(.semibold))
+            .textCase(.uppercase)
+            .tracking(0.6)
+            .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 7).padding(.top, topPadding).padding(.bottom, 2)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .padding(.horizontal, 7).padding(.top, topPadding).padding(.bottom, 4)
             .id(id)
             .background(frameReporter(id: id))
             .accessibilityAddTraits(.isHeader)
@@ -656,10 +665,6 @@ struct ThemeBrowser: View {
             listFocused = true
         } label: {
             HStack(spacing: 6) {
-                if !item.builtIn {
-                    Image(systemName: "doc").font(.caption).foregroundStyle(chosen ? .primary : .secondary)
-                        .accessibilityHidden(true)
-                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.file.name).lineLimit(1)
                     if let subtitle {
@@ -1067,9 +1072,12 @@ struct LookPreview: View {
     let slot: ColorScheme
     let saved: AppState.Persisted
     var compact = false
-    private static let sample = AccountSnapshot(id: .codex, displayName: "Codex", planLabel: "Sample",
-        health: .ok, windows: [UsageWindow(id: "weekly", label: "Weekly", percentUsed: 7, resetsAt: Calendar.current.startOfDay(for: .now).addingTimeInterval(2 * 86400))],
-        fetchedAt: .now, source: .mock)
+    private static var sample: AccountSnapshot {
+        let reset = Calendar.current.date(byAdding: .day, value: 2, to: Calendar.current.startOfDay(for: .now))
+        return AccountSnapshot(id: .codex, displayName: "Codex", planLabel: "Sample",
+            health: .ok, windows: [UsageWindow(id: "weekly", label: "Weekly", percentUsed: 7, resetsAt: reset)],
+            fetchedAt: .distantFuture, source: .mock)
+    }
 
     var body: some View {
         let vertical = (saved.dock ?? .right).isVertical
@@ -1081,7 +1089,8 @@ struct LookPreview: View {
                 RingView(account: .claude, percent: 62, size: 28, showPercent: false)
             }
             .padding(8).pulseSurface(in: Capsule())
-            UsageCard(snapshot: Self.sample, windows: Self.sample.windows, tailEdge: vertical ? .leading : .top,
+            let sample = Self.sample
+            UsageCard(snapshot: sample, windows: sample.windows, tailEdge: vertical ? .leading : .top,
                       tailAt: vertical ? 30 : nil)
         }
         .modifier(PanelLook(theme: theme, slot: slot, saved: saved))
