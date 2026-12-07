@@ -20,14 +20,17 @@ pub enum Scenario {
     Trouble,
     /// Limits at 98–100%, a spent week, a forecast, a reset that passed since the reading.
     NearLimit,
+    /// Typical readings at launch, then a near-limit reading after the UI has had time to open.
+    NearLimitDelayed,
     /// Nothing saved yet.
     FirstLaunch,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 4] = [Self::Typical, Self::Trouble, Self::NearLimit, Self::FirstLaunch];
+    pub const ALL: [Scenario; 5] =
+        [Self::Typical, Self::Trouble, Self::NearLimit, Self::NearLimitDelayed, Self::FirstLaunch];
 
-    /// `typical`, `trouble`, `near-limit`, `first-launch` (for a `PULSE_STUB` environment variable or a debug menu).
+    /// `typical`, `trouble`, `near-limit`, `near-limit-delayed`, or `first-launch` (for `PULSE_STUB`).
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|s| s.name() == name)
     }
@@ -37,6 +40,7 @@ impl Scenario {
             Self::Typical => "typical",
             Self::Trouble => "trouble",
             Self::NearLimit => "near-limit",
+            Self::NearLimitDelayed => "near-limit-delayed",
             Self::FirstLaunch => "first-launch",
         }
     }
@@ -86,25 +90,39 @@ impl StubService {
         let now = SystemTime::now();
         s.fetched = if scenario == Scenario::FirstLaunch { [None; 4] } else { [Some(now); 4] };
     }
-}
-
-impl UsageService for StubService {
-    fn start(&self) {
-        {
+    fn start_with_alert_delay(&self, alert_delay: Duration) {
+        let mut wait_for_limit = {
             let mut s = self.inner.state.lock().unwrap();
             if s.started {
                 return;
             }
             s.started = true;
-        }
+            (s.scenario == Scenario::NearLimitDelayed).then_some(alert_delay)
+        };
         let weak = Arc::downgrade(&self.inner);
         thread::spawn(move || {
             while let Some(inner) = weak.upgrade() {
                 Inner::refresh(&inner);
                 drop(inner);
-                thread::sleep(Duration::from_secs(REFRESH_INTERVAL_SECS));
+                if let Some(wait) = wait_for_limit.take() {
+                    thread::sleep(wait);
+                    if let Some(inner) = weak.upgrade() {
+                        let mut s = inner.state.lock().unwrap();
+                        if s.scenario == Scenario::NearLimitDelayed {
+                            s.scenario = Scenario::NearLimit;
+                        }
+                    }
+                } else {
+                    thread::sleep(Duration::from_secs(REFRESH_INTERVAL_SECS));
+                }
             }
         });
+    }
+}
+
+impl UsageService for StubService {
+    fn start(&self) {
+        self.start_with_alert_delay(Duration::from_secs(10));
     }
 
     fn report(&self, now: SystemTime) -> UsageReport {
@@ -311,7 +329,7 @@ fn reading(scenario: Scenario, id: ProviderId) -> Reading {
         (Scenario::Trouble, Grok) => failed(Health::ProviderError, Some("xAI"), "Grok unreachable (HTTP 503)"),
         (Scenario::Trouble, Antigravity) => failed(Health::MissingClient, Some("Google"), "Install Antigravity CLI"),
         // Nothing until the first pass lands (`fetched` is empty), then ordinary numbers.
-        (Scenario::FirstLaunch, id) => reading(Scenario::Typical, id),
+        (Scenario::FirstLaunch | Scenario::NearLimitDelayed, id) => reading(Scenario::Typical, id),
         (Scenario::NearLimit, Claude) => ok(
             "Ultra",
             vec![
@@ -480,6 +498,39 @@ mod tests {
         let codex = report.providers.iter().find(|p| p.id == ProviderId::Codex).unwrap();
         assert_eq!(codex.windows[0].percent_used, None);
         assert_eq!(codex.windows[0].reset_label.as_deref(), Some("Reset since the last update"));
+    }
+
+    #[test]
+    fn delayed_fixture_has_a_quiet_initial_refresh_then_one_complete_alert() {
+        let scenario = Scenario::from_name("near-limit-delayed").unwrap();
+        let stub = StubService::new(scenario, Duration::ZERO);
+        let (tx, rx) = mpsc::channel();
+        stub.set_listener(Box::new(move |event| {
+            let _ = tx.send(event);
+        }));
+        stub.start_with_alert_delay(Duration::from_millis(75));
+        let collect_pass = || {
+            std::iter::from_fn(|| {
+                let event = rx.recv_timeout(Duration::from_secs(2)).expect("fixture refresh should finish");
+                (event != Event::RefreshFinished).then_some(event)
+            })
+            .collect::<Vec<_>>()
+        };
+        assert!(collect_pass().iter().all(|event| !matches!(event, Event::NearLimit { .. })));
+        let delayed = collect_pass();
+        let alerts: Vec<_> = delayed
+            .iter()
+            .filter_map(|event| match event {
+                Event::NearLimit { provider, windows } => Some((*provider, windows.as_slice())),
+                _ => None,
+            })
+            .collect();
+        let [(ProviderId::Claude, [window])] = alerts.as_slice() else {
+            panic!("expected one Claude limit alert, got {alerts:?}");
+        };
+        assert_eq!(window.label, "Current session");
+        assert_eq!(window.percent_used, Some(98.0));
+        assert!(window.reset_label.is_some());
     }
 
     #[test]
