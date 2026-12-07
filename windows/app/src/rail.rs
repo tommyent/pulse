@@ -94,6 +94,54 @@ impl Press {
     }
 }
 
+struct Glide {
+    // Displacement from the dock in logical points, so reshaping the capsule doesn't move its wall.
+    offset: Vec2,
+    velocity: Vec2,
+    started: f64,
+    last: f64,
+}
+
+impl Glide {
+    fn step(&mut self, now: f64, tucked: bool, min: Vec2, max: Vec2) -> bool {
+        if now - self.started >= 2.0 {
+            return true;
+        }
+        let elapsed = (now - self.last).max(0.0) as f32;
+        self.last = now;
+        // Check the wall at least every 1/30 s, including when a native resize delays a frame.
+        let steps = (elapsed * 30.0).ceil().max(1.0) as u32;
+        let dt = elapsed / steps as f32;
+        // SwiftUI's bouncy(0.55) and smooth(0.35) springs, with unit mass.
+        let (duration, bounce) = if tucked { (0.35, 0.0) } else { (0.55, 0.3) };
+        let omega = std::f32::consts::TAU / duration;
+        let damping = omega * (1.0 - bounce);
+        let decay = (-dt * damping).exp();
+        // Exact damped-spring step; at critical damping sin(f*t)/f tends to t.
+        let (cos, sin_over_freq) = if tucked {
+            (1.0, dt)
+        } else {
+            let freq = (omega * omega - damping * damping).sqrt();
+            let (sin, cos) = (freq * dt).sin_cos();
+            (cos, sin / freq)
+        };
+        self.offset = self.offset.clamp(min, max);
+        for _ in 0..steps {
+            let from = self.offset;
+            let next = (from * (cos + damping * sin_over_freq) + self.velocity * sin_over_freq) * decay;
+            self.velocity =
+                (self.velocity * (cos - damping * sin_over_freq) - from * (omega * omega * sin_over_freq)) * decay;
+            self.offset = next.clamp(min, max);
+            for axis in 0..2 {
+                if (next[axis] - self.offset[axis]) * self.velocity[axis] > 0.0 {
+                    self.velocity[axis] *= -bounce;
+                }
+            }
+        }
+        self.offset.length() < 0.5 && self.velocity.length() < 10.0
+    }
+}
+
 struct SelectedCard {
     provider: ProviderId,
     pool: Option<String>,
@@ -146,7 +194,7 @@ pub struct Rail {
     caption_font: FontId,
     preview: Option<crate::preview::Preview>,
     press: Option<Press>,
-    glide: Option<(Pos2, f64)>,
+    glide: Option<Glide>,
     last_frame: Option<Rect>,
     window_frame: Option<Rect>,
     fixed_window: bool,
@@ -279,7 +327,8 @@ impl Rail {
         self.hover_px = if pointer_present { global.or(self.hover_px) } else { None };
         let hover = self.hover_px.is_some_and(|p| (self.last_frame.unwrap_or(frame) * scale).contains(p));
         let mut peeking = down && self.press.as_ref().is_some_and(|p| p.started_peeking);
-        if self.dock.tucked && self.dock.peek && hover {
+        let hover_at_rest = hover && self.glide.is_none();
+        if self.dock.tucked && self.dock.peek && hover_at_rest {
             let elapsed = time - *self.hover_since.get_or_insert(time);
             peeking |= elapsed >= 0.4;
             if !peeking {
@@ -290,7 +339,7 @@ impl Rail {
         }
         let expanded = self.preview_expanded().unwrap_or(
             (!self.dock.tucked || peeking || self.selected.is_some())
-                && (hover || self.press.is_some() || self.selected.is_some()),
+                && (hover_at_rest || self.press.is_some() || self.selected.is_some()),
         );
         if pressed
             && hover
@@ -306,7 +355,7 @@ impl Rail {
                 dragged: false,
             });
         }
-        let mut drop_was_drag = false;
+        let mut release = None;
         if let Some(press) = &mut self.press {
             if let Some(point) = global {
                 press.sample(time, point);
@@ -330,8 +379,8 @@ impl Rail {
                     ctx.request_repaint();
                 }
                 self.selected = None;
-                self.glide = Some((press.last - press.offset * scale, time));
-                drop_was_drag = true;
+                let center = point - press.offset + self.last_frame.unwrap_or(frame).size() * 0.5;
+                release = Some((center, velocity));
             }
         }
         if !down {
@@ -370,22 +419,29 @@ impl Rail {
         let capsule = docked(size);
         let (full_size, full_stride, _) = rail_size(1.0, 1.0);
         let host = if self.fixed_window { docked(full_size) } else { capsule };
-        let on_screen = |point: Pos2| {
-            let offset =
-                (point - capsule.min).clamp(area.min - host.min, (area.max - host.max).max(area.min - host.min));
-            capsule.min + offset
-        };
-        let mut origin = drag.map_or(capsule.min, |p| on_screen(pos2(p.last.x / scale, p.last.y / scale) - p.offset));
-        if let Some((from, start)) = self.glide {
-            let progress = ((time - start) as f32 / duration.max(0.001)).clamp(0.0, 1.0);
-            if duration > 0.0 && progress < 1.0 {
-                origin = on_screen(pos2(from.x / scale, from.y / scale)).lerp(origin, 1.0 - (1.0 - progress).powi(3));
+        let min = area.min - host.min;
+        let max = (area.max - host.max).max(min);
+        let mut displacement = drag.map_or(Vec2::ZERO, |p| {
+            (pos2(p.last.x / scale, p.last.y / scale) - p.offset - capsule.min).clamp(min, max)
+        });
+        if let Some((center, velocity)) = release {
+            self.glide = Some(Glide {
+                offset: (center - capsule.center()).clamp(min, max),
+                velocity: velocity * (3200.0 / velocity.length().max(1.0)).min(1.0),
+                started: time,
+                last: time,
+            });
+        }
+        let flying = self.glide.is_some();
+        if let Some(glide) = &mut self.glide {
+            if duration > 0.0 && !glide.step(time, self.dock.tucked, min, max) {
+                displacement = glide.offset;
                 ctx.request_repaint();
             } else {
                 self.glide = None;
+                ctx.request_repaint(); // Recheck a stationary pointer after landing.
             }
         }
-        let displacement = origin - capsule.min;
         let desired = capsule.translate(displacement);
         let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
@@ -409,7 +465,8 @@ impl Rail {
         self.window_frame = Some(window);
         let offset = if self.fixed_window {
             // The reported frame can still have the old DPI's dimensions while the resize is pending.
-            let host_origin = (frame.min * scale).round() / scale;
+            // During flight the host and its contents travel together, even if the reported frame lags a move.
+            let host_origin = if flying { window.min } else { (frame.min * scale).round() / scale };
             (desired.min - host_origin).clamp(Vec2::ZERO, (actual.size() - capsule.size()).max(Vec2::ZERO))
         } else {
             capsule.min - docked(actual.size()).min
@@ -418,8 +475,8 @@ impl Rail {
         let surface = bounds.intersect(actual);
         #[cfg(windows)]
         {
-            let moving = self.glide.is_some() || self.press.as_ref().is_some_and(|press| press.dragged);
-            let clip = if moving { None } else { resting_clip(size, target, full_size, surface, actual, scale) };
+            let clip =
+                if drag.is_some() { None } else { resting_clip(size, target, full_size, surface, actual, scale) };
             let presented = self.settled.presented(clip, ctx.cumulative_frame_nr());
             self.region.apply(if presented { clip } else { None });
             if clip.is_some() && !presented {
@@ -529,7 +586,7 @@ impl Rail {
                         }
                     }
                 }
-                if response.clicked() && !drop_was_drag {
+                if response.clicked() && release.is_none() {
                     if tucked {
                         self.dock.tucked = false;
                         ctx.request_repaint();
@@ -594,6 +651,17 @@ mod tests {
     use egui::{Event, Modifiers, PointerButton, RawInput};
     use pulse_core::{Scenario, StubService, UsageService};
     use std::time::SystemTime;
+
+    #[test]
+    fn first_flight_step_matches_the_mac_springs_at_release_speed() {
+        // Spring.update on macOS, starting 130 points out at -2900 points per second.
+        for (tucked, offset, velocity) in [(false, 85.67407, -2424.191), (true, 89.3865, -2024.4836)] {
+            let mut flight = Glide { offset: vec2(130.0, 0.0), velocity: vec2(-2900.0, 0.0), started: 0.0, last: 0.0 };
+            assert!(!flight.step(1.0 / 60.0, tucked, Vec2::ZERO, vec2(1000.0, 1000.0)));
+            assert!((flight.offset.x - offset).abs() < 0.001);
+            assert!((flight.velocity.x - velocity).abs() < 0.01);
+        }
+    }
 
     #[test]
     fn release_velocity_ignores_jitter_and_a_paused_throw() {
@@ -772,6 +840,7 @@ mod tests {
     }
 
     test_both_windows!(
+        a_thrown_rail_rebounds_but_a_tuck_or_reduced_motion_does_not,
         expanding_and_collapsing_keep_each_docked_edge_fixed,
         click_during_expansion_opens_the_ring_on_each_edge,
         stationary_hover_survives_resize_without_another_pointer_event,
@@ -991,6 +1060,58 @@ mod tests {
         .clear();
     }
 
+    fn a_thrown_rail_rebounds_but_a_tuck_or_reduced_motion_does_not(fixed_window: bool) {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        for (tuck, reduced) in [(false, false), (true, false), (false, true)] {
+            let ctx = egui::Context::default();
+            crate::set_reduced_motion(&ctx, reduced);
+            let mut rail = Rail::new(&ctx, None, Dock::default());
+            rail.fixed_window = fixed_window;
+            pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
+            let grab = rail.last_frame.unwrap().center();
+            pointer_frame(&mut rail, &ctx, &report, 0.1, Some(grab), Some(true));
+            let points = if tuck { [1045.0, 1090.0, 1140.0] } else { [290.0, 210.0, 130.0] };
+            for (i, x) in points.into_iter().enumerate() {
+                pointer_frame(
+                    &mut rail,
+                    &ctx,
+                    &report,
+                    0.3 + i as f64 / 60.0,
+                    Some(pos2(x, grab.y)),
+                    (i == 2).then_some(false),
+                );
+            }
+            assert_eq!(rail.dock.tucked, tuck);
+            assert_eq!(rail.dock.edge, if tuck { dock::Edge::Right } else { dock::Edge::Left });
+            let gap = |r: Rect| if tuck { screen.right() - r.right() } else { r.left() };
+            let mut previous = gap(rail.last_frame.unwrap());
+            if reduced {
+                assert_eq!(previous, 0.0);
+                assert!(rail.glide.is_none());
+            } else {
+                assert!(previous > 0.0, "the flight must start away from its wall");
+            }
+            let mut hit_wall = false;
+            let mut rebounded = false;
+            for i in 1..=120 {
+                pointer_frame(&mut rail, &ctx, &report, 0.3 + (i + 2) as f64 / 60.0, None, None);
+                let frame = rail.last_frame.unwrap();
+                assert!(screen.contains_rect(frame) && screen.contains_rect(rail.window_frame.unwrap()));
+                let distance = gap(frame);
+                if tuck {
+                    assert!(distance <= previous + 0.001, "tuck moved back out");
+                }
+                rebounded |= hit_wall && distance > 1.0;
+                hit_wall |= distance < 0.001;
+                previous = distance;
+            }
+            assert_eq!(rebounded, !tuck && !reduced);
+            assert!(hit_wall && rail.glide.is_none());
+            assert_eq!(previous, 0.0);
+        }
+    }
+
     fn dragging_low_on_a_vertical_rail_keeps_the_window_on_the_destination_screen(fixed_window: bool) {
         let screens = [
             Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0)),
@@ -1006,7 +1127,7 @@ mod tests {
                 let grab = rail.last_frame.unwrap().center_bottom() - vec2(0.0, 6.0);
                 pointer_frame_on(&mut rail, &ctx, &report, 0.1, Some(grab), Some(true), &screens);
                 let end = target.center_top();
-                for i in 0..24 {
+                for i in 0..=122 {
                     let button = (i == 2).then_some(false);
                     pointer_frame_on(
                         &mut rail,
@@ -1276,7 +1397,14 @@ mod tests {
         let end = pos2(expanded.right() - 1.0, press.y);
         paint(&mut rail, vec![Event::PointerMoved(end), button(end, false)]);
         assert!(rail.dock.tucked);
-        let tucked = paint(&mut rail, vec![Event::PointerGone]);
+        let mut tucked = paint(&mut rail, vec![Event::PointerGone]);
+        for _ in 0..8 {
+            if rail.glide.is_none() {
+                break;
+            }
+            tucked = paint(&mut rail, vec![]);
+        }
+        assert!(rail.glide.is_none());
         assert!(tucked.width() < compact.width());
         assert_eq!(tucked.right(), screen.right());
         let tick = tucked.min + vec2(tucked.width() / 2.0, 16.0);
