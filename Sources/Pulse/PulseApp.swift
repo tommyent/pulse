@@ -77,6 +77,7 @@ struct PulseApp: App {
         } label: {
             if let icon = Self.menuBarIcon {
                 Image(nsImage: icon)
+                    .renderingMode(PulseStorage.isPreview ? .original : .template)
             } else {
                 Image(systemName: "waveform.path.ecg")
             }
