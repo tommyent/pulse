@@ -27,13 +27,13 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             checkUpdaterOff()
             checkLoginItemOff()
             checkRexOffAndSimulatedQuiet()
-            checkSeededStateMatchesOwner()
+            checkFreshStartDefaults()
             checkVisualMarks()
         }
         await checkRealCallerAuthorityAndRefusal()
         await checkProvidersAndPushoverOff()
         await checkInertProvidersAndKeychainOff()
-        print("Preview checks passed: three-state flavor (real/preview/inert), launch policy, process-bound real-folder refusal, inert bare-binary guards (paths, save, fetch/keychain, poll, mic), isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
+        print("Preview checks passed: three-state flavor (real/preview/inert), launch policy, process-bound real-folder refusal, fresh-start defaults, inert bare-binary guards (paths, save, fetch/keychain, poll, mic), isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
     }
 
     // Requirements 1, 2, 6: single three-state bundle-ID flavor check and shared Application Support path helper.
@@ -485,74 +485,58 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         assert(board.needsYou == 0, "preview stand-in agents must not trigger alerts/sounds: \(board)")
         rex.want(false, for: "preview-check")
     }
-    // Requirement 8 & 5: seeding from an owner-like state.json (with no batterySettings and breaks on)
-    // preserves mode, both themes, looks/wallpaper, mirrors the dock edge, turns breaks & battery alerts off,
-    // and decodes through AppState.Persisted.load with ZERO state-unreadable-*.json backup created.
-    @MainActor static func checkSeededStateMatchesOwner() {
+    // Fresh start (no state.json): Preview starts like a new install, with breaks off, battery alerts off,
+    // and the rail docked on the left edge, and preserves user changes on later launches.
+    @MainActor static func checkFreshStartDefaults() {
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appending(path: "pulse-seed-check-\(UUID().uuidString)")
-        try! fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let tmp = fm.temporaryDirectory.appending(path: "pulse-fresh-preview-check-\(UUID().uuidString)")
+        let synthBase = tmp.appending(path: "AppSupport")
+        let freshDir = tmp.appending(path: "Pulse Preview")
+        try! fm.createDirectory(at: freshDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
 
-        let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let seeder = repoRoot.appending(path: "scripts/seed-preview-state.py")
-        assert(fm.fileExists(atPath: seeder.path), "seeder script must exist: \(seeder.path)")
+        let fetchCalled = LockedFlag()
+        var pollScheduled = false
+        let first = AppState(
+            flavor: .preview,
+            directory: freshDir,
+            appSupport: synthBase,
+            defaultFetch: { id, _ in
+                fetchCalled.set()
+                return AccountSnapshot(id: id, displayName: id.displayName, planLabel: "Live",
+                                       health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
+            },
+            schedulePoll: { _ in pollScheduled = true }
+        )
+        assert(first.persisted.breaks.enabled == false, "fresh preview must start with breaks off")
+        assert(first.persisted.battery.alerts == false, "fresh preview must start with battery alerts off")
+        assert(first.persisted.dock == .left, "fresh preview must start docked on the left edge, got: \(String(describing: first.persisted.dock))")
+        assert(first.persisted.themeChoice == ThemeChoice(), "fresh preview must use new-install theme defaults: \(first.persisted.themeChoice)")
+        assert(first.persisted.glassLevel == nil && first.persisted.wallpaperLight == nil && first.persisted.wallpaperDark == nil,
+               "fresh preview must use default finish and no custom wallpaper")
+        assert(first.persisted.agents.showOnRail == false && first.persisted.battery.showInRail == true,
+               "fresh preview must match new-install ring defaults")
+        assert(!pollScheduled && first.didStartPoll == false && !fetchCalled.value,
+               "fresh preview must never schedule live poll or reach live fetch")
 
-        // Simulate an owner state.json where batterySettings was omitted (the exact case that caused decode loss).
-        let realJSON = """
-        {
-          "dock": "right",
-          "mode": "dark",
-          "darkTheme": "classic-solid",
-          "lightTheme": "matcha-washi",
-          "appearance": "solid",
-          "skin": "groove",
-          "wallpaperLight": "light-sample.jpg",
-          "showRemaining": true,
-          "showOverlay": true,
-          "breakSettings": {
-            "enabled": true, "microEvery": 600, "microLength": 20, "longEnabled": true,
-            "longEvery": 3600, "longLength": 300, "color": "amber", "showAgents": true,
-            "partyMode": true, "holidays": true, "ideas": true, "ideaLevel": 2,
-            "ownIdeas": "", "awayMode": "idle", "waitForCalls": true,
-            "startSound": "Blow", "endSound": "Glass"
-          }
-        }
-        """
-        let realURL = tmp.appending(path: "real-state.json")
-        let previewDir = tmp.appending(path: "preview-folder")
-        let previewURL = previewDir.appending(path: "state.json")
-        try! Data(realJSON.utf8).write(to: realURL)
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        proc.arguments = [seeder.path, realURL.path, previewURL.path]
-        try! proc.run()
-        proc.waitUntilExit()
-        assert(proc.terminationStatus == 0, "seed-preview-state.py exited \(proc.terminationStatus)")
-
-        let realLoaded = AppState.Persisted.load(from: realURL).settings
-        let loaded = AppState.Persisted.load(from: previewURL)
-        let files = (try? fm.contentsOfDirectory(atPath: previewDir.path)) ?? []
-        let unreadable = files.filter { $0.hasPrefix("state-unreadable-") }
-        assert(unreadable.isEmpty, "seeded state.json must decode cleanly with zero state-unreadable backup: \(unreadable)")
-        assert(loaded.canReplace, "seeded state.json must be replaceable")
-
-        let seeded = loaded.settings
-        assert(seeded.mode == realLoaded.mode && seeded.mode == .dark,
-               "preview mode must match owner: \(String(describing: seeded.mode))")
-        assert(seeded.darkTheme == realLoaded.darkTheme && seeded.darkTheme == "classic-solid",
-               "preview darkTheme must match owner: \(String(describing: seeded.darkTheme))")
-        assert(seeded.lightTheme == realLoaded.lightTheme && seeded.lightTheme == "matcha-washi",
-               "preview lightTheme must match owner: \(String(describing: seeded.lightTheme))")
-        assert(seeded.themeChoice == realLoaded.themeChoice,
-               "preview themeChoice must match owner: \(seeded.themeChoice) vs \(realLoaded.themeChoice)")
-        assert(seeded.wallpaperLight == realLoaded.wallpaperLight && seeded.wallpaperLight == "light-sample.jpg",
-               "preview wallpaper must match owner: \(String(describing: seeded.wallpaperLight))")
-        assert(seeded.showRemaining == realLoaded.showRemaining, "preview showRemaining must match owner")
-        assert(seeded.dock == .left, "preview dock must mirror right -> left, got: \(String(describing: seeded.dock))")
-        assert(seeded.breaks.enabled == false, "preview breaks must start off")
-        assert(seeded.battery.alerts == false, "preview battery alerts must start off")
+        // Once Preview saves a state.json, a second launch keeps the owner's preview choices instead of resetting them.
+        first.persisted.breaks.enabled = true
+        first.persisted.dock = .right
+        assert(fm.fileExists(atPath: freshDir.appending(path: "state.json").path), "preview change must save into its scratch folder")
+        let second = AppState(
+            flavor: .preview,
+            directory: freshDir,
+            appSupport: synthBase,
+            defaultFetch: { id, _ in
+                fetchCalled.set()
+                return AccountSnapshot(id: id, displayName: id.displayName, planLabel: "Live",
+                                       health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
+            },
+            schedulePoll: { _ in pollScheduled = true }
+        )
+        assert(second.persisted.breaks.enabled == true && second.persisted.dock == .right,
+               "later preview launch with an existing state.json must preserve saved preview settings")
+        assert(!pollScheduled && !fetchCalled.value, "later preview launch must stay offline")
     }
 
     // Requirement 9: About text and amber P menu bar icon clearly distinguish Pulse Preview from Pulse.
