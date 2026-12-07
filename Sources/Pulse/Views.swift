@@ -1656,26 +1656,7 @@ struct SettingsView: View {
             }
         case .rings:
             form {
-                Section {
-                    Toggle("Show usage rings on desktop", isOn: $state.persisted.showOverlay)
-                        .accessibilityLabel("Show usage rings on desktop")
-                    Toggle("Always on top", isOn: $state.persisted.alwaysOnTop)
-                        .accessibilityLabel("Always on top")
-                        .disabled(!Self.ringsAlwaysOnTopEnabled(showOverlay: state.persisted.showOverlay))
-                        .opacity(Self.ringsAlwaysOnTopEnabled(showOverlay: state.persisted.showOverlay) ? 1 : 0.45)
-                    Text("Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.")
-                        .font(.caption).foregroundStyle(.pulseSecondary)
-                        .opacity(state.persisted.showOverlay ? 1 : 0.45)
-                    Toggle("Peek when the pointer rests on the minimized rings", isOn: state.tuckPeekBinding)
-                        .accessibilityLabel("Peek when the pointer rests on the minimized rings")
-                        .help("The rings slide out while the pointer stays on the sliver, and back when it leaves. Off, only a click brings them back.")
-                        .disabled(!Self.ringsPeekEnabled(showOverlay: state.persisted.showOverlay))
-                        .opacity(Self.ringsPeekEnabled(showOverlay: state.persisted.showOverlay) ? 1 : 0.45)
-                    Toggle("Show what's left", isOn: state.showsRemainingBinding)
-                        .accessibilityLabel("Show what's left")
-                        .help("Rings, bars and percentages show what's left of each limit instead of what's used, emptying as you use it.")
-                        .disabled(!Self.ringsShowRemainingEnabled(showOverlay: state.persisted.showOverlay))
-                }
+                Section { RingsSettingsSection(saved: $state.persisted) }
             }
         case .battery:
             form {
@@ -1765,6 +1746,39 @@ struct SettingsView: View {
     static func ringsPeekEnabled(showOverlay: Bool) -> Bool { showOverlay }
     /// Stays usable when desktop rings are off because the menu bar reads it too.
     static func ringsShowRemainingEnabled(showOverlay: Bool) -> Bool { true }
+}
+
+/// Settings → Rings. Takes a binding to persisted settings so checks can render and inspect live controls directly.
+struct RingsSettingsSection: View {
+    @Binding var saved: AppState.Persisted
+
+    private var tuckPeek: Binding<Bool> {
+        Binding(get: { saved.tuckPeek == true }, set: { saved.tuckPeek = $0 ? true : nil })
+    }
+    private var showsRemaining: Binding<Bool> {
+        Binding(get: { saved.showRemaining ?? false }, set: { saved.showRemaining = $0 })
+    }
+
+    var body: some View {
+        Toggle("Show usage rings on desktop", isOn: $saved.showOverlay)
+            .accessibilityLabel("Show usage rings on desktop")
+        Toggle("Always on top", isOn: $saved.alwaysOnTop)
+            .accessibilityLabel("Always on top")
+            .disabled(!SettingsView.ringsAlwaysOnTopEnabled(showOverlay: saved.showOverlay))
+            .opacity(SettingsView.ringsAlwaysOnTopEnabled(showOverlay: saved.showOverlay) ? 1 : 0.45)
+        Text("Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.")
+            .font(.caption).foregroundStyle(.pulseSecondary)
+            .opacity(saved.showOverlay ? 1 : 0.45)
+        Toggle("Peek when the pointer rests on the minimized rings", isOn: tuckPeek)
+            .accessibilityLabel("Peek when the pointer rests on the minimized rings")
+            .help("The rings slide out while the pointer stays on the sliver, and back when it leaves. Off, only a click brings them back.")
+            .disabled(!SettingsView.ringsPeekEnabled(showOverlay: saved.showOverlay))
+            .opacity(SettingsView.ringsPeekEnabled(showOverlay: saved.showOverlay) ? 1 : 0.45)
+        Toggle("Show what's left", isOn: showsRemaining)
+            .accessibilityLabel("Show what's left")
+            .help("Rings, bars and percentages show what's left of each limit instead of what's used, emptying as you use it.")
+            .disabled(!SettingsView.ringsShowRemainingEnabled(showOverlay: saved.showOverlay))
+    }
 }
 
 /// Codex pet → Reset remembered approvals: disabled when empty, confirms before clearing, and reports completion.

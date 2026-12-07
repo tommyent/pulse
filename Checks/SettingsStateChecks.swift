@@ -709,6 +709,31 @@ enum SettingsStateChecks {
         let linkOn = peakLinkBlue(repOn, yRange: 480..<630)
         assert(linkOn > 0.75 && linkOff > 0.75 && abs(linkOn - linkOff) < 0.08,
                "Get Rex… link must stay full strength when reminders are off: on=\(linkOn) off=\(linkOff)")
+        // Fix F: inspect the real live Rings Toggle controls (NSSwitch.isEnabled) when desktop rings are off vs on.
+        func ringSwitchStates(showOverlay: Bool) -> [Bool] {
+            var p = AppState.Persisted()
+            p.showOverlay = showOverlay
+            let host = NSHostingView(rootView: Form { Section { RingsSettingsSection(saved: .constant(p)) } }
+                .formStyle(.grouped).frame(width: 460, height: 320))
+            host.frame = NSRect(x: 0, y: 0, width: 460, height: 320)
+            let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            win.contentView = host
+            for _ in 0 ..< 8 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() }
+            defer { win.close() }
+            func switches(in v: NSView) -> [NSSwitch] {
+                ((v as? NSSwitch).map { [$0] } ?? []) + v.subviews.flatMap(switches)
+            }
+            // AppKit view y=0 is at the bottom, so higher y in host coordinates is higher on screen (top-to-bottom).
+            return switches(in: host)
+                .sorted { $0.convert($0.bounds, to: host).midY > $1.convert($1.bounds, to: host).midY }
+                .map(\.isEnabled)
+        }
+        let ringsOffControls = ringSwitchStates(showOverlay: false)
+        assert(ringsOffControls == [true, false, false, true],
+               "Rings live controls with desktop rings off must be [Show=on, AlwaysOnTop=off, Peek=off, ShowWhatsLeft=on]: \(ringsOffControls)")
+        let ringsOnControls = ringSwitchStates(showOverlay: true)
+        assert(ringsOnControls == [true, true, true, true],
+               "Rings live controls with desktop rings on must all be enabled: \(ringsOnControls)")
         switchWindow.close()
     }
 

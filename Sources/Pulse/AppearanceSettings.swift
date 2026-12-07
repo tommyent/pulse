@@ -965,10 +965,17 @@ struct ThemeBrowser: View {
         }
     }
 
+    @discardableResult
+    static func performRemove(_ theme: PulseTheme, replacement: PulseTheme, in themes: ThemeStore,
+                              choice: Binding<ThemeChoice>, trash: ThemeTrash,
+                              done: @escaping @MainActor (Result<Void, ThemeStore.Problem>) -> Void = { _ in }) -> Int {
+        choice.wrappedValue.replaceRemovedTheme(theme.id, with: replacement.id)
+        return themes.trashTheme(id: theme.id, trash: trash.move, done: done)
+    }
+
     private func confirmRemove(_ theme: PulseTheme, replacement: PulseTheme) {
-        saved.themeChoice.replaceRemovedTheme(theme.id, with: replacement.id)
         pendingRemoval = nil
-        themes.trashTheme(id: theme.id, trash: trash.move) { result in
+        Self.performRemove(theme, replacement: replacement, in: themes, choice: $saved.themeChoice, trash: trash) { result in
             switch result {
             case .success:
                 importBatch = nil

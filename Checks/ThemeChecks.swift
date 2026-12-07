@@ -1056,21 +1056,33 @@ enum ThemeChecks {
         assert(fm.fileExists(atPath: folder.appending(path: "flat.json").path), "built-in file stays untouched")
         assert(!fm.fileExists(atPath: fakeTrash.appending(path: "flat.json").path), "built-in never trashed")
 
-        var activeChoice = ThemeChoice(mode: .dark, light: "groove-white", dark: "my-ember", classic: "classic-solid")
-        let replacement = store.replacementAfterRemoving("my-ember", in: activeChoice)
+        // Fix F: remove one imported theme chosen for BOTH Light and Dark looks through ThemeBrowser.performRemove.
+        let bothLooksURL = elsewhere.appending(path: "both-looks.json")
+        var bothLooksFile = PulseThemeFile.flat
+        bothLooksFile.name = "Both Looks"
+        bothLooksFile.look.gloss = nil
+        try! ThemeStore.file(bothLooksFile).write(to: bothLooksURL)
+        _ = takeOne(bothLooksURL)
+        let bothLooksTheme = store.themes.first { $0.id == "both-looks" }!
+        var activeChoice = ThemeChoice(mode: .auto, light: "both-looks", dark: "both-looks", classic: "classic-solid")
+        let replacement = store.replacementAfterRemoving("both-looks", in: activeChoice)
         assert(replacement.id == "classic-solid" && replacement.file.name == "Gloss", "replacement is the fallback theme: \(replacement.id)")
-        activeChoice.replaceRemovedTheme("my-ember", with: replacement.id)
         var removeResult: Result<Void, ThemeStore.Problem>?
-        settle(store, store.trashTheme(id: "my-ember", trash: moveToScratchTrash) { removeResult = $0 })
+        let choiceBinding = Binding(get: { activeChoice }, set: { activeChoice = $0 })
+        settle(store, ThemeBrowser.performRemove(bothLooksTheme, replacement: replacement, in: store,
+                                                 choice: choiceBinding, trash: ThemeTrash(move: moveToScratchTrash)) { removeResult = $0 })
         if case .success = removeResult {} else { fatalError("Move to Trash removes imported theme: \(String(describing: removeResult))") }
-        assert(!fm.fileExists(atPath: folder.appending(path: "my-ember.json").path), "removed from Themes folder")
-        assert(fm.fileExists(atPath: fakeTrash.appending(path: "my-ember.json").path), "moved to injected Trash folder")
-        assert(!store.themes.contains { $0.id == "my-ember" }, "unlisted after removal")
-        assert(store.theme(for: .dark, in: activeChoice).id == "classic-solid", "saved choice still resolves to replacement")
+        assert(!fm.fileExists(atPath: folder.appending(path: "both-looks.json").path), "removed from Themes folder")
+        assert(fm.fileExists(atPath: fakeTrash.appending(path: "both-looks.json").path), "moved to injected Trash folder")
+        assert(!store.themes.contains { $0.id == "both-looks" }, "unlisted after removal")
+        assert(activeChoice.light == "classic-solid" && activeChoice.dark == "classic-solid",
+               "removing theme in both looks replaces both Light and Dark slots: \(activeChoice)")
+        assert(store.theme(for: .light, in: activeChoice).id == "classic-solid" && store.theme(for: .dark, in: activeChoice).id == "classic-solid",
+               "saved choices still resolve to Gloss in both looks")
         // even without updating the choice, a removed id still resolves cleanly via fallback
-        let dangling = ThemeChoice(mode: .dark, light: "groove-white", dark: "my-ember", classic: "classic-solid")
-        assert(store.theme(for: .dark, in: dangling).id == "classic-solid", "dangling id resolves to fallback")
-        // ThemeBrowser fits within Settings' smallest window (651 x 376 pt) even with warning or batch feedback
+        let dangling = ThemeChoice(mode: .dark, light: "both-looks", dark: "both-looks", classic: "classic-solid")
+        assert(store.theme(for: .dark, in: dangling).id == "classic-solid" && store.theme(for: .light, in: dangling).id == "classic-solid",
+               "dangling id resolves to fallback in both looks")
         let browserState = AppState.Persisted()
         let normalBrowser = NSHostingController(rootView: ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store))
         let normalSize = normalBrowser.sizeThatFits(in: CGSize(width: 618, height: 0))
