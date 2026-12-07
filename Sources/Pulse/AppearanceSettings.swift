@@ -67,6 +67,7 @@ struct AppearanceSettings: View {
     private var theme: PulseTheme { themes.theme(for: slot, in: saved.themeChoice) }
 
     static func showsOtherLookLink(mode: AppearanceMode) -> Bool { mode == .auto }
+    static let maxContentWidth: CGFloat = 540
 
     var body: some View {
         ScrollView {
@@ -149,8 +150,9 @@ struct AppearanceSettings: View {
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
                 if let pictureError { Text(pictureError).foregroundStyle(.red) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: Self.maxContentWidth, alignment: .leading)
             .padding(20)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .overlay { if isDropTarget { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
         .dropDestination(for: URL.self) { urls, _ in
