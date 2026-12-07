@@ -157,12 +157,27 @@ mod tests {
             *rendered_card.borrow_mut() = Some(out);
         });
 
-        for (look, dark) in
-            [(Look::Windows, true), (Look::Windows, false), (Look::Classic, true), (Look::Windows, false)]
-        {
+        let mut bundled_fonts = None;
+        for (look, dark, use_system_face) in [
+            (Look::Windows, true, false),
+            (Look::Windows, false, false),
+            (Look::Windows, true, true),
+            (Look::Classic, true, false),
+            (Look::Windows, false, false),
+        ] {
             rail.dock.look = look;
             ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
             Palette::install(&ctx, look);
+            if use_system_face {
+                let bundled = ctx.fonts(|fonts| fonts.definitions().clone());
+                let mut fonts = bundled.clone();
+                // Use an available face to exercise the same set_fonts transition as Segoe UI Variable.
+                fonts.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "Hack".into());
+                ctx.set_fonts(fonts);
+                bundled_fonts = Some(bundled);
+            } else if let Some(bundled) = bundled_fonts.take() {
+                ctx.set_fonts(bundled);
+            }
             let palette = Palette::of(look, dark);
             let mut root_input = input(ViewportId::ROOT, vec2(380.0, 520.0));
             root_input.viewports.get_mut(&ViewportId::ROOT).unwrap().minimized = Some(true);
@@ -173,6 +188,16 @@ mod tests {
                 });
             });
             let mut pending = root.textures_delta;
+            if look == Look::Classic {
+                let full = pending
+                    .set
+                    .get(&TextureId::default())
+                    .is_some_and(|deltas| deltas.iter().any(egui::epaint::ImageDelta::is_whole));
+                if !full {
+                    pending.clear();
+                }
+                assert!(full, "Dark to Gloss should replace the font atlas when restoring the bundled face");
+            }
             let frame = rail.initial_window(&[area], 2.0, 5).unwrap();
             let mut rail_input = input(rail::id(), frame.size());
             let info = rail_input.viewports.get_mut(&rail::id()).unwrap();
@@ -189,6 +214,7 @@ mod tests {
             for (name, ink) in [("Antigravity Usage", palette.primary), ("Claude and GPT · Google", palette.secondary)]
             {
                 check_text(&ctx, &card, &card_texture, name, ink, palette.surface);
+                check_text(&ctx, &card, &uploaded.borrow(), name, ink, palette.surface);
             }
             for name in ["14%", "32%", "39%", "20%", "0%"] {
                 check_text(&ctx, &out, &uploaded.borrow(), name, palette.primary, palette.surface);
