@@ -23,6 +23,22 @@ public enum PulseFlavor: Equatable, Sendable {
     public var isInert: Bool { self == .inert }
 }
 
+/// Launch decision for `PulseApp.init`: replace only the exact matching bundle ID, or exit before app setup if inert.
+public enum PulseLaunchPolicy: Equatable, Sendable {
+    case run(replaceBundleIdentifier: String)
+    case refuseInert(message: String)
+
+    public static let inertMessage = "Pulse must be launched from an app bundle (use ./package.sh or ./scripts/preview.sh)."
+
+    public static func evaluate(bundleIdentifier: String?) -> PulseLaunchPolicy {
+        switch PulseFlavor.resolve(bundleIdentifier: bundleIdentifier) {
+        case .real: .run(replaceBundleIdentifier: PulseStorage.realBundleIdentifier)
+        case .preview: .run(replaceBundleIdentifier: PulseStorage.previewBundleIdentifier)
+        case .inert: .refuseInert(message: inertMessage)
+        }
+    }
+}
+
 public enum PulseStorage {
     public static let realBundleIdentifier = "io.github.tommyent.pulse"
     public static let previewBundleIdentifier = "io.github.tommyent.pulse.preview"
@@ -52,6 +68,32 @@ public enum PulseStorage {
         case .preview: appSupport.appending(path: "Pulse Preview")
         case .inert: nil
         }
+    }
+
+    /// Whether `url` resolves (after following symlinks, including across non-existent trailing path components)
+    /// to the real Pulse folder or anything inside it under `appSupport`.
+    public static func isInRealFolder(
+        _ url: URL,
+        appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    ) -> Bool {
+        let realRoot = canonicalPath(appSupport.appending(path: "Pulse"))
+        let target = canonicalPath(url)
+        return target == realRoot || target.hasPrefix(realRoot + "/")
+    }
+
+    private static func canonicalPath(_ url: URL) -> String {
+        var tail: [String] = []
+        var cur = url.standardizedFileURL
+        let fm = FileManager.default
+        while !fm.fileExists(atPath: cur.path), cur.path != "/" {
+            tail.append(cur.lastPathComponent)
+            cur = cur.deletingLastPathComponent()
+        }
+        var resolved = cur.resolvingSymlinksInPath().standardizedFileURL
+        for part in tail.reversed() {
+            resolved = resolved.appendingPathComponent(part)
+        }
+        return resolved.standardizedFileURL.path
     }
 
     /// Real Pulse data directory used by the bundled `pulse` CLI helper (which runs without a bundle ID of its own).

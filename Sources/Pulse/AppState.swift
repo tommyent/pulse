@@ -149,7 +149,14 @@ final class AppState: ObservableObject {
         /// The settings at `url`, and whether a save may replace that file. Anything Pulse couldn't read first gets a copy
         /// beside it, named for its contents so each version is kept once, because the next save would otherwise erase it.
         /// With no copy, or a file that's there but can't be opened right now, saves wait: nothing is lost that way.
-        static func load(from url: URL) -> (settings: Persisted, canReplace: Bool) {
+        static func load(
+            from url: URL,
+            processFlavor: PulseFlavor = .current,
+            appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        ) -> (settings: Persisted, canReplace: Bool) {
+            guard processFlavor.isRealApp || !PulseStorage.isInRealFolder(url, appSupport: appSupport) else {
+                return (Persisted(), false)
+            }
             let fm = FileManager.default
             guard fm.fileExists(atPath: url.path) else { return (Persisted(), true) }
             guard let data = try? Data(contentsOf: url) else {
@@ -168,9 +175,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    var showsPet: Bool { flavor.isRealApp && (persisted.showPet ?? true) }
+    var showsPet: Bool { processFlavor.isRealApp && flavor.isRealApp && (persisted.showPet ?? true) }
     var showPetBinding: Binding<Bool> {
-        Binding(get: { self.showsPet }, set: { if self.flavor.isRealApp { self.persisted.showPet = $0 } })
+        Binding(get: { self.showsPet }, set: { if self.processFlavor.isRealApp && self.flavor.isRealApp { self.persisted.showPet = $0 } })
     }
     var voiceHotKey: HotKeyCombo { persisted.voiceHotKey ?? .voiceDefault }
     var voiceHotKeyBinding: Binding<HotKeyCombo> {
@@ -223,6 +230,9 @@ final class AppState: ObservableObject {
     @Published var menuOpen = false
     @Published var settingsTab = SettingsPane.appearance   // the pane Settings shows, kept while Pulse runs; Break settings… opens Breaks
     let flavor: PulseFlavor
+    private let processFlavor: PulseFlavor
+    private let appSupport: URL
+    private let allowLiveFetch: Bool
     let storageDirectory: URL?
     let stateURL: URL?
     let snapshotsURL: URL?
@@ -235,41 +245,81 @@ final class AppState: ObservableObject {
 
     init(flavor: PulseFlavor = .current,
          directory: URL? = nil,
-         fetch: (@Sendable (AccountID) async -> AccountSnapshot)? = nil) {
-        self.flavor = flavor
-        let resolvedDir = directory ?? PulseStorage.appDirectory(flavor: flavor)
+         fetch: (@Sendable (AccountID) async -> AccountSnapshot)? = nil,
+         appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+         processFlavor: PulseFlavor = .current,
+         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+         defaultFetch: @escaping @Sendable (AccountID, PulseFlavor) async -> AccountSnapshot = { id, fl in await fetchSnapshot(id, flavor: fl) },
+         schedulePoll: ((@MainActor @escaping () -> Void) -> Void)? = nil) {
+        self.processFlavor = processFlavor
+        self.appSupport = appSupport
+        let inRealProcess = processFlavor.isRealApp
+
+        // Resolve effective flavor and directory before any filesystem call.
+        let effectiveFlavor: PulseFlavor
+        let resolvedDir: URL?
+        if flavor == .inert {
+            effectiveFlavor = .inert
+            resolvedDir = nil
+        } else if let directory {
+            if !inRealProcess && PulseStorage.isInRealFolder(directory, appSupport: appSupport) {
+                effectiveFlavor = .inert
+                resolvedDir = nil
+            } else {
+                effectiveFlavor = flavor
+                resolvedDir = directory
+            }
+        } else if flavor == .real && !inRealProcess {
+            effectiveFlavor = .real
+            resolvedDir = nil
+        } else {
+            effectiveFlavor = flavor
+            resolvedDir = PulseStorage.appDirectory(flavor: flavor, appSupport: appSupport)
+        }
+
+        let canLiveFetch = effectiveFlavor.isRealApp && (inRealProcess || fetch != nil)
+        let allowPoll = inRealProcess && effectiveFlavor.isRealApp
         let resolvedStateURL = resolvedDir?.appending(path: "state.json")
         let resolvedSnapshotsURL = resolvedDir?.appending(path: "snapshots.json")
+
+        self.flavor = effectiveFlavor
+        self.allowLiveFetch = canLiveFetch
         self.storageDirectory = resolvedDir
         self.stateURL = resolvedStateURL
         self.snapshotsURL = resolvedSnapshotsURL
         self.fetches = ProviderFetches { id in
             if let fetch {
-                guard flavor.isRealApp else { return PreviewFixtures.snapshot(for: id) }
+                guard canLiveFetch else { return PreviewFixtures.snapshot(for: id) }
                 return await fetch(id)
             }
-            return await fetchSnapshot(id, flavor: flavor)
+            guard inRealProcess && effectiveFlavor.isRealApp else { return PreviewFixtures.snapshot(for: id) }
+            return await defaultFetch(id, processFlavor)
         }
-        let hadStateFile = resolvedStateURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+
+        let hadStateFile: Bool = if effectiveFlavor.isPreview, let resolvedStateURL {
+            fileExists(resolvedStateURL.path)
+        } else {
+            false
+        }
         let loaded: (settings: Persisted, canReplace: Bool) = {
-            guard flavor != .inert, let resolvedStateURL else { return (Persisted(), false) }
-            return Persisted.load(from: resolvedStateURL)
+            guard effectiveFlavor != .inert, let resolvedStateURL else { return (Persisted(), false) }
+            return Persisted.load(from: resolvedStateURL, processFlavor: processFlavor, appSupport: appSupport)
         }()
         var saved = loaded.settings
-        canSave = flavor != .inert && loaded.canReplace
+        canSave = effectiveFlavor != .inert && resolvedStateURL != nil && loaded.canReplace
         // accounts added since state.json was written start enabled, as on a fresh install
         for id in AccountID.allCases where !saved.order.contains(id) {
             saved.order.append(id)
             saved.enabled.insert(id)
         }
-        if flavor.isPreview && !hadStateFile {
+        if effectiveFlavor.isPreview && !hadStateFile {
             saved.breaks.enabled = false
             saved.battery.alerts = false
             saved.dock = .left
         }
         persisted = saved
         defer { Self.shared = self }
-        guard flavor.isRealApp else {
+        guard canLiveFetch else {
             snapshots = Dictionary(uniqueKeysWithValues: AccountID.allCases.map { ($0, PreviewFixtures.snapshot(for: $0)) })
             if let first = enabledAccounts.first { selected = first }
             return
@@ -279,18 +329,29 @@ final class AppState: ObservableObject {
             .flatMap { try? JSONDecoder().decode([AccountID: AccountSnapshot].self, from: $0) } ?? [:]
         for k in cached.keys where cached[k]?.health == .ok { cached[k]?.health = .stale }
         snapshots = cached
-        // a sign-out or failed runs from before the quit hold agy back after the launch too
-        agy = AgyPause(restoring: saved.agyHold, marker: AntigravityAdapter.sessionMarker(flavor: flavor))
-        if cached[.claude]?.source == .officialUsagePage { ClaudeWeb.connected = true }   // signed in before this was remembered
+        if inRealProcess {
+            // a sign-out or failed runs from before the quit hold agy back after the launch too
+            agy = AgyPause(restoring: saved.agyHold, marker: AntigravityAdapter.sessionMarker(flavor: processFlavor))
+            if cached[.claude]?.source == .officialUsagePage { ClaudeWeb.connected = true }   // signed in before this was remembered
+        }
         if let first = enabledAccounts.first { selected = first }
 
+        guard allowPoll else { return }
         // shortcut: one flat 2-min poll for everything; per-adapter budgets if a provider ever throttles
         didStartPoll = true
-        Task {
-            while true {
-                await refreshAll()
-                try? await Task.sleep(for: .seconds(120))
+        let startPoll: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            Task {
+                while true {
+                    await self.refreshAll()
+                    try? await Task.sleep(for: .seconds(120))
+                }
             }
+        }
+        if let schedulePoll {
+            schedulePoll(startPoll)
+        } else {
+            startPoll()
         }
     }
     var enabledAccounts: [AccountID] {
@@ -330,7 +391,7 @@ final class AppState: ObservableObject {
     }
 
     func refreshAll(manual: Bool = false) async {
-        guard flavor.isRealApp else {
+        guard allowLiveFetch else {
             for id in enabledAccounts { snapshots[id] = PreviewFixtures.snapshot(for: id) }
             if flavor.isPreview { saveSnapshots() }
             return
@@ -340,13 +401,15 @@ final class AppState: ObservableObject {
         refreshing = true
         repeat {
             refreshRequested = false
-            agy.passStarted(marker: AntigravityAdapter.sessionMarker(flavor: flavor))
+            if processFlavor.isRealApp { agy.passStarted(marker: AntigravityAdapter.sessionMarker(flavor: processFlavor)) }
             await withTaskGroup(of: AccountSnapshot?.self) { group in
                 for id in enabledAccounts where !(id == .antigravity && agy.paused) {
                     group.addTask { [fetches] in await fetches.answer(id) }
                 }
                 for await case let snap? in group {
-                    if snap.id == .antigravity { agy.update(with: snap, marker: AntigravityAdapter.sessionMarker(flavor: flavor)) }
+                    if processFlavor.isRealApp, snap.id == .antigravity {
+                        agy.update(with: snap, marker: AntigravityAdapter.sessionMarker(flavor: processFlavor))
+                    }
                     // keep last good windows for stale display instead of blanking the card
                     if snap.windows.isEmpty, let old = snapshots[snap.id], !old.windows.isEmpty,
                        snap.health == .providerError {
@@ -364,14 +427,15 @@ final class AppState: ObservableObject {
     }
 
     private func saveSnapshots() {
-        guard flavor != .inert, let dir = storageDirectory, let url = snapshotsURL else { return }
+        guard flavor != .inert, let dir = storageDirectory, let url = snapshotsURL,
+              processFlavor.isRealApp || !PulseStorage.isInRealFolder(dir, appSupport: appSupport) else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? JSONEncoder().encode(snapshots).write(to: url, options: .atomic)
     }
 
     /// The windows that just crossed 98% go to Pulse's own alert, which stays on screen until dismissed.
     private func announceNearLimit(_ snap: AccountSnapshot) {
-        guard flavor.isRealApp else { return }
+        guard processFlavor.isRealApp && flavor.isRealApp else { return }
         let before = persisted.limitAlerts ?? [:]
         var alerted = before
         let crossed = snap.newlyNearLimit(alerted: &alerted)
@@ -379,7 +443,6 @@ final class AppState: ObservableObject {
         guard !crossed.isEmpty else { return }
         LimitAlert.shared.show(snap, crossed: crossed, state: self)
     }
-
     func isEnabled(_ id: AccountID) -> Binding<Bool> {
         Binding(
             get: { self.persisted.enabled.contains(id) },
@@ -403,7 +466,8 @@ final class AppState: ObservableObject {
     }
 
     private func save() {
-        guard flavor != .inert, canSave, let dir = storageDirectory, let url = stateURL else { return }
+        guard flavor != .inert, canSave, let dir = storageDirectory, let url = stateURL,
+              processFlavor.isRealApp || !PulseStorage.isInRealFolder(dir, appSupport: appSupport) else { return }
         saveCount += 1
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? JSONEncoder().encode(persisted).write(to: url, options: .atomic)

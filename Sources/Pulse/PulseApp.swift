@@ -49,14 +49,22 @@ struct PulseApp: App {
     static let menuBarIcon: NSImage? = PulseMenuBarIcon.make(from: Bundle.pulseResources)
 
     init() {
+        let replaceBundleID: String
+        switch PulseLaunchPolicy.evaluate(bundleIdentifier: Bundle.main.bundleIdentifier) {
+        case let .run(id):
+            replaceBundleID = id
+        case let .refuseInert(message):
+            fputs("\(message)\n", stderr)
+            Foundation.exit(1)
+        }
         // Set the application so AppKit panels and SwiftUI presentations share one appearance.
         NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         // A write to a Codex child that just exited raises SIGPIPE, which would kill Pulse silently.
         // Ignored, the write throws EPIPE instead and the existing error paths report it.
         signal(SIGPIPE, SIG_IGN)
-        // single instance: a new launch replaces any running one
+        // single instance: a new launch replaces only a running instance with the exact same bundle ID
         for app in NSWorkspace.shared.runningApplications
-        where app.bundleIdentifier == (Bundle.main.bundleIdentifier ?? "io.github.tommyent.pulse")
+        where app.bundleIdentifier == replaceBundleID
             && app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             app.forceTerminate()
         }
