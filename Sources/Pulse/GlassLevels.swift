@@ -49,7 +49,11 @@ extension EnvironmentValues {
     }()
 
     /// The picture for a setting, and the key it's cached under.
-    static func picture(_ s: GlassSetting, folder: URL = folder, appSupport: URL? = nil) -> (image: CGImage, key: String)? {
+    static func picture(_ s: GlassSetting) -> (image: CGImage, key: String)? {
+        picture(s, folder: folder, appSupport: nil)
+    }
+
+    static func picture(_ s: GlassSetting, folder: URL, appSupport: URL? = nil) -> (image: CGImage, key: String)? {
         let folderAllowed = PulseFlavor.current.isRealApp || !PulseStorage.isInRealFolder(folder, appSupport: appSupport)
         if folderAllowed, let name = s.wallpaper, name != "pulse", isFileName(name), let p = load(folder.appending(path: name)) { return p }
         if s.wallpaper == nil, let url = NSScreen.main.flatMap({ NSWorkspace.shared.desktopImageURL(for: $0) }), isApples(url),
