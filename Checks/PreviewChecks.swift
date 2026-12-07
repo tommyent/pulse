@@ -1,0 +1,172 @@
+// Run from the project:
+// SPARKLE=.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64
+// swiftc -F "$SPARKLE" -Xlinker -rpath -Xlinker "$SPARKLE" Sources/PulseCore/*.swift \
+//   $(find Sources/Pulse -name "*.swift" ! -name PulseApp.swift) Checks/PreviewChecks.swift -o /tmp/pulse-preview-check && /tmp/pulse-preview-check
+import AppKit
+import Foundation
+import ServiceManagement
+import SwiftUI
+
+extension Bundle {
+    static let pulseResources = Bundle(path: URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appending(path: "Sources/Pulse").path)!
+}
+
+final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
+
+@main enum PreviewChecks {
+    static func main() async {
+        await MainActor.run {
+            _ = NSApplication.shared
+            checkFlavorAndPaths()
+            checkHotKeyAndShortcuts()
+            checkUpdaterOff()
+            checkLoginItemOff()
+            checkRexOffAndSimulatedQuiet()
+            checkVisualMarks()
+        }
+        await checkProvidersAndPushoverOff()
+        print("Preview checks passed: flavor & bundle ID, isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
+    }
+
+    // Requirements 1, 2, 6: single bundle-ID flavor check and shared Application Support path helper.
+    @MainActor static func checkFlavorAndPaths() {
+        assert(PulseStorage.realBundleIdentifier == "io.github.tommyent.pulse")
+        assert(PulseStorage.previewBundleIdentifier == "io.github.tommyent.pulse.preview")
+        assert(PulseStorage.isPreview(bundleIdentifier: "io.github.tommyent.pulse.preview") == true,
+               "preview bundle ID must be recognized as preview")
+        assert(PulseStorage.isPreview(bundleIdentifier: "io.github.tommyent.pulse") == false,
+               "real bundle ID must not be recognized as preview")
+        assert(PulseStorage.isPreview(bundleIdentifier: nil) == false,
+               "nil bundle ID must not be recognized as preview")
+        assert(PulseStorage.isPreview(bundleIdentifier: "com.example.other") == false,
+               "unrelated bundle ID must not be recognized as preview")
+
+        let base = URL(filePath: "/tmp/pulse-app-support-check")
+        let previewDir = PulseStorage.directory(preview: true, appSupport: base)
+        let realDir = PulseStorage.directory(preview: false, appSupport: base)
+        assert(previewDir.path == "/tmp/pulse-app-support-check/Pulse Preview",
+               "preview directory must be 'Pulse Preview', got: \(previewDir.path)")
+        assert(realDir.path == "/tmp/pulse-app-support-check/Pulse",
+               "real directory must be 'Pulse', got: \(realDir.path)")
+        assert(previewDir != realDir, "preview and real Application Support directories must differ")
+    }
+
+    // Requirement 3 & 5: never reaches a provider adapter; returns healthy sample snapshots well below 98%; Pushover off.
+    static func checkProvidersAndPushoverOff() async {
+        for id in AccountID.allCases {
+            var liveCalled = false
+            let snap = await fetchSnapshot(id, preview: true) { calledID in
+                liveCalled = true
+                return AccountSnapshot(id: calledID, displayName: calledID.displayName, planLabel: "Live",
+                                       health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
+            }
+            assert(!liveCalled, "provider adapter must NEVER be reached in preview for \(id)")
+            assert(snap.id == id && snap.health == .ok && snap.source == .mock,
+                   "preview snapshot for \(id) must be ok mock data: \(snap)")
+            assert(!snap.windows.isEmpty, "preview snapshot for \(id) must have sample windows")
+            var alerted: [String: Date] = [:]
+            assert(snap.newlyNearLimit(alerted: &alerted).isEmpty,
+                   "preview sample usage for \(id) must not trip near-limit alerts")
+            for w in snap.windows {
+                if let pct = w.percentUsed {
+                    assert(pct >= 10 && pct < 80, "typical sample percentage expected for \(id).\(w.id): \(pct)")
+                }
+            }
+        }
+        await MainActor.run {
+            for id in AccountID.allCases {
+                assert(SettingsView.accountControl(for: id, enabled: true, snapshot: nil, preview: true) == .label("Sample data"),
+                       "Accounts pane must show Sample data without Connect/Disconnect for \(id)")
+            }
+        }
+        assert(Pushover.configured(preview: true) == false, "Pushover.configured must be false in preview")
+        let pushResult = await BatteryAlerts.push(title: "Test", message: "Body", preview: true)
+        assert(pushResult == "Pushover is off in Pulse Preview", "Pushover push must refuse in preview: \(String(describing: pushResult))")
+    }
+
+    // Requirement 4: HotKey is never created in preview and agents shortcut is suppressed.
+    @MainActor static func checkHotKeyAndShortcuts() {
+        assert(HotKey(.voiceDefault, preview: true) == nil, "voice HotKey must never be created in preview")
+        assert(HotKey(.agentsDefault, preview: true) == nil, "agents HotKey must never be created in preview")
+        var persisted = AppState.Persisted()
+        persisted.agents.showOnRail = true
+        let shortcut = persisted.agentsShortcut(rexFound: true, preview: true)
+        assert(shortcut.combo == nil && shortcut.note == nil,
+               "agents shortcut must be nil in preview: \(shortcut)")
+    }
+
+    // Requirement 4: Sparkle updater is never started in preview.
+    @MainActor static func checkUpdaterOff() {
+        assert(Updates.allowsUpdater(preview: true) == false, "updater must not be allowed in preview")
+        assert(Updates.allowsUpdater(preview: false) == true, "updater must be allowed in normal builds")
+        let updates = Updates()
+        assert(updates.startIfAllowed(preview: true) == false, "startIfAllowed(preview: true) must return false")
+        assert(!updates.isStarted, "Sparkle updater controller must not be instantiated in preview")
+    }
+
+    // Requirement 4: Launch at login never calls SMAppService in preview.
+    @MainActor static func checkLoginItemOff() {
+        var readCalled = false
+        var setCalled = false
+        let controller = LoginItemController(
+            preview: true,
+            readStatus: { readCalled = true; return .enabled },
+            setRegistered: { _ in setCalled = true }
+        )
+        controller.refresh()
+        controller.setEnabled(true)
+        controller.setEnabled(false)
+        assert(!readCalled, "SMAppService.status must never be called in preview")
+        assert(!setCalled, "SMAppService.register/unregister must never be called in preview")
+        assert(controller.status == .notRegistered, "preview login item status must stay .notRegistered")
+    }
+
+    // Requirement 3 & 5: Rex is never invoked in preview; stand-in agents are quiet (0 needing attention).
+    @MainActor static func checkRexOffAndSimulatedQuiet() {
+        var findCalled = false
+        let rex = RexAgents(preview: true, find: {
+            findCalled = true
+            return URL(filePath: "/usr/local/bin/rex")
+        })
+        rex.want(true, for: "preview-check")
+        assert(!findCalled, "Rex executable lookup must never be called in preview")
+        assert(rex.agents.count == 3, "preview stand-in must supply 3 agents: \(rex.agents)")
+        let board = AgentBoard(rex.agents, dismissed: [:], now: .now)
+        assert(board.needsYou == 0, "preview stand-in agents must not trigger alerts/sounds: \(board)")
+        rex.want(false, for: "preview-check")
+    }
+
+    // Requirement 9: About text and amber P menu bar icon clearly distinguish Pulse Preview from Pulse.
+    @MainActor static func checkVisualMarks() {
+        let info: [String: Any] = ["CFBundleShortVersionString": "0.6.0", "CFBundleVersion": "15"]
+        assert(AboutPulse.line(info, preview: true) == "Pulse Preview 0.6.0 (15)", AboutPulse.line(info, preview: true))
+        assert(AboutPulse.line(info, preview: false) == "Pulse 0.6.0 (15)", AboutPulse.line(info, preview: false))
+
+        let realIcon = PulseMenuBarIcon.make(from: Bundle.pulseResources, preview: false)!
+        let previewIcon = PulseMenuBarIcon.make(from: Bundle.pulseResources, preview: true)!
+        assert(realIcon.isTemplate == true, "real Pulse menu bar icon must stay a monochrome template")
+        assert(previewIcon.isTemplate == false, "Pulse Preview menu bar icon must be non-template tinted")
+
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        previewIcon.draw(in: NSRect(x: 0, y: 0, width: 36, height: 36))
+        NSGraphicsContext.restoreGraphicsState()
+        var amberPixels = 0
+        for y in 0 ..< 36 {
+            for x in 0 ..< 36 {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if c.alphaComponent > 0.5 && c.redComponent > 0.7 && c.greenComponent > 0.3 && c.blueComponent < 0.25 {
+                    amberPixels += 1
+                }
+            }
+        }
+        assert(amberPixels > 40, "preview menu bar icon must render visible amber tint/badge: \(amberPixels) pixels")
+    }
+}

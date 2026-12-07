@@ -40,6 +40,9 @@ SPARKLE="$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x
 swiftc -F "$SPARKLE" -Xlinker -rpath -Xlinker "$SPARKLE" \
     Sources/PulseCore/*.swift $(find Sources/Pulse -name "*.swift" ! -name PulseApp.swift) Checks/SettingsStateChecks.swift Checks/ThemeChecks.swift -o "$OUT/state"
 "$OUT/state"
+swiftc -F "$SPARKLE" -Xlinker -rpath -Xlinker "$SPARKLE" \
+    Sources/PulseCore/*.swift $(find Sources/Pulse -name "*.swift" ! -name PulseApp.swift) Checks/PreviewChecks.swift -o "$OUT/preview"
+"$OUT/preview"
 ./Checks/ClassicRenderChecks.sh   # Glass and Gloss draw byte for byte as before skins
 swiftc Sources/PulseCore/Models.swift Sources/Pulse/HotKey.swift Checks/VoiceShortcutChecks.swift -o "$OUT/voice-shortcut"
 "$OUT/voice-shortcut"
