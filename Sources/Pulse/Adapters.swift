@@ -809,7 +809,6 @@ enum AntigravityAdapter {
     /// in ~/.gemini. An agy that refuses `--log-file` gives no report: a failure like any other, its output still read.
     static func usage(_ agy: URL, into snap: AccountSnapshot) async -> AccountSnapshot {
         var snap = snap
-        guard PulseFlavor.current.isRealApp else { return snap }
         let answer = await run(agy, ["-p", "/usage", "--output-format", "json", "--print-timeout", "45s",
                                      "--log-file", "agy.log"], timeout: .seconds(60))
         guard let report = answer else {
