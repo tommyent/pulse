@@ -254,7 +254,7 @@ fn main() -> eframe::Result {
                 service,
                 rail: Arc::new(Mutex::new(rail::Rail::new(&cc.egui_ctx, monitor, dock))),
                 #[cfg(windows)]
-                system_font: system_font::SystemFontTrial::from_environment(),
+                system_font: system_font::SystemFont::from_system(),
                 _tray: tray,
                 #[cfg(windows)]
                 tray_light: light,
@@ -284,7 +284,7 @@ struct Pulse {
     service: Arc<dyn UsageService>,
     rail: Arc<Mutex<rail::Rail>>,
     #[cfg(windows)]
-    system_font: Option<system_font::SystemFontTrial>,
+    system_font: Option<system_font::SystemFont>,
     _tray: TrayIcon,
     #[cfg(windows)]
     tray_light: bool,
@@ -576,8 +576,8 @@ impl eframe::App for Pulse {
         let mut rail = self.rail.lock().unwrap();
         let before = rail.dock;
         #[cfg(windows)]
-        if let Some(trial) = &mut self.system_font {
-            trial.apply(&ctx, rail.dock.look);
+        if let Some(font) = &mut self.system_font {
+            font.apply(&ctx, rail.dock.look);
         }
         if rail.dock.look == dock::Look::Classic {
             classic::panel(ui, 0.0, &rail.marks.gloss, false, None);
