@@ -500,24 +500,28 @@ struct BubbleShape: Shape {
         case .top:      body = CGRect(x: 0, y: t, width: rect.width, height: rect.height - t)
         case .bottom:   body = CGRect(x: 0, y: 0, width: rect.width, height: rect.height - t)
         }
+        // Extend the tail's slanted sides slightly into `body` so `union` absorbs the base cleanly even where
+        // continuous 18 pt corners curve past 18 pt from the edge (~27.5 pt).
+        let inset: CGFloat = 4
+        let half = 12 * (t + inset) / t
         var p = Path()
         switch edge {
         case .trailing:
-            p.move(to: CGPoint(x: body.maxX, y: rect.minY + c - 12))
+            p.move(to: CGPoint(x: body.maxX - inset, y: rect.minY + c - half))
             p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + c))
-            p.addLine(to: CGPoint(x: body.maxX, y: rect.minY + c + 12))
+            p.addLine(to: CGPoint(x: body.maxX - inset, y: rect.minY + c + half))
         case .leading:
-            p.move(to: CGPoint(x: body.minX, y: rect.minY + c - 12))
+            p.move(to: CGPoint(x: body.minX + inset, y: rect.minY + c - half))
             p.addLine(to: CGPoint(x: 0, y: rect.minY + c))
-            p.addLine(to: CGPoint(x: body.minX, y: rect.minY + c + 12))
+            p.addLine(to: CGPoint(x: body.minX + inset, y: rect.minY + c + half))
         case .top:
-            p.move(to: CGPoint(x: rect.minX + c - 12, y: body.minY))
+            p.move(to: CGPoint(x: rect.minX + c - half, y: body.minY + inset))
             p.addLine(to: CGPoint(x: rect.minX + c, y: 0))
-            p.addLine(to: CGPoint(x: rect.minX + c + 12, y: body.minY))
+            p.addLine(to: CGPoint(x: rect.minX + c + half, y: body.minY + inset))
         case .bottom:
-            p.move(to: CGPoint(x: rect.minX + c - 12, y: body.maxY))
+            p.move(to: CGPoint(x: rect.minX + c - half, y: body.maxY - inset))
             p.addLine(to: CGPoint(x: rect.minX + c, y: rect.maxY))
-            p.addLine(to: CGPoint(x: rect.minX + c + 12, y: body.maxY))
+            p.addLine(to: CGPoint(x: rect.minX + c + half, y: body.maxY - inset))
         }
         p.closeSubpath()
         return Path(roundedRect: body, cornerRadius: 18).union(p)

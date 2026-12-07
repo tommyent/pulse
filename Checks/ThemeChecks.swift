@@ -34,7 +34,8 @@ enum ThemeChecks {
         checkBarColours()
         checkHiddenLabels()
         checkFlatGlossAndEdge()
-        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Glass and Gloss identical in both modes, the agent prompt, every theme's bars in the provider's colour and red when nearly spent at every finish, no backing behind a hidden label, Flat gloss and edge")
+        checkBubbleTailOutline()
+        print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Glass and Gloss identical in both modes, the agent prompt, every theme's bars in the provider's colour and red when nearly spent at every finish, no backing behind a hidden label, Flat gloss and edge, bubble tail outline")
     }
 
     /// Settings' Copy Agent Prompt: the guide's whole path in quotes (spaces and all), the name when there is one.
@@ -346,6 +347,57 @@ enum ThemeChecks {
                && rgb(flatMenu, x: pad + 162, y: pad + 102) == [32, 32, 32], "Flat menu panel has no gloss")
         assert(rgb(glossMenu, x: pad + 28, y: pad + 8)[0] - rgb(glossMenu, x: pad + 162, y: pad + 102)[0] > 25,
                "Gloss menu panel keeps its gloss")
+    }
+
+    /// BubbleShape's stroked outline has no segment crossing the tail's base at tailAt 30, middle, or far clamp
+    /// on any edge (pulse-l4t: continuous 18 pt corners curve to ~27.5 pt, leaving a stray line inside the tail mouth).
+    @MainActor static func checkBubbleTailOutline() {
+        let rect = CGRect(x: 0, y: 0, width: 333, height: 112), t = BubbleShape.tailWidth
+        for edge in [Edge.leading, .trailing, .top, .bottom] {
+            let along = edge == .top || edge == .bottom ? rect.width : rect.height
+            let positions: [(String, CGFloat?)] = [("30", 30), ("middle", nil), ("far", along - 30)]
+            for (label, at) in positions {
+                let c = min(max(at ?? along / 2, 30), along - 30)
+                let path = BubbleShape(edge: edge, at: at).path(in: rect)
+                var moves = 0
+                path.forEach { if case .move = $0 { moves += 1 } }
+                assert(moves == 1, "\(edge) at \(label): expected 1 closed subpath, got \(moves)")
+                let stroke = path.strokedPath(StrokeStyle(lineWidth: 2, lineJoin: .round))
+                for d in stride(from: -10.0, through: 10.0, by: 1.0) {
+                    let pt: CGPoint = switch edge {
+                    case .leading:  CGPoint(x: t, y: c + d)
+                    case .trailing: CGPoint(x: rect.width - t, y: c + d)
+                    case .top:      CGPoint(x: c + d, y: t)
+                    case .bottom:   CGPoint(x: c + d, y: rect.height - t)
+                    }
+                    assert(!stroke.contains(pt), "BubbleShape(\(edge), at: \(label)) has stray outline inside tail base at \(pt)")
+                }
+            }
+        }
+        // Also verify rendered pixels of the preview card's tail mouth at tailAt 30 (Flat and Gloss)
+        let pad: CGFloat = 8
+        for (name, skin) in [("Flat", PulseSkin.flat), ("Gloss", PulseSkin.classic)] {
+            let view = Color.clear.frame(width: rect.width, height: rect.height)
+                .pulseSurface(in: BubbleShape(edge: .leading, at: 30))
+                .padding(pad).background(Color.black)
+                .environment(\.colorScheme, .dark).environment(\.pulseSkin, skin).environment(\.pulseAppearance, .solid)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = renderer.cgImage!
+            let flags = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: flags)!
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let px = ctx.data!.assumingMemoryBound(to: UInt8.self)
+            func lum(_ x: CGFloat, _ y: CGFloat) -> Int {
+                let i = (Int((y * 2).rounded()) * image.width + Int((x * 2).rounded())) * 4
+                return Int(px[i]) + Int(px[i + 1]) + Int(px[i + 2])
+            }
+            for y in stride(from: 20.0, through: 40.0, by: 1.0) {
+                let mouth = lum(pad + t, pad + y), beside = lum(pad + t + 4, pad + y)
+                assert(abs(mouth - beside) <= 24, "\(name) preview card has stray stroke inside tail mouth at y=\(y): mouth=\(mouth) beside=\(beside)")
+            }
+        }
     }
 
     // MARK: helpers
