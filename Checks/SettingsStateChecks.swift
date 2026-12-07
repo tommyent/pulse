@@ -1,5 +1,6 @@
 // Run from the project: SPARKLE=.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64; swiftc -F "$SPARKLE" -Xlinker -rpath -Xlinker "$SPARKLE" Sources/PulseCore/*.swift $(find Sources/Pulse -name "*.swift" ! -name PulseApp.swift) Checks/SettingsStateChecks.swift Checks/ThemeChecks.swift -o /tmp/pulse-state-check && /tmp/pulse-state-check
 // Builds every source but the app's entry point, so it stands in for the two things PulseApp.swift defines.
+import ServiceManagement
 import SwiftUI
 
 // the sources' Resources, as the app's bundle holds them (the built-in themes' files)
@@ -602,6 +603,24 @@ enum SettingsStateChecks {
                "confirming clears remembered approvals and disables Reset again")
         assert(resetModel.resultMessage?.contains("Cleared 1 remembered approval") == true,
                "reports completion after reset: \(String(describing: resetModel.resultMessage))")
+        // Finding 19: a refused Login Items change keeps its status and surfaces the error reason (never touches real SMAppService).
+        struct FakeLoginError: LocalizedError {
+            let errorDescription: String?
+        }
+        var fakeStatus = SMAppService.Status.notRegistered
+        let loginController = LoginItemController(
+            readStatus: { fakeStatus },
+            setRegistered: { on in
+                if on { throw FakeLoginError(errorDescription: "Operation not permitted by Login Items.") }
+                fakeStatus = .notRegistered
+            })
+        assert(loginController.status == .notRegistered && loginController.errorMessage == nil)
+        loginController.setEnabled(true)
+        assert(loginController.status == .notRegistered, "refused register keeps status unchecked")
+        assert(loginController.errorMessage == "Operation not permitted by Login Items.",
+               "refused register shows its reason: \(String(describing: loginController.errorMessage))")
+        loginController.setEnabled(false)
+        assert(loginController.errorMessage == nil, "a succeeding update clears the previous error")
         switchWindow.close()
     }
 

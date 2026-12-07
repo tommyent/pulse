@@ -1560,13 +1560,18 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var agents = AgentsMonitor.shared
     // owned by macOS, not state.json, so a change in System Settings → Login Items shows here too
-    @State private var loginItem = SMAppService.mainApp.status
+    @StateObject private var loginItem: LoginItemController
     @State private var canCheckForUpdates = false
+
+    init(state: AppState, loginItem: LoginItemController? = nil) {
+        self.state = state
+        _loginItem = StateObject(wrappedValue: loginItem ?? LoginItemController())
+    }
 
     /// A sidebar of panes with Launch at login under it, the chosen pane beside it. Only the layout is grouped: every
     /// value is saved where it always was.
     var body: some View {
-        SettingsLayout(selection: $state.settingsTab, footer: AnyView(launchAtLogin),
+        SettingsLayout(selection: $state.settingsTab, footer: AnyView(LaunchAtLoginRow(controller: loginItem)),
                        versionFooter: AnyView(SettingsVersionFooter(canCheckForUpdates: canCheckForUpdates))) {
             pane(state.settingsTab)
         }
@@ -1574,30 +1579,10 @@ struct SettingsView: View {
         .navigationTitle(state.settingsTab.title)
         .onReceive(Updates.shared.controller.updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
         .onAppear {
-            loginItem = SMAppService.mainApp.status
+            loginItem.refresh()
             agents.findRex()   // a Rex installed since launch
         }
     }
-
-    /// Under the sidebar's list, as the General pane's one setting was.
-    private var launchAtLogin: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle("Launch at login", isOn: Binding(
-                get: { loginItem == .enabled },
-                set: { on in
-                    try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
-                    loginItem = SMAppService.mainApp.status
-                }))
-                .toggleStyle(.checkbox)
-                .accessibilityLabel("Launch at login")
-            if loginItem == .requiresApproval {
-                Button("Allow Pulse in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
-                    .controlSize(.small)
-            }
-        }
-        .padding(.horizontal, 10)
-    }
-
     /// A pane's content, as it was in its tab.
     @ViewBuilder private func pane(_ pane: SettingsPane) -> some View {
         switch pane {
@@ -1864,6 +1849,69 @@ struct ResetApprovalsConfirmation: View {
         }
         .padding(20)
         .frame(width: 380)
+    }
+}
+
+/// Launch at login state with injectable registration so failures are testable without touching this Mac's Login Items.
+@MainActor final class LoginItemController: ObservableObject {
+    @Published private(set) var status: SMAppService.Status
+    @Published private(set) var errorMessage: String?
+
+    private let readStatus: () -> SMAppService.Status
+    private let setRegistered: (Bool) throws -> Void
+
+    init(readStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
+         setRegistered: @escaping (Bool) throws -> Void = { on in
+             try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+         },
+         initialError: String? = nil) {
+        self.readStatus = readStatus
+        self.setRegistered = setRegistered
+        self.status = readStatus()
+        self.errorMessage = initialError
+    }
+
+    func refresh() {
+        status = readStatus()
+        if status == .enabled { errorMessage = nil }
+    }
+
+    func setEnabled(_ on: Bool) {
+        do {
+            try setRegistered(on)
+            errorMessage = nil
+        } catch {
+            let reason = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            errorMessage = reason.isEmpty ? "macOS couldn't update Login Items." : reason
+        }
+        status = readStatus()
+    }
+}
+
+/// Under the sidebar's list, as the General pane's one setting was.
+struct LaunchAtLoginRow: View {
+    @ObservedObject var controller: LoginItemController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Launch at login", isOn: Binding(
+                get: { controller.status == .enabled },
+                set: { controller.setEnabled($0) }))
+                .toggleStyle(.checkbox)
+                .accessibilityLabel("Launch at login")
+            if controller.status == .requiresApproval {
+                Button("Allow Pulse in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                    .controlSize(.small)
+            }
+            if let reason = controller.errorMessage {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Launch at login error: \(reason)")
+            }
+        }
+        .padding(.horizontal, 10)
     }
 }
 
