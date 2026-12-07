@@ -92,3 +92,53 @@ enum AboutPulse {
         NSApp.orderFrontStandardAboutPanel(options: options)
     }
 }
+
+/// Menu bar icon: monochrome template for Pulse; amber-tinted waveform with a small "P" badge for Pulse Preview
+/// so the two menu bar items are unmistakable at a glance in both light and dark menu bars.
+enum PulseMenuBarIcon {
+    static let previewAmber = NSColor(srgbRed: 0.90, green: 0.49, blue: 0.0, alpha: 1.0)
+
+    static func make(from bundle: Bundle, preview: Bool = PulseStorage.isPreview) -> NSImage? {
+        guard let url = bundle.url(forResource: "Resources/pulse", withExtension: "svg"),
+              let base = NSImage(contentsOf: url) else { return nil }
+        return make(base: base, preview: preview)
+    }
+
+    static func make(base: NSImage, preview: Bool = PulseStorage.isPreview) -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        if !preview {
+            base.isTemplate = true
+            base.size = size
+            return base
+        }
+        let marked = NSImage(size: size, flipped: false) { rect in
+            // Draw the waveform slightly up-left so the bottom-right "P" badge never obscures the pulse peak.
+            let iconRect = NSRect(x: 0, y: 1, width: 16, height: 16)
+            let tinted = NSImage(size: iconRect.size, flipped: false) { r in
+                base.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1)
+                previewAmber.setFill()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
+
+            // Bottom-right amber "P" badge with crisp white letter.
+            let badge = NSRect(x: 9.5, y: 0.5, width: 8, height: 8)
+            let pill = NSBezierPath(roundedRect: badge, xRadius: 2.2, yRadius: 2.2)
+            previewAmber.setFill()
+            pill.fill()
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 6.5, weight: .bold),
+                .foregroundColor: NSColor.white,
+            ]
+            let letter = NSString(string: "P")
+            let textSize = letter.size(withAttributes: attrs)
+            letter.draw(at: NSPoint(x: badge.midX - textSize.width / 2,
+                                    y: badge.midY - textSize.height / 2 + 0.2),
+                        withAttributes: attrs)
+            return true
+        }
+        marked.isTemplate = false
+        return marked
+    }
+}

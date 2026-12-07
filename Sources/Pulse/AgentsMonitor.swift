@@ -246,6 +246,7 @@ final class AgentsMonitor: ObservableObject {
         guard !readingContexts else { return }
         let wanted = contextReads.wanted(among: board.rows.filter { $0.state == .idle }.map(\.agent))
         let current = contexts.filter { contextReads.covers($0.key) }
+        if current != contexts { contexts = current }   // an agent that ran again has a new context to read
         guard !wanted.isEmpty else { return }
         readingContexts = true
         Task.detached(priority: .utility) {

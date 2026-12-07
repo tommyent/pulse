@@ -46,13 +46,7 @@ struct PulseApp: App {
     private let overlay: OverlayController
     private let batteryAlerts: BatteryAlerts
 
-    static let menuBarIcon: NSImage? = {
-        guard let url = Bundle.pulseResources.url(forResource: "Resources/pulse", withExtension: "svg"),
-              let img = NSImage(contentsOf: url) else { return nil }
-        img.isTemplate = true
-        img.size = NSSize(width: 18, height: 18)
-        return img
-    }()
+    static let menuBarIcon: NSImage? = PulseMenuBarIcon.make(from: Bundle.pulseResources)
 
     init() {
         // Set the application so AppKit panels and SwiftUI presentations share one appearance.

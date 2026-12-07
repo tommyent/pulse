@@ -993,7 +993,7 @@ struct OverlayView: View {
             // The card sits on the far side of the rail from the docked edge, its tail pointing at the rail. A ForEach keeps
             // the rail one view on every edge, so a drop's animation moves its rings into the new layout.
             ForEach(state.dock == .top || state.dock == .left ? ["rail", "card"] : ["card", "rail"], id: \.self) { part in
-                if part == "rail" { rail } else { card(tail: tail) }
+                if part == "rail" { railWithMark } else { card(tail: tail) }
             }
         }
         // A drop animates layout inside its glide's box, a hover inside its morph's box (see body).
@@ -1106,6 +1106,28 @@ struct OverlayView: View {
             AgentsPopup(rows: agents.popup, lines: agents.popupLines, show: agents.show, close: agents.closePopup,
                         more: { state.toggleSide("agents") }, tailEdge: tail, tailAt: tailAt("agents"))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0; onCardFrame?($0) }
+        }
+    }
+
+    /// The rail, plus a small "Preview" caption outside the rail's own shape in Pulse Preview.
+    @ViewBuilder private var railWithMark: some View {
+        if PulseStorage.isPreview && !state.tuckedAway {
+            let stack = state.dock.isVertical
+                ? AnyLayout(VStackLayout(spacing: 5))
+                : AnyLayout(HStackLayout(spacing: 6))
+            stack {
+                rail
+                Text("Preview")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(.black.opacity(0.45)))
+                    .allowsHitTesting(false)
+                    .accessibilityLabel("Pulse Preview")
+            }
+        } else {
+            rail
         }
     }
 
@@ -1345,6 +1367,19 @@ struct MenuBarPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if PulseStorage.isPreview {
+                HStack(spacing: 6) {
+                    Text("Preview")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color(nsColor: PulseMenuBarIcon.previewAmber)))
+                    Text("Sample usage data")
+                        .font(.caption)
+                        .foregroundStyle(.pulseSecondary)
+                }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(state.enabledAccounts) { id in
