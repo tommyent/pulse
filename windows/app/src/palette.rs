@@ -285,7 +285,7 @@ pub(crate) mod tests {
                     .unwrap_or_else(|| panic!("no painted {prefix}"))
             };
             let outline = Stroke::new(1.0, palette.border);
-            let look_bounds = bounds(if palette.gloss { "Pulse Classic" } else { "Windows" });
+            let look_bounds = bounds(if palette.gloss { "Gloss" } else { "Windows" });
             let control = smallest_frame_around(&shapes, look_bounds);
             assert_eq!(control.fill, palette.control, "resting Look control fill for {look:?}, dark={dark}");
             assert_eq!(control.stroke, outline, "resting Look control edge for {look:?}, dark={dark}");

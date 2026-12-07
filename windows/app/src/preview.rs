@@ -63,7 +63,7 @@ impl Preview {
                     "rail-right" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Right)),
                     "rail-left" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Left)),
                     "rail-bottom" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Bottom)),
-                    "classic" => dispatch.send(Action::PreviewLook(crate::dock::Look::Classic)),
+                    "gloss" | "classic" => dispatch.send(Action::PreviewLook(crate::dock::Look::Classic)),
                     "windows" => dispatch.send(Action::PreviewLook(crate::dock::Look::Windows)),
                     "light" => dispatch.send(Action::PreviewTheme(ThemePreference::Light)),
                     "dark" => dispatch.send(Action::PreviewTheme(ThemePreference::Dark)),

@@ -92,7 +92,7 @@ mod tests {
                 }
             } else {
                 assert_eq!(measure(&ctx), bundled_width);
-                assert!(fonts == original, "switching to Classic must restore the complete font set");
+                assert!(fonts == original, "switching to Gloss must restore the complete font set");
             }
         }
     }

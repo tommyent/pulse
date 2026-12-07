@@ -140,6 +140,7 @@ impl Dock {
 
     pub fn encode(&self) -> String {
         let monitor = self.monitor.map_or_else(String::new, |p| format!(" {} {}", p.x, p.y));
+        // The saved token predates the Gloss label.
         let look = if self.look == Look::Classic { " Classic" } else { "" };
         format!(
             "{:?} {} {} {} {} {} {} {:?}{monitor}{look}\n",
@@ -284,6 +285,9 @@ mod tests {
         };
         assert_eq!(Dock::decode("Left 0.75 true true false false true Light -1240 700"), Some(changed));
         let changed = Dock { look: Look::Classic, ..changed };
+        let saved_gloss = "Left 0.75 true true false false true Light -1240 700 Classic\n";
+        assert_eq!(Dock::decode(saved_gloss), Some(changed));
+        assert_eq!(changed.encode(), saved_gloss);
         let no_monitor = Dock { monitor: None, ..changed };
         assert_eq!(Dock::decode(&no_monitor.encode()), Some(no_monitor));
         save(&path, changed).unwrap();

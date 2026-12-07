@@ -373,7 +373,7 @@ impl Settings {
                 "Look",
                 "look",
                 &mut dock.look,
-                &[(Look::Windows, "Windows"), (Look::Classic, "Pulse Classic")],
+                &[(Look::Windows, "Windows"), (Look::Classic, "Gloss")],
                 self.preview_look,
             );
             if dock.look == Look::Windows {
@@ -895,16 +895,18 @@ mod tests {
         tree = render(vec![]);
         assert_eq!(tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1.is_expanded(), Some(false));
         assert_eq!(focused(&tree), Some("Always on top"));
-        for (choice, is_classic) in [("Pulse Classic", true), ("Windows", false)] {
+        for (choice, is_gloss) in [("Gloss", true), ("Windows", false)] {
             let look = find(&tree, "Look");
             render(vec![action(look, egui::accesskit::Action::Expand)]);
             let open = render(vec![]);
             render(vec![click(find(&open, choice))]);
             tree = render(vec![]);
             assert_eq!(focused(&tree), Some("Look"));
-            assert_eq!(ctx.global_style().visuals.dark_mode, is_classic);
+            let selected = &tree.nodes.iter().find(|(id, _)| *id == look).unwrap().1;
+            assert_eq!(selected.value(), Some(choice));
+            assert_eq!(ctx.global_style().visuals.dark_mode, is_gloss);
             let theme = tree.nodes.iter().find(|(_, n)| n.label() == Some("App theme"));
-            assert_eq!(theme.and_then(|(_, n)| n.value()), if is_classic { None } else { Some("Light") });
+            assert_eq!(theme.and_then(|(_, n)| n.value()), if is_gloss { None } else { Some("Light") });
         }
         let version = &tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy version")).unwrap().1;
         let bottom = version.bounds().unwrap().y1 as f32;

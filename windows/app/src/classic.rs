@@ -21,7 +21,7 @@ pub fn gloss(ctx: &egui::Context) -> egui::TextureHandle {
             pixels.push(palette::gloss_highlight(alpha));
         }
     }
-    ctx.load_texture("Classic highlight", egui::ColorImage::new([side, side], pixels), egui::TextureOptions::LINEAR)
+    ctx.load_texture("Gloss highlight", egui::ColorImage::new([side, side], pixels), egui::TextureOptions::LINEAR)
 }
 
 pub fn tail_margin(edge: Edge) -> egui::Margin {
