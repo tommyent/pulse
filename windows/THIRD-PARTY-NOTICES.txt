@@ -184,8 +184,9 @@ the program.
 THE RUST STANDARD LIBRARY
 ====================================================================================================
 Both programs contain the Rust standard library, licensed MIT OR Apache-2.0 like most crates above. Its
-notices, and those of the libraries it contains, come with every Rust toolchain: COPYRIGHT-library.html
-in share/doc/rust under the folder `rustc --print sysroot` names.
+notices, and those of the libraries it contains, are in COPYRIGHT-library.html, which a download of the
+programs carries beside this file. It comes from the Rust toolchain that built them: share/doc/rust
+under the folder `rustc --print sysroot` names.
 
 ====================================================================================================
 CRATES WHOSE PACKAGE HOLDS NO LICENCE FILE (12): name and version | licence | authors
@@ -7786,4 +7787,3 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-

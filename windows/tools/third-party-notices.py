@@ -6,7 +6,7 @@ for the two Windows targets, and of the fonts egui embeds.
 
 Asks `cargo tree` which crates the two programs are built from and reads their licence files from the crate sources
 in Cargo's registry folder; Cargo downloads the ones that are missing unless `--offline` is given. Needs Python 3 and
-Cargo, nothing else. `--check` writes nothing and fails when the file is stale.
+Cargo, nothing else. `--check` leaves the notices file untouched and fails when it is stale.
 """
 import json
 import re
@@ -143,8 +143,9 @@ def main():
         "",
         RULE, "THE RUST STANDARD LIBRARY", RULE,
         "Both programs contain the Rust standard library, licensed MIT OR Apache-2.0 like most crates above. Its",
-        "notices, and those of the libraries it contains, come with every Rust toolchain: COPYRIGHT-library.html",
-        "in share/doc/rust under the folder `rustc --print sysroot` names.",
+        "notices, and those of the libraries it contains, are in COPYRIGHT-library.html, which a download of the",
+        "programs carries beside this file. It comes from the Rust toolchain that built them: share/doc/rust",
+        "under the folder `rustc --print sysroot` names.",
         "",
     ]
     if without:
@@ -154,7 +155,7 @@ def main():
     out += [RULE, f"LICENCE TEXTS ({len(texts)} different texts)", RULE, ""]
     for text, users in sorted(texts.items(), key=lambda item: item[1][0].lower()):
         out += [RULE, "From: " + "; ".join(users), RULE, text, ""]
-    result = "\n".join(out) + "\n"
+    result = "\n".join(out).rstrip("\n") + "\n"
 
     print(f"{len(rows)} crates, {len(texts)} different licence texts, {len(without)} crates without a licence file, "
           f"fonts: {', '.join(fonts)}")
