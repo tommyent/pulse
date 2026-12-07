@@ -254,7 +254,7 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     //! Hand-declared kernel32 calls, so the core needs no crates. Not compiled on the Mac: checked only once the
-    //! x86_64-pc-windows-msvc target is installed (bead pw-5e2).
+    //! x86_64-pc-windows-msvc target is installed.
     use std::time::SystemTime;
 
     #[repr(C)]

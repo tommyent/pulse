@@ -621,7 +621,7 @@ mod tree {
     #[cfg(windows)]
     mod windows {
         //! Hand-declared kernel32 calls. Not compiled on the Mac: checked once the x86_64-pc-windows-msvc target is
-        //! installed (bead pw-5e2).
+        //! installed.
         use std::ffi::c_void;
         use std::os::windows::io::AsRawHandle;
 
