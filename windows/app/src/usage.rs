@@ -338,7 +338,6 @@ pub fn card(
         builder = builder.with_always_on_top();
     }
     ui.ctx().show_viewport_immediate(id, builder, |ui, _| {
-        palette.apply(ui);
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse usage card");
         let card_scale = ui.ctx().pixels_per_point();

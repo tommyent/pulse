@@ -96,6 +96,10 @@ impl Palette {
         }
     }
 
+    pub fn install(ctx: &egui::Context, look: Look) {
+        ctx.all_styles_mut(|style| Self::of(look, style.visuals.dark_mode).apply(&mut style.visuals));
+    }
+
     pub fn accent(self, provider: ProviderId, pool: usize) -> Color32 {
         self.accents[match (provider, pool) {
             (ProviderId::Claude, _) => 0,
@@ -106,17 +110,16 @@ impl Palette {
         }]
     }
 
-    pub fn apply(self, ui: &mut egui::Ui) {
-        let v = ui.visuals_mut();
+    fn apply(self, v: &mut egui::Visuals) {
         v.override_text_color = Some(self.primary);
         v.weak_text_color = Some(self.secondary);
         v.hyperlink_color = self.primary;
         v.panel_fill = self.surface;
         v.window_fill = self.control;
-        v.window_stroke.color = self.border;
+        v.window_stroke = egui::Stroke::new(1.0, self.border);
         v.faint_bg_color = self.group;
         v.extreme_bg_color = self.track;
-        v.text_edit_bg_color = Some(self.group);
+        v.text_edit_bg_color = Some(self.surface);
         v.warn_fg_color = self.alert;
         v.error_fg_color = self.alert;
         v.selection.bg_fill = self.track;
@@ -133,7 +136,7 @@ impl Palette {
         ] {
             widget.bg_fill = fill;
             widget.weak_bg_fill = fill;
-            widget.bg_stroke.color = outline;
+            widget.bg_stroke = egui::Stroke::new(1.0, outline);
             widget.fg_stroke.color = self.primary;
         }
     }
@@ -153,6 +156,10 @@ impl Palette {
     pub fn cap_ink(self) -> Color32 {
         if self.light() { Color32::from_rgb(42, 44, 49) } else { self.primary }
     }
+}
+
+pub fn panel_edge(visuals: &egui::Visuals) -> egui::Stroke {
+    if visuals.panel_fill == CLEAR { egui::Stroke::NONE } else { visuals.window_stroke }
 }
 
 pub fn cap_level() -> [Color32; 2] {
@@ -177,8 +184,124 @@ pub fn gloss_rim(depth: f32) -> Color32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use super::*;
+    use egui::{Rect, Shape, Stroke, epaint::RectShape};
+    use pulse_core::{Scenario, StubService};
     use std::{fs, path::Path};
+
+    pub const LOOKS: [(Look, bool); 3] = [(Look::Windows, true), (Look::Windows, false), (Look::Classic, true)];
+
+    pub fn painted_shapes(out: &egui::FullOutput) -> Vec<&Shape> {
+        fn visit<'a>(shape: &'a Shape, found: &mut Vec<&'a Shape>) {
+            match shape {
+                Shape::Vec(children) => children.iter().for_each(|child| visit(child, found)),
+                _ => found.push(shape),
+            }
+        }
+        let mut shapes = Vec::new();
+        for shape in &out.shapes {
+            visit(&shape.shape, &mut shapes);
+        }
+        shapes
+    }
+
+    fn smallest_frame_around<'a>(shapes: &[&'a Shape], text: Rect) -> &'a RectShape {
+        shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Rect(rect) if rect.fill.is_opaque() && rect.rect.contains_rect(text) => Some(rect),
+                _ => None,
+            })
+            .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+            .expect("painted frame around text")
+    }
+
+    #[test]
+    fn more_popup_paints_the_palette_in_all_three_looks() {
+        for (look, dark) in LOOKS {
+            let ctx = egui::Context::default();
+            ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+            Palette::install(&ctx, look);
+            let palette = Palette::of(look, dark);
+            let marks = crate::ring::Marks::load(&ctx);
+            let (sender, _receiver) = std::sync::mpsc::channel();
+            let dispatch = crate::Dispatch { sender, ctx: ctx.clone() };
+            let mut dock = crate::dock::Dock { look, ..Default::default() };
+            let mut render = |time| {
+                ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                    if palette.gloss {
+                        crate::classic::panel(ui, 0.0, &marks.gloss, false, None);
+                    }
+                    crate::more_menu(ui, &mut dock, &dispatch, true);
+                })
+            };
+            render(0.0).textures_delta.clear();
+            render(0.25).textures_delta.clear();
+            let mut out = render(0.5);
+            out.textures_delta.clear();
+            let shapes = painted_shapes(&out);
+            let menu_text = shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Text(text) if text.galley.text() == "Show rings on desktop" => Some(text),
+                    _ => None,
+                })
+                .expect("open More menu text");
+            let panel = smallest_frame_around(&shapes, menu_text.visual_bounding_rect());
+            assert_eq!(panel.fill, palette.control, "popup fill for {look:?}, dark={dark}");
+            assert_eq!(menu_text.fallback_color, palette.primary, "popup ink for {look:?}, dark={dark}");
+            assert_eq!(panel.stroke, Stroke::new(1.0, palette.border), "popup edge for {look:?}, dark={dark}");
+        }
+    }
+
+    #[test]
+    fn settings_paints_resting_controls_and_an_inset_command_box_in_all_three_looks() {
+        for (look, dark) in LOOKS {
+            let ctx = egui::Context::default();
+            ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+            Palette::install(&ctx, look);
+            let palette = Palette::of(look, dark);
+            let service = StubService::new(Scenario::Typical, std::time::Duration::ZERO);
+            let marks = crate::ring::Marks::load(&ctx);
+            let mut settings = crate::settings::Settings::new();
+            let mut dock = crate::dock::Dock { look, ..Default::default() };
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1050.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+            out.textures_delta.clear();
+            let shapes = painted_shapes(&out);
+            let bounds = |prefix: &str| {
+                shapes
+                    .iter()
+                    .find_map(|shape| match shape {
+                        Shape::Text(text) if text.galley.text().starts_with(prefix) => {
+                            Some(text.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("no painted {prefix}"))
+            };
+            let outline = Stroke::new(1.0, palette.border);
+            let look_bounds = bounds(if palette.gloss { "Pulse Classic" } else { "Windows" });
+            let control = smallest_frame_around(&shapes, look_bounds);
+            assert_eq!(control.fill, palette.control, "resting Look control fill for {look:?}, dark={dark}");
+            assert_eq!(control.stroke, outline, "resting Look control edge for {look:?}, dark={dark}");
+            assert!(shapes.iter().any(|shape| matches!(shape, Shape::Rect(rect)
+                if rect.fill == palette.group && rect.rect.contains_rect(control.rect) && rect.rect != control.rect)));
+            let commands = smallest_frame_around(&shapes, bounds("- Pulse reports plan usage"));
+            assert_eq!(commands.fill, palette.surface, "command box fill for {look:?}, dark={dark}");
+            assert_eq!(commands.stroke, outline, "command box edge for {look:?}, dark={dark}");
+            assert!(
+                shapes.iter().any(|shape| matches!(shape, Shape::Rect(rect)
+                if rect.fill == palette.group && rect.rect.contains_rect(commands.rect) && rect.fill != commands.fill))
+            );
+            let copy = smallest_frame_around(&shapes, bounds("Copy"));
+            assert_eq!((copy.fill, copy.stroke), (palette.control, outline), "resting Copy for {look:?}, dark={dark}");
+        }
+    }
 
     fn check_sources(dir: &Path, palette: &Path, violations: &mut Vec<String>) {
         for entry in fs::read_dir(dir).unwrap() {

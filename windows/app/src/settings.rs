@@ -13,6 +13,7 @@ const MINIMUM: egui::Vec2 = vec2(380.0, 240.0);
 const SWITCH_WIDTH: f32 = 76.0;
 
 pub struct Settings {
+    pub preview_look: bool,
     #[cfg(windows)]
     login: bool,
     message: String,
@@ -56,6 +57,7 @@ fn choice<T: Copy + PartialEq>(
     salt: &'static str,
     selected: &mut T,
     choices: &[(T, &'static str)],
+    preview_open: bool,
 ) {
     row(ui, 36.0, |ui| {
         ui.label(label);
@@ -65,7 +67,7 @@ fn choice<T: Copy + PartialEq>(
             let popup = button_id.with("popup");
             let was_open = egui::Popup::is_id_open(ui.ctx(), popup);
             use egui::accesskit::Action;
-            if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Expand)) {
+            if preview_open || ui.input(|i| i.has_accesskit_action_request(button_id, Action::Expand)) {
                 egui::Popup::open_id(ui.ctx(), popup);
             } else if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Collapse)) {
                 egui::Popup::close_id(ui.ctx(), popup);
@@ -185,6 +187,7 @@ fn move_button(ui: &mut Ui, id: ProviderId, up: bool, enabled: bool, focus: &mut
 impl Settings {
     pub fn new() -> Self {
         Self {
+            preview_look: false,
             #[cfg(windows)]
             login: crate::preview::Preview::requested().is_none() && platform::launch_enabled(),
             message: String::new(),
@@ -229,8 +232,8 @@ impl Settings {
         #[cfg(any(windows, test))]
         crate::enforce_window_minimum(ui.ctx(), MINIMUM, &mut self.minimum_scale);
         let palette = Palette::of(dock.look, ui.visuals().dark_mode);
-        palette.apply(ui);
-        let panel = Frame::new().inner_margin(12).fill(palette.surface);
+        let stroke = if palette.gloss { Stroke::NONE } else { ui.visuals().window_stroke };
+        let panel = Frame::new().inner_margin(12).fill(palette.surface).stroke(stroke);
         egui::CentralPanel::default().frame(panel).show(ui, |ui| {
             ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
@@ -365,7 +368,14 @@ impl Settings {
         });
         section(ui, "Appearance", |ui| {
             let previous = (dock.look, dock.theme);
-            choice(ui, "Look", "look", &mut dock.look, &[(Look::Windows, "Windows"), (Look::Classic, "Pulse Classic")]);
+            choice(
+                ui,
+                "Look",
+                "look",
+                &mut dock.look,
+                &[(Look::Windows, "Windows"), (Look::Classic, "Pulse Classic")],
+                self.preview_look,
+            );
             if dock.look == Look::Windows {
                 divider(ui);
                 choice(
@@ -378,10 +388,14 @@ impl Settings {
                         (ThemePreference::Light, "Light"),
                         (ThemePreference::Dark, "Dark"),
                     ],
+                    false,
                 );
             }
             if previous != (dock.look, dock.theme) {
                 ui.ctx().set_theme(dock.effective_theme());
+                if previous.0 != dock.look {
+                    Palette::install(ui.ctx(), dock.look);
+                }
             }
         });
         #[cfg(windows)]
@@ -491,8 +505,8 @@ fn instructions_box(
     copied_until: &mut f64,
     copy_text: impl FnOnce(&str) -> std::io::Result<()>,
 ) -> Option<std::io::Result<()>> {
-    let fill = ui.visuals().faint_bg_color;
-    Frame::new().fill(fill).inner_margin(10).corner_radius(8).show(ui, |ui| {
+    let fill = ui.visuals().text_edit_bg_color();
+    Frame::new().fill(fill).stroke(ui.visuals().window_stroke).inner_margin(10).corner_radius(8).show(ui, |ui| {
         let width = ui.available_width();
         let galley = instruction_layout(ui, instructions, width);
         // A single directory name can exceed the field width. Let it scroll intact.
@@ -735,6 +749,7 @@ mod tests {
         let marks = Marks::load(&ctx);
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let mut settings = Settings {
+            preview_look: false,
             #[cfg(windows)]
             login: false,
             message: String::new(),
@@ -1008,6 +1023,8 @@ mod tests {
     #[test]
     fn settings_has_an_idle_scroll_thumb_and_keeps_cards_clear_of_its_gutter() {
         let ctx = egui::Context::default();
+        Palette::install(&ctx, Look::Windows);
+        let group = Palette::of(Look::Windows, ctx.theme() == egui::Theme::Dark).group;
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let marks = Marks::load(&ctx);
         let mut settings = Settings::new();
@@ -1029,7 +1046,7 @@ mod tests {
                     let bounds = mesh.calc_bounds();
                     assert!(
                         !(bounds.width() > WIDTH / 2.0
-                            && bounds.top() == 12.0
+                            && (12.0..=13.0).contains(&bounds.top())
                             && mesh.vertices.iter().any(|v| v.color == CLEAR)),
                         "gradient over the first visible Settings row"
                     );
@@ -1037,6 +1054,7 @@ mod tests {
                 if let egui::Shape::Rect(r) = shape.shape {
                     if r.corner_radius == egui::CornerRadius::same(8)
                         && r.stroke.width == 1.0
+                        && r.fill == group
                         && r.rect.width() > WIDTH / 2.0
                     {
                         assert!(shape.clip_rect.right() >= r.rect.right());
@@ -1185,6 +1203,7 @@ mod tests {
         prefs.hidden_pools.push("antigravity.Claude and GPT".to_owned());
         service.set_prefs(prefs);
         let mut settings = Settings {
+            preview_look: false,
             #[cfg(windows)]
             login: false,
             message: String::new(),

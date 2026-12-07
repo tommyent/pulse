@@ -13,7 +13,10 @@ pub struct Alert {
 
 impl Alert {
     fn frame(style: &egui::Style) -> egui::Frame {
-        egui::Frame::central_panel(style).corner_radius(26).inner_margin(egui::Margin::symmetric(18, 14))
+        egui::Frame::central_panel(style)
+            .corner_radius(26)
+            .stroke(crate::palette::panel_edge(&style.visuals))
+            .inner_margin(egui::Margin::symmetric(18, 14))
     }
 
     pub fn merge(&mut self, id: ProviderId, windows: Vec<Window>) {
@@ -184,6 +187,57 @@ mod tests {
     use super::*;
     use crate::tests::click;
     use pulse_core::{Scenario, StubService, UsageService};
+
+    #[test]
+    fn alert_paints_the_flat_edge_or_classic_rim_for_its_look() {
+        use crate::palette::{
+            CLEAR, Palette,
+            tests::{LOOKS, painted_shapes},
+        };
+        for (look, dark) in LOOKS {
+            let ctx = egui::Context::default();
+            ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+            Palette::install(&ctx, look);
+            let palette = Palette::of(look, dark);
+            let marks = crate::ring::Marks::load(&ctx);
+            let report = StubService::new(Scenario::NearLimit, Duration::ZERO).report(std::time::SystemTime::now());
+            let mut alert = Alert::default();
+            alert.merge(ProviderId::Claude, report.providers[0].windows[..1].to_vec());
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                if palette.gloss {
+                    crate::classic::panel(ui, 26.0, &marks.gloss, true, None);
+                }
+                alert.draw_at(ui, false, Instant::now(), || {});
+            });
+            out.textures_delta.clear();
+            let shapes = painted_shapes(&out);
+            if palette.gloss {
+                assert!(
+                    shapes.iter().any(
+                        |shape| matches!(shape, egui::Shape::Path(path) if path.closed && path.stroke.width == 1.0)
+                    )
+                );
+                assert!(!shapes.iter().any(|shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == CLEAR && rect.stroke.width > 0.0 && rect.corner_radius == egui::CornerRadius::same(26))));
+            } else {
+                let panel = shapes
+                    .iter()
+                    .find_map(|shape| match shape {
+                        egui::Shape::Rect(rect)
+                            if rect.fill == palette.surface && rect.corner_radius == egui::CornerRadius::same(26) =>
+                        {
+                            Some(rect)
+                        }
+                        _ => None,
+                    })
+                    .expect("painted alert background");
+                assert_eq!(
+                    panel.stroke,
+                    egui::Stroke::new(1.0, palette.border),
+                    "alert edge for {look:?}, dark={dark}"
+                );
+            }
+        }
+    }
     use std::time::SystemTime;
 
     #[test]

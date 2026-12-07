@@ -329,7 +329,6 @@ impl Rail {
         crate::platform::nonactivating("Pulse rings");
         let before = self.dock;
         let palette = Palette::of(self.dock.look, ui.visuals().dark_mode);
-        palette.apply(ui);
         let ctx = ui.ctx().clone();
         let scale = ctx.pixels_per_point();
         let (frame, pointer, pressed, down, released, time) = ctx.input(|i| {

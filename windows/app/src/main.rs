@@ -272,6 +272,7 @@ fn main() -> eframe::Result {
                 dock::Dock::load()
             };
             cc.egui_ctx.set_theme(dock.effective_theme());
+            Palette::install(&cc.egui_ctx, dock.look);
             let monitor = cc.winit_window().and_then(|w| w.current_monitor()).map(|m| {
                 pos2(
                     m.position().x as f32 + m.size().width as f32 / 2.0,
@@ -296,6 +297,7 @@ fn main() -> eframe::Result {
                 events,
                 dispatch,
                 about: false,
+                preview_more: false,
                 quitting: false,
                 tray_popup_focused: None,
                 tray_anchor: None,
@@ -323,6 +325,7 @@ struct Pulse {
     focus_settings: bool,
     alert: Arc<Mutex<alert::Alert>>,
     about: bool,
+    preview_more: bool,
     quitting: bool,
     tray_popup_focused: Option<bool>,
     tray_anchor: Option<Rect>,
@@ -429,8 +432,16 @@ fn settings_button(ui: &mut egui::Ui) -> egui::Response {
     name_command(ui, response, "Settings…")
 }
 
-fn more_menu(ui: &mut egui::Ui, dock: &mut dock::Dock, dispatch: &Dispatch) -> (egui::Response, bool) {
+fn more_menu(
+    ui: &mut egui::Ui,
+    dock: &mut dock::Dock,
+    dispatch: &Dispatch,
+    preview_open: bool,
+) -> (egui::Response, bool) {
     let response = ui.add(command_icon());
+    if preview_open {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+    }
     // Some UIA clients treat buttons as leaves. Put the popup beside its opener in the tree.
     let menu = egui::Popup::menu(&response).anchor_widget(ui.unique_id()).accessible_name("More commands").show(|ui| {
         // A top-level menu has no parent menu to move left into.
@@ -537,15 +548,22 @@ impl eframe::App for Pulse {
                 }
                 Action::PreviewLook(look) => {
                     let mut rail = self.rail.lock().unwrap();
-                    self.repaint_children |= rail.dock.look != look;
+                    if rail.dock.look != look {
+                        Palette::install(ctx, look);
+                        self.repaint_children = true;
+                    }
                     rail.dock.look = look;
                     ctx.set_theme(rail.dock.effective_theme());
                 }
                 Action::PreviewState(state) => {
                     use preview::Preview;
                     self.about = state == Some(Preview::About);
-                    self.settings =
-                        (state == Some(Preview::Settings)).then(|| Arc::new(Mutex::new(settings::Settings::new())));
+                    self.preview_more = state == Some(Preview::More);
+                    self.settings = matches!(state, Some(Preview::Settings | Preview::SettingsLook)).then(|| {
+                        let mut settings = settings::Settings::new();
+                        settings.preview_look = state == Some(Preview::SettingsLook);
+                        Arc::new(Mutex::new(settings))
+                    });
                     let report = self.service.report(SystemTime::now());
                     self.rail.lock().unwrap().set_preview(state, &report);
                     self.browser = Default::default();
@@ -615,11 +633,11 @@ impl eframe::App for Pulse {
             font.apply(&ctx, rail.dock.look);
         }
         let palette = Palette::of(rail.dock.look, ui.visuals().dark_mode);
-        palette.apply(ui);
         if palette.gloss {
             classic::panel(ui, 0.0, &rail.marks.gloss, false, None);
         }
-        egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(ui, |ui| {
+        let panel = egui::Frame::central_panel(ui.style()).stroke(palette::panel_edge(ui.visuals())).inner_margin(14);
+        egui::CentralPanel::default().frame(panel).show(ui, |ui| {
             #[cfg(windows)]
             {
                 let mut alert = self.alert.lock().unwrap();
@@ -649,7 +667,7 @@ impl eframe::App for Pulse {
                     if settings.clicked() {
                         self.dispatch.send(Action::Settings);
                     }
-                    more_menu(ui, &mut rail.dock, &self.dispatch)
+                    more_menu(ui, &mut rail.dock, &self.dispatch, self.preview_more)
                 })
                 .inner;
             about_panel(ui, &mut self.about, &more, selected_about);
@@ -755,7 +773,6 @@ impl eframe::App for Pulse {
             ctx.show_viewport_deferred(Id::from_hash_of("limit alert"), builder, move |ui, _| {
                 let rail = rail.lock().unwrap();
                 let palette = Palette::of(rail.dock.look, ui.visuals().dark_mode);
-                palette.apply(ui);
                 if palette.gloss {
                     classic::panel(ui, 26.0, &rail.marks.gloss, true, None);
                 }
@@ -815,10 +832,10 @@ mod tests {
         ctx.set_theme(egui::Theme::Dark);
         for (i, look) in [dock::Look::Windows, dock::Look::Classic, dock::Look::Windows].into_iter().enumerate() {
             let palette = Palette::of(look, true);
+            Palette::install(&ctx, look);
             let render = |time| {
                 let input = egui::RawInput { time: Some(time), ..Default::default() };
                 ctx.run_ui(input, |ui| {
-                    palette.apply(ui);
                     let toolbar = ui.button("Settings…");
                     let mut open = true;
                     about_panel(ui, &mut open, &toolbar, false);
@@ -928,7 +945,7 @@ mod tests {
         let mut dock = dock::Dock::default();
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                more_menu(ui, &mut dock, &dispatch);
+                more_menu(ui, &mut dock, &dispatch, false);
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
@@ -965,7 +982,7 @@ mod tests {
         let mut about = false;
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                let (more, selected) = more_menu(ui, &mut dock, &dispatch);
+                let (more, selected) = more_menu(ui, &mut dock, &dispatch, false);
                 about_panel(ui, &mut about, &more, selected);
             });
             out.textures_delta.clear();
@@ -1008,7 +1025,7 @@ mod tests {
         let mut dock = dock::Dock::default();
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                more_menu(ui, &mut dock, &dispatch);
+                more_menu(ui, &mut dock, &dispatch, false);
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
