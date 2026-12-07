@@ -105,6 +105,8 @@ struct PulseSkin: Codable, Equatable {
     var ink: Ink
     var stale: Double        // opacity of a ring and number from an earlier refresh
     var glass: Bool? = nil   // a flat look's panels: untinted dark Liquid Glass instead of `surface` (Classic Glass)
+    var gloss: Bool? = nil   // nil or true: top-left gloss on a flat look; false: no gloss (Flat)
+    var border: SkinColor? = nil   // nil: lit rim on a flat look; set: even 1 pt edge in this colour (Flat)
     var groove: Groove?      // nil = flat: Classic's surface, tracks and text
 
     struct Accents: Codable, Equatable {
@@ -177,6 +179,8 @@ struct PulseSkin: Codable, Equatable {
         track: "#454545",
         ink: Ink(primary: "#FFFFFF", secondary: "#CCCCCC"),
         stale: 0.5,
+        gloss: false,
+        border: "#3C3C3C",
         groove: nil)
 
     /// Groove C · Inlay, its dark half: the colour lies flat on the floor of a deep channel, part of it in the wall's shadow;

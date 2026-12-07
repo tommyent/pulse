@@ -33,6 +33,7 @@ enum ThemeChecks {
         checkAgentPrompt()
         checkBarColours()
         checkHiddenLabels()
+        checkFlatGlossAndEdge()
         print("Theme checks passed: built-ins round-trip, every refusal on the list, the format and portability, low contrast warned along whole gradients and on the counter, never refused, the guide's examples and keys, last good, .error files, live reload, built-in names, only Pulse's files touched, bounded reads off the main thread, import and export, a theme's appearance changed live with the app staying dark, the cap and the cache, the watch's teardown, modes and slots, migration, Classic identical in both modes, the agent prompt, every theme's bars in the provider's colour and red when nearly spent at every finish, no backing behind a hidden label")
     }
 
@@ -226,6 +227,127 @@ enum ThemeChecks {
         assert(changed == 0, "nothing is drawn where the hidden \"00%\" keeps room beside a one-digit count: \(changed) pixels")
     }
 
+    /// Flat draws no gloss and one uniform #3C3C3C edge all the way round the rail, the card and the panel;
+    /// Glass and Gloss keep both the top-left gloss highlight and the lit rim.
+    @MainActor static func checkFlatGlossAndEdge() {
+        let pad: CGFloat = 8
+        func render<S: Shape>(_ shape: S, width: CGFloat, height: CGFloat, skin: PulseSkin, bordered: Bool = true) -> (bytes: [UInt8], w: Int, h: Int) {
+            let view = Color.clear.frame(width: width, height: height)
+                .pulseSurface(in: shape, bordered: bordered)
+                .padding(pad).background(Color.black)
+                .environment(\.colorScheme, .dark)
+                .environment(\.pulseSkin, skin)
+                .environment(\.pulseAppearance, skin.material)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = renderer.cgImage!
+            let flags = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: flags)!
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let bytes = Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: image.width * image.height * 4))
+            return (bytes, image.width, image.height)
+        }
+        func rgb(_ img: (bytes: [UInt8], w: Int, h: Int), x: CGFloat, y: CGFloat) -> [Int] {
+            let px = min(max(Int((x * 2).rounded()), 0), img.w - 1)
+            let py = min(max(Int((y * 2).rounded()), 0), img.h - 1)
+            let at = (py * img.w + px) * 4
+            return [Int(img.bytes[at]), Int(img.bytes[at + 1]), Int(img.bytes[at + 2])]
+        }
+        /// Peak brightness along the 1 pt rim walking inward from a boundary point `(bx, by)` along `(nx, ny)`.
+        func rimPeak(_ img: (bytes: [UInt8], w: Int, h: Int), bx: CGFloat, by: CGFloat, nx: CGFloat, ny: CGFloat) -> [Int] {
+            var best = [0, 0, 0]
+            for step in 0 ... 10 {
+                let d = CGFloat(step) * 0.25
+                let cx = pad + bx + d * nx, cy = pad + by + d * ny
+                for ox in [-0.5, 0.0, 0.5] { for oy in [-0.5, 0.0, 0.5] {
+                    let c = rgb(img, x: cx + ox, y: cy + oy)
+                    if c[0] + c[1] + c[2] > best[0] + best[1] + best[2] { best = c }
+                } }
+            }
+            return best
+        }
+
+        // 1. Gloss vs no gloss, and lit rim vs flat rim, on a RoundedRectangle panel (200 x 120)
+        let pw: CGFloat = 200, ph: CGFloat = 120, panel = RoundedRectangle(cornerRadius: 26)
+        let flatPanel = render(panel, width: pw, height: ph, skin: .flat)
+        let glossPanel = render(panel, width: pw, height: ph, skin: .classic)
+        let glassPanel = render(panel, width: pw, height: ph, skin: .classicGlass)
+        let tl = CGPoint(x: pad + pw * 0.16, y: pad + 8), br = CGPoint(x: pad + pw - 18, y: pad + ph - 18)
+        // Flat interior: no gloss highlight (uniform #202020 = 32)
+        let flatTL = rgb(flatPanel, x: tl.x, y: tl.y), flatBR = rgb(flatPanel, x: br.x, y: br.y)
+        assert(flatTL == [32, 32, 32] && flatBR == [32, 32, 32], "Flat has no gloss on the panel: TL=\(flatTL) BR=\(flatBR)")
+        // Gloss and Glass interiors: top-left gloss lifts TL well above BR
+        let glossTL = rgb(glossPanel, x: tl.x, y: tl.y), glossBR = rgb(glossPanel, x: br.x, y: br.y)
+        assert(glossTL[0] - glossBR[0] > 25, "Gloss keeps top-left gloss: TL=\(glossTL) BR=\(glossBR)")
+        let glassTL = rgb(glassPanel, x: tl.x, y: tl.y), glassBR = rgb(glassPanel, x: br.x, y: br.y)
+        assert(glassTL[0] - glassBR[0] > 25, "Glass keeps top-left gloss: TL=\(glassTL) BR=\(glassBR)")
+        // Gloss and Glass rims: lit from top-left (bright top-left, dark bottom-right)
+        let glossRimTL = rimPeak(glossPanel, bx: 40, by: 0, nx: 0, ny: 1)
+        let glossRimBR = rimPeak(glossPanel, bx: pw - 40, by: ph, nx: 0, ny: -1)
+        assert(glossRimTL[0] - glossRimBR[0] > 40, "Gloss keeps lit rim: TL=\(glossRimTL) BR=\(glossRimBR)")
+        let glassRimTL = rimPeak(glassPanel, bx: 40, by: 0, nx: 0, ny: 1)
+        let glassRimBR = rimPeak(glassPanel, bx: pw - 40, by: ph, nx: 0, ny: -1)
+        assert(glassRimTL[0] - glassRimBR[0] > 40, "Glass keeps lit rim: TL=\(glassRimTL) BR=\(glassRimBR)")
+
+        // 2. Flat's #3C3C3C (60) edge is uniform all the way round the panel, the rail and the card
+        let diag: CGFloat = 1 / sqrt(2)
+        func checkEdges(_ img: (bytes: [UInt8], w: Int, h: Int), _ label: String,
+                        straight: [(String, CGFloat, CGFloat, CGFloat, CGFloat)],
+                        angled: [(String, CGFloat, CGFloat, CGFloat, CGFloat)]) {
+            for (where_, bx, by, nx, ny) in straight {
+                let c = rimPeak(img, bx: bx, by: by, nx: nx, ny: ny)
+                assert(c.allSatisfy { abs($0 - 60) <= 2 }, "Flat \(label) edge at \(where_) must be #3C3C3C (60): \(c)")
+            }
+            let angledPeaks = angled.map { ($0.0, rimPeak(img, bx: $0.1, by: $0.2, nx: $0.3, ny: $0.4)) }
+            for (where_, c) in angledPeaks {
+                assert(c.allSatisfy { abs($0 - 60) <= 2 }, "Flat \(label) angled edge at \(where_) must be #3C3C3C (60): \(c)")
+            }
+        }
+        let cornerIn: CGFloat = 26 * (1 - diag)
+        checkEdges(flatPanel, "panel",
+                   straight: [("top", pw / 2, 0, 0, 1), ("bottom", pw / 2, ph, 0, -1),
+                              ("left", 0, ph / 2, 1, 0), ("right", pw, ph / 2, -1, 0)],
+                   angled: [("top-left", cornerIn, cornerIn, diag, diag),
+                            ("top-right", pw - cornerIn, cornerIn, -diag, diag),
+                            ("bottom-left", cornerIn, ph - cornerIn, diag, -diag),
+                            ("bottom-right", pw - cornerIn, ph - cornerIn, -diag, -diag)])
+
+        // Rail (Capsule, 76 x 200)
+        let rw: CGFloat = 76, rh: CGFloat = 200, rad = rw / 2
+        let flatRail = render(Capsule(), width: rw, height: rh, skin: .flat)
+        let railIn = rad * (1 - diag)
+        checkEdges(flatRail, "rail",
+                   straight: [("top", rw / 2, 0, 0, 1), ("bottom", rw / 2, rh, 0, -1),
+                              ("left", 0, rh / 2, 1, 0), ("right", rw, rh / 2, -1, 0)],
+                   angled: [("top-left", railIn, railIn, diag, diag),
+                            ("top-right", rw - railIn, railIn, -diag, diag),
+                            ("bottom-left", railIn, rh - railIn, diag, -diag),
+                            ("bottom-right", rw - railIn, rh - railIn, -diag, -diag)])
+        let railTL = rgb(flatRail, x: pad + rw / 2, y: pad + 14), railBR = rgb(flatRail, x: pad + rw / 2, y: pad + rh - 14)
+        assert(railTL == [32, 32, 32] && railBR == [32, 32, 32], "Flat rail has no gloss: TL=\(railTL) BR=\(railBR)")
+
+        // Card (BubbleShape, 333 x 120, leading tail at middle)
+        let cw: CGFloat = 333, ch: CGFloat = 120, t = BubbleShape.tailWidth
+        let flatCard = render(BubbleShape(edge: .leading, at: nil), width: cw, height: ch, skin: .flat)
+        checkEdges(flatCard, "card",
+                   straight: [("top-left", t + 40, 0, 0, 1), ("top-right", cw - 40, 0, 0, 1),
+                              ("bottom-left", t + 40, ch, 0, -1), ("bottom-right", cw - 40, ch, 0, -1),
+                              ("right", cw, ch / 2, -1, 0), ("left-above-tail", t, 32, 1, 0), ("left-below-tail", t, ch - 32, 1, 0)],
+                   angled: [("tail-upper", t / 2, ch / 2 - 6, 12 / hypot(13, 12), 13 / hypot(13, 12)),
+                            ("tail-lower", t / 2, ch / 2 + 6, 12 / hypot(13, 12), -13 / hypot(13, 12))])
+        let cardTL = rgb(flatCard, x: pad + t + 18, y: pad + 18), cardBR = rgb(flatCard, x: pad + cw - 18, y: pad + ch - 18)
+        assert(cardTL == [32, 32, 32] && cardBR == [32, 32, 32], "Flat card has no gloss: TL=\(cardTL) BR=\(cardBR)")
+
+        // Unbordered menu bar panel: Flat drops gloss too (and respects bordered: false)
+        let flatMenu = render(Rectangle(), width: 180, height: 120, skin: .flat, bordered: false)
+        let glossMenu = render(Rectangle(), width: 180, height: 120, skin: .classic, bordered: false)
+        assert(rgb(flatMenu, x: pad + 28, y: pad + 8) == [32, 32, 32]
+               && rgb(flatMenu, x: pad + 162, y: pad + 102) == [32, 32, 32], "Flat menu panel has no gloss")
+        assert(rgb(glossMenu, x: pad + 28, y: pad + 8)[0] - rgb(glossMenu, x: pad + 162, y: pad + 102)[0] > 25,
+               "Gloss menu panel keeps its gloss")
+    }
+
     // MARK: helpers
 
     /// A built-in's JSON with one value replaced (nil: the key removed). `path` is dot-separated; numbers index lists.
@@ -328,6 +450,7 @@ enum ThemeChecks {
         assert(PulseSkin.flat.surface == "#202020" && PulseSkin.flat.track == "#454545"
                && PulseSkin.flat.ink.primary == "#FFFFFF" && PulseSkin.flat.ink.secondary == "#CCCCCC"
                && PulseSkin.flat.stale == 0.5 && PulseSkin.flat.accents == PulseSkin.classic.accents)
+        assert(PulseSkin.flat.gloss == false && PulseSkin.flat.border == "#3C3C3C")
     }
 
     static func checkRefusals() {
@@ -389,6 +512,8 @@ enum ThemeChecks {
         expectRefused(.classicSolid, "appearance", "light", mentioning: ["appearance", "dark only"])
         expectRefused(.classicSolid, "surface", "#F4F4F4", mentioning: ["appearance", "dark only"])   // "any" reads as light: a flat light theme
         expectRefused(.groove, "glass", true, mentioning: ["glass", "flat theme only"])
+        expectRefused(.groove, "gloss", false, mentioning: ["gloss", "flat theme only"])
+        expectRefused(.groove, "border", "#3C3C3C", mentioning: ["border", "flat theme only"])
         var legacy = PulseThemeFile.classicSolid
         legacy.appearance = .light
         legacy.look.surface = "#F4F4F4"

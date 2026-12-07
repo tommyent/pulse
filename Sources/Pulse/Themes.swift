@@ -285,11 +285,13 @@ extension PulseThemeFile {
     }
 
     /// Every key path the format has, as components, from the built-ins with each optional value filled: White's
-    /// light disc colours, Black's porthole, and an author, a description and the Glass flag.
+    /// light disc colours, Black's porthole, an author, a description, and the flat-only keys (`glass`, `gloss`, `border`).
     nonisolated static let knownKeys: Set<[String]> = {
         var sample = PulseThemeFile.grooveWhite
         sample.author = "a"
         sample.look.glass = true
+        sample.look.gloss = false
+        sample.look.border = "#3C3C3C"
         sample.look.groove?.porthole = PulseSkin.grooveBlack.groove?.porthole
         var keys = Set<[String]>()
         collectKeys(try! JSONSerialization.jsonObject(with: JSONEncoder().encode(sample)), []) { keys.insert($0) }
@@ -415,6 +417,8 @@ extension PulseThemeFile {
             out.append("appearance: a flat theme (no groove) uses Classic's drawing, which is dark only; give it a dark surface, or groove")
         }
         if look.glass != nil, look.groove != nil { out.append("glass: for a flat theme only; a theme with groove draws its own slab") }
+        if look.gloss != nil, look.groove != nil { out.append("gloss: for a flat theme only; a theme with groove draws its own slab") }
+        if look.border != nil, look.groove != nil { out.append("border: for a flat theme only; a theme with groove draws its own slab") }
         out += look.problems("", appearance: scheme, warnings: &warnings)
         return (out, warnings)
     }

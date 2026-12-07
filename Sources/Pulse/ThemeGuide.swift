@@ -123,6 +123,8 @@ Set a wallpaper and choose Liquid, Glass or Frosted under **Settings → Appeara
 | `accents.breakBar` | colour, optional | the break countdown's ring, for the default break colour |
 | `surface` | colour | a flat theme's rail, cards and popover; unused by a Groove theme, whose panels draw `groove.slab` (set it to the slab's colour) |
 | `glass` | true, optional | a flat theme's panels on untinted dark Liquid Glass instead of `surface` (Classic Glass); flat themes only |
+| `gloss` | false, optional | set to `false` to drop the top-left gloss highlight on a flat theme (Flat); flat themes only |
+| `border` | colour, optional | a flat theme's even 1 pt edge in one colour instead of the lit rim (Flat); flat themes only |
 | `track` | colour | a flat theme's empty ring track |
 | `ink.primary` | colour, optional | numbers and titles; left out: the system's label colour |
 | `ink.secondary` | colour | captions |

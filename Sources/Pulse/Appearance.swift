@@ -102,15 +102,21 @@ private struct PulseLight<S: Shape>: View {
     }
 }
 
-/// A 1 pt rim that follows the light, brightest at the top left.
+/// A 1 pt rim: one flat colour when the skin names a border, else lit from the top left.
 private struct PulseRim<S: Shape>: View {
     let shape: S
+    var color: Color? = nil
 
     var body: some View {
         // Clip the centered stroke to keep a 1 pt rim inside shapes with tails too.
-        shape.stroke(LinearGradient(colors: [.white.opacity(0.42), PulsePalette.track, Color(white: 0.11)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                     style: StrokeStyle(lineWidth: 2, lineJoin: .round))
-            .clipShape(shape)
+        if let color {
+            shape.stroke(color, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                .clipShape(shape)
+        } else {
+            shape.stroke(LinearGradient(colors: [.white.opacity(0.42), PulsePalette.track, Color(white: 0.11)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                         style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                .clipShape(shape)
+        }
     }
 }
 
@@ -190,8 +196,8 @@ private struct SurfaceModifier<S: Shape>: ViewModifier {
                 // Groove's slab carries its own light and edges: no gloss, no outline
                 if skin.groove == nil {
                     ZStack {
-                        PulseLight(shape: shape)
-                        if bordered { PulseRim(shape: shape) }
+                        if skin.gloss != false { PulseLight(shape: shape) }
+                        if bordered { PulseRim(shape: shape, color: skin.border?.color) }
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
