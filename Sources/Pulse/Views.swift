@@ -1699,8 +1699,7 @@ struct SettingsView: View {
                     LabeledContent("Shortcut") { HotKeyRecorder(combo: state.voiceHotKeyBinding) }.disabled(!state.showsPet)
                     Text("Tap to start hands-free voice; tap again to pause or resume the microphone. Hold to talk; letting go pauses the microphone while replies keep playing. Double-tap to end the call; Escape also ends it and closes the card.")
                         .font(.caption).foregroundStyle(.pulseSecondary)
-                    Button("Reset remembered approvals") { PetApprovals.shared.resetRemembered() }
-                        .help("Ask again for future command and folder-access requests. Current task grants expire when that task ends.")
+                    PetApprovalsResetRow()
                 }
             }
         case .agents:
@@ -1769,6 +1768,102 @@ struct SettingsView: View {
     private static func accountConnectHelp(for id: AccountID, enabled: Bool) -> String {
         if !enabled { return "Sign in now; readings start when \(id.displayName) is switched on" }
         return id == .claude ? "Sign in to claude.ai in a Pulse window; Pulse uses it when Claude Code isn't signed in" : ""
+    }
+}
+
+/// Codex pet → Reset remembered approvals: disabled when empty, confirms before clearing, and reports completion.
+@MainActor final class PetApprovalsResetModel: ObservableObject {
+    @Published var confirming = false
+    @Published private(set) var resultMessage: String?
+    let approvals: PetApprovals
+
+    init(approvals: PetApprovals = .shared) {
+        self.approvals = approvals
+    }
+
+    var canReset: Bool { approvals.rememberedCount > 0 }
+
+    func requestReset() {
+        guard canReset else { return }
+        resultMessage = nil
+        confirming = true
+    }
+
+    func cancelReset() {
+        confirming = false
+    }
+
+    func confirmReset() {
+        let count = approvals.rememberedCount
+        confirming = false
+        guard count > 0 else { return }
+        approvals.resetRemembered()
+        resultMessage = "Cleared \(count) remembered \(count == 1 ? "approval" : "approvals"). Pulse will ask again next time."
+    }
+
+    static func confirmationBody(count: Int) -> String {
+        let what = count == 1 ? "1 remembered command or folder approval" : "\(count) remembered command and folder approvals"
+        return "This clears \(what). Pulse will ask again next time. Current task grants expire when that task ends."
+    }
+}
+
+struct PetApprovalsResetRow: View {
+    @ObservedObject var approvals: PetApprovals
+    @StateObject private var model: PetApprovalsResetModel
+
+    init(approvals: PetApprovals = .shared) {
+        self.approvals = approvals
+        _model = StateObject(wrappedValue: PetApprovalsResetModel(approvals: approvals))
+    }
+
+    var body: some View {
+        LabeledContent {
+            Button("Reset remembered approvals…") { model.requestReset() }
+                .disabled(!model.canReset)
+                .accessibilityLabel("Reset remembered approvals")
+                .help("Ask again for future command and folder-access requests. Current task grants expire when that task ends.")
+        } label: {
+            Text("Remembered approvals")
+            if let done = model.resultMessage {
+                Text(done)
+            } else if approvals.rememberedCount == 0 {
+                Text("None saved.")
+            } else {
+                Text("\(approvals.rememberedCount) saved for future command and folder requests.")
+            }
+        }
+        .onAppear { approvals.refreshRememberedCount() }
+        .sheet(isPresented: $model.confirming) {
+            ResetApprovalsConfirmation(count: approvals.rememberedCount,
+                                       cancel: { model.cancelReset() },
+                                       confirm: { model.confirmReset() })
+        }
+    }
+}
+
+struct ResetApprovalsConfirmation: View {
+    let count: Int
+    let cancel: () -> Void
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Reset remembered approvals?").font(.headline)
+            Text(PetApprovalsResetModel.confirmationBody(count: count))
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Reset Approvals", role: .destructive) { confirm(); dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityLabel("Confirm reset remembered approvals")
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
     }
 }
 

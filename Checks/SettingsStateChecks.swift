@@ -576,6 +576,32 @@ enum SettingsStateChecks {
         let claudeOffSub = SettingsView.accountSubtitle(enabled: false, control: claudeOffControl, snapshot: nil)
         assert(claudeOffSub?.contains("Off") == true && claudeOffSub?.contains("switched on") == true,
                "disabled connectable account says readings start when switched on: \(String(describing: claudeOffSub))")
+        // Finding 17: Reset remembered approvals is disabled when empty and clears nothing until confirmed.
+        let suiteName = "io.github.tommyent.pulse.check.\(UUID().uuidString)"
+        let checkDefaults = UserDefaults(suiteName: suiteName)!
+        defer { checkDefaults.removePersistentDomain(forName: suiteName) }
+        let approvals = PetApprovals()
+        approvals.defaults = checkDefaults
+        let resetModel = PetApprovalsResetModel(approvals: approvals)
+        assert(!resetModel.canReset && approvals.rememberedCount == 0, "Reset is disabled when nothing is stored")
+        resetModel.requestReset()
+        assert(!resetModel.confirming, "requestReset does nothing when empty")
+        let req = PetApproval(id: "r1", method: "item/commandExecution/requestApproval",
+                              params: ["threadId": "t1", "command": "git status", "cwd": "/tmp"], item: nil)!
+        approvals.remember(req)
+        assert(approvals.rememberedCount == 1 && resetModel.canReset, "Reset enables once an approval is remembered")
+        resetModel.requestReset()
+        assert(resetModel.confirming && approvals.rememberedCount == 1 && approvals.isRemembered(req),
+               "requestReset asks for confirmation and does not clear before confirming")
+        resetModel.cancelReset()
+        assert(!resetModel.confirming && approvals.rememberedCount == 1 && approvals.isRemembered(req),
+               "cancel leaves remembered approvals intact")
+        resetModel.requestReset()
+        resetModel.confirmReset()
+        assert(!resetModel.confirming && approvals.rememberedCount == 0 && !approvals.isRemembered(req) && !resetModel.canReset,
+               "confirming clears remembered approvals and disables Reset again")
+        assert(resetModel.resultMessage?.contains("Cleared 1 remembered approval") == true,
+               "reports completion after reset: \(String(describing: resetModel.resultMessage))")
         switchWindow.close()
     }
 

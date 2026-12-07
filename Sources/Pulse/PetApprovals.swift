@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CryptoKit
 import os
 
@@ -234,18 +235,24 @@ struct PetApproval {
 
 /// One native prompt at a time, shared by text, voice and their delegated agent requests.
 @MainActor
-final class PetApprovals {
+final class PetApprovals: ObservableObject {
     static let shared = PetApprovals()
     var present: (PetApproval) -> PetApproval.Decision = { $0.show() }
     var onPromptOpened: (PetApproval) -> Void = { _ in }
     var helperOf: (String) -> String? = { _ in nil }   // the asking thread's helper name; nil for the pet itself
-    var defaults = UserDefaults.standard
+    var defaults = UserDefaults.standard { didSet { refreshRememberedCount() } }
+    @Published private(set) var rememberedCount = 0
     private let savedKey = "petRememberedApprovals"
     private var queue: [PetApproval] = []
     private var active: PetApproval?
     private var showing = false
     private var items: [String: [String: Any]] = [:]
 
+    init() { refreshRememberedCount() }
+
+    func refreshRememberedCount() {
+        rememberedCount = (defaults.stringArray(forKey: savedKey) ?? []).count
+    }
     func receive(id: Any, method: String, params: [String: Any]) {
         let tool = (params["_meta"] as? [String: Any])?["tool_name"] as? String ?? "-"
         log.info("request \(String(describing: id), privacy: .public) \(method, privacy: .public) tool=\(tool, privacy: .public)")
@@ -308,10 +315,13 @@ final class PetApprovals {
         var keys = Set(defaults.stringArray(forKey: savedKey) ?? [])
         keys.insert(key)
         defaults.set(Array(keys), forKey: savedKey)
+        refreshRememberedCount()
     }
 
-    func resetRemembered() { defaults.removeObject(forKey: savedKey) }
-
+    func resetRemembered() {
+        defaults.removeObject(forKey: savedKey)
+        refreshRememberedCount()
+    }
     func observe(_ method: String, _ p: [String: Any]) {
         if method == "item/started", let item = p["item"] as? [String: Any], let id = item["id"] as? String {
             var identity = p; identity["itemId"] = id
