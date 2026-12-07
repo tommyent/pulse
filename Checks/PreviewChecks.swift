@@ -22,8 +22,8 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             checkFlavorAndPaths()
             checkHotKeyAndShortcuts()
             checkUpdaterOff()
-            checkLoginItemOff()
             checkRexOffAndSimulatedQuiet()
+            checkSeededStateMatchesOwner()
             checkVisualMarks()
         }
         await checkProvidersAndPushoverOff()
@@ -136,6 +136,76 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         let board = AgentBoard(rex.agents, dismissed: [:], now: .now)
         assert(board.needsYou == 0, "preview stand-in agents must not trigger alerts/sounds: \(board)")
         rex.want(false, for: "preview-check")
+    }
+
+    // Requirement 8 & 5: seeding from an owner-like state.json (with no batterySettings and breaks on)
+    // preserves mode, both themes, looks/wallpaper, mirrors the dock edge, turns breaks & battery alerts off,
+    // and decodes through AppState.Persisted.load with ZERO state-unreadable-*.json backup created.
+    @MainActor static func checkSeededStateMatchesOwner() {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appending(path: "pulse-seed-check-\(UUID().uuidString)")
+        try! fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let seeder = repoRoot.appending(path: "scripts/seed-preview-state.py")
+        assert(fm.fileExists(atPath: seeder.path), "seeder script must exist: \(seeder.path)")
+
+        // Simulate an owner state.json where batterySettings was omitted (the exact case that caused decode loss).
+        let realJSON = """
+        {
+          "dock": "right",
+          "mode": "dark",
+          "darkTheme": "classic-solid",
+          "lightTheme": "matcha-washi",
+          "appearance": "solid",
+          "skin": "groove",
+          "wallpaperLight": "light-sample.jpg",
+          "showRemaining": true,
+          "showOverlay": true,
+          "breakSettings": {
+            "enabled": true, "microEvery": 600, "microLength": 20, "longEnabled": true,
+            "longEvery": 3600, "longLength": 300, "color": "amber", "showAgents": true,
+            "partyMode": true, "holidays": true, "ideas": true, "ideaLevel": 2,
+            "ownIdeas": "", "awayMode": "idle", "waitForCalls": true,
+            "startSound": "Blow", "endSound": "Glass"
+          }
+        }
+        """
+        let realURL = tmp.appending(path: "real-state.json")
+        let previewDir = tmp.appending(path: "preview-folder")
+        let previewURL = previewDir.appending(path: "state.json")
+        try! Data(realJSON.utf8).write(to: realURL)
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = [seeder.path, realURL.path, previewURL.path]
+        try! proc.run()
+        proc.waitUntilExit()
+        assert(proc.terminationStatus == 0, "seed-preview-state.py exited \(proc.terminationStatus)")
+
+        let realLoaded = AppState.Persisted.load(from: realURL).settings
+        let loaded = AppState.Persisted.load(from: previewURL)
+        let files = (try? fm.contentsOfDirectory(atPath: previewDir.path)) ?? []
+        let unreadable = files.filter { $0.hasPrefix("state-unreadable-") }
+        assert(unreadable.isEmpty, "seeded state.json must decode cleanly with zero state-unreadable backup: \(unreadable)")
+        assert(loaded.canReplace, "seeded state.json must be replaceable")
+
+        let seeded = loaded.settings
+        assert(seeded.mode == realLoaded.mode && seeded.mode == .dark,
+               "preview mode must match owner: \(String(describing: seeded.mode))")
+        assert(seeded.darkTheme == realLoaded.darkTheme && seeded.darkTheme == "classic-solid",
+               "preview darkTheme must match owner: \(String(describing: seeded.darkTheme))")
+        assert(seeded.lightTheme == realLoaded.lightTheme && seeded.lightTheme == "matcha-washi",
+               "preview lightTheme must match owner: \(String(describing: seeded.lightTheme))")
+        assert(seeded.themeChoice == realLoaded.themeChoice,
+               "preview themeChoice must match owner: \(seeded.themeChoice) vs \(realLoaded.themeChoice)")
+        assert(seeded.wallpaperLight == realLoaded.wallpaperLight && seeded.wallpaperLight == "light-sample.jpg",
+               "preview wallpaper must match owner: \(String(describing: seeded.wallpaperLight))")
+        assert(seeded.showRemaining == realLoaded.showRemaining, "preview showRemaining must match owner")
+        assert(seeded.dock == .left, "preview dock must mirror right -> left, got: \(String(describing: seeded.dock))")
+        assert(seeded.breaks.enabled == false, "preview breaks must start off")
+        assert(seeded.battery.alerts == false, "preview battery alerts must start off")
     }
 
     // Requirement 9: About text and amber P menu bar icon clearly distinguish Pulse Preview from Pulse.

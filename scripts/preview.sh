@@ -56,35 +56,7 @@ if [[ ! -f "$PREVIEW_DIR/state.json" ]] || (( RESEED )); then
         done
     fi
 
-    python3 - "$REAL_DIR/state.json" "$PREVIEW_DIR/state.json" <<'PY'
-import json, os, sys
-
-real_path, preview_path = sys.argv[1], sys.argv[2]
-state = {}
-if os.path.isfile(real_path):
-    with open(real_path, "r", encoding="utf-8") as fh:
-        state = json.load(fh)
-
-# Turn break reminders and battery alerts off by default in Preview.
-breaks = state.get("breakSettings") or {}
-breaks["enabled"] = False
-state["breakSettings"] = breaks
-
-battery = state.get("batterySettings") or {}
-battery["alerts"] = False
-state["batterySettings"] = battery
-
-# Keep the rail visible and put it on the opposite edge from the real Pulse.
-opposite = {"right": "left", "left": "right", "top": "bottom", "bottom": "top"}
-real_dock = state.get("dock") or "right"
-state["dock"] = opposite.get(real_dock, "left")
-state["tucked"] = False
-state["showOverlay"] = True
-
-with open(preview_path, "w", encoding="utf-8") as fh:
-    json.dump(state, fh, indent=2, sort_keys=True)
-    fh.write("\n")
-PY
+    python3 "$PWD/scripts/seed-preview-state.py" "$REAL_DIR/state.json" "$PREVIEW_DIR/state.json"
 
     # Clear saved preview window frame / railAnchor so the rail docks cleanly on the opposite edge.
     defaults delete "$PREVIEW_BUNDLE_ID" "NSWindow Frame PulseOverlay" 2>/dev/null || true
