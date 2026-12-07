@@ -11,6 +11,7 @@ use std::time::SystemTime;
 
 const WIDTH: f32 = 480.0;
 const MINIMUM: egui::Vec2 = vec2(380.0, 240.0);
+const SWITCH_WIDTH: f32 = 76.0;
 
 pub struct Settings {
     #[cfg(windows)]
@@ -109,7 +110,7 @@ fn caption(ui: &Ui, text: &str) -> RichText {
 }
 
 fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked: bool) -> bool {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(76.0, 28.0), egui::Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(SWITCH_WIDTH, 28.0), egui::Sense::click());
     if response.clicked() || label_clicked {
         response.request_focus();
         *value = !*value;
@@ -156,21 +157,23 @@ fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked:
 }
 
 fn toggle_row(ui: &mut Ui, look: Look, label: &str, description: &str, value: &mut bool) -> bool {
-    let mut changed = false;
-    row(ui, if description.is_empty() { 32.0 } else { 44.0 }, |ui| {
-        let text = if description.is_empty() {
-            ui.label(label).rect
-        } else {
-            let mut block = egui::text::LayoutJob::default();
-            for text in [RichText::new(format!("{label}\n")), caption(ui, description)] {
-                text.append_to(&mut block, ui.style(), egui::FontSelection::Default, Align::Center);
-            }
-            ui.label(block).rect
-        };
+    let text: egui::WidgetText = if description.is_empty() {
+        label.into()
+    } else {
+        let mut block = egui::text::LayoutJob::default();
+        for text in [RichText::new(format!("{label}\n")), caption(ui, description)] {
+            text.append_to(&mut block, ui.style(), egui::FontSelection::Default, Align::Center);
+        }
+        block.into()
+    };
+    let width = (ui.available_width() - SWITCH_WIDTH - ui.spacing().item_spacing.x).max(1.0);
+    let galley = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body);
+    let height = galley.size().y.max(if description.is_empty() { 32.0 } else { 44.0 });
+    row(ui, height, |ui| {
+        let text = ui.label(galley).rect;
         let clicked = ui.interact(text, ui.make_persistent_id((label, "label")), egui::Sense::CLICK).clicked();
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| changed = switch(ui, look, label, value, clicked));
-    });
-    changed
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| switch(ui, look, label, value, clicked)).inner
+    })
 }
 
 fn move_button(ui: &mut Ui, id: ProviderId, up: bool, enabled: bool, focus: &mut Option<(ProviderId, bool)>) -> bool {
@@ -320,7 +323,7 @@ impl Settings {
                         let clicked =
                             ui.interact(label, ui.make_persistent_id("account label"), egui::Sense::CLICK).clicked();
                         let gap = ui.spacing().item_spacing.x;
-                        ui.add_space((ui.available_width() - 2.0 * (28.0 + gap) - 76.0).max(0.0));
+                        ui.add_space((ui.available_width() - 2.0 * (28.0 + gap) - SWITCH_WIDTH).max(0.0));
                         let last = before.order.len() - 1;
                         let up = move_button(ui, id, true, i > 0, &mut self.focus_move);
                         let down = move_button(ui, id, false, i < last, &mut self.focus_move);
@@ -949,6 +952,50 @@ mod tests {
             assert_eq!(control.toggled(), Some(true.into()));
             assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == accent)));
             assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == knob)));
+        }
+    }
+
+    #[test]
+    fn minimum_width_keeps_wrapped_toggle_text_clear_of_its_switch_and_the_next_row() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let marks = Marks::load(&ctx);
+        let mut settings = Settings::new();
+        let mut dock = Dock::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(MINIMUM.x, 1600.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+        out.textures_delta.clear();
+        let tree = out.platform_output.accesskit_update.unwrap();
+        for (label, min_lines, next) in
+            [("Claude and GPT as a separate ring", 2, "Desktop rings"), ("Expand on hover", 3, "Appearance")]
+        {
+            let control = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Switch && n.label() == Some(label))
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap();
+            let text = |prefix: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text().starts_with(prefix) => Some(t),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let painted = text(label);
+            assert!(painted.galley.rows.len() >= min_lines, "{label} should wrap");
+            let bounds = painted.visual_bounding_rect();
+            assert!(f64::from(bounds.right()) <= control.x0, "{label} overlaps its switch");
+            assert!(bounds.bottom() < text(next).visual_bounding_rect().top());
+            assert!(control.x1 <= f64::from(MINIMUM.x));
         }
     }
 
