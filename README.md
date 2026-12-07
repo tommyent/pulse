@@ -60,6 +60,8 @@ The bundled `pulse usage` command prints Pulse's saved usage, forecasts and sign
 
 macOS 14.0 or later. Apple silicon. Releases are signed, notarized and update in the app.
 
+Windows: an alpha with the usage rings, the cards and the `pulse usage` command is in [windows/](windows/README.md). It is unsigned and has no installer or updater yet.
+
 ## Docs
 
 [Features](docs/features.md) · [Codex pet](docs/codex-pet.md) · [Install and setup](docs/getting-started.md) · [Privacy](docs/privacy.md) · [Build and test](docs/development.md) · [Release notes](docs/releases/)
