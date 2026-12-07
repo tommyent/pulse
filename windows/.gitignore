@@ -1,0 +1,6 @@
+# Cargo's build output. No trailing slash: a build cache may put a link here instead of a folder.
+/target
+# Local crate cache, fixture data and scratch files.
+/.build/
+# A developer's own toolchain settings.
+/mise.local.toml
