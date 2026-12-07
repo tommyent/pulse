@@ -621,6 +621,38 @@ enum SettingsStateChecks {
                "refused register shows its reason: \(String(describing: loginController.errorMessage))")
         loginController.setEnabled(false)
         assert(loginController.errorMessage == nil, "a succeeding update clears the previous error")
+        // Finding 21: dependent controls disable when their parent switch is off, except the three named exceptions.
+        assert(!SettingsView.ringsAlwaysOnTopEnabled(showOverlay: false) && !SettingsView.ringsPeekEnabled(showOverlay: false),
+               "Rings dependent controls disable when desktop rings are off")
+        assert(SettingsView.ringsAlwaysOnTopEnabled(showOverlay: true) && SettingsView.ringsPeekEnabled(showOverlay: true))
+        assert(SettingsView.ringsShowRemainingEnabled(showOverlay: false),
+               "Show what's left stays enabled when desktop rings are off (menu bar reads it)")
+        assert(!BatterySettingsSection.alertSoundsEnabled(alerts: false) && !BatterySettingsSection.pushoverEnabled(alerts: false, configured: true),
+               "Battery alert sounds and Pushover disable when alerts are off")
+        assert(BatterySettingsSection.alertSoundsEnabled(alerts: true) && BatterySettingsSection.pushoverEnabled(alerts: true, configured: true))
+        assert(BatterySettingsSection.thresholdsEnabled(alerts: false),
+               "Battery thresholds stay enabled when alerts are off (ring colour uses them)")
+        var breaksOff = BreakSettings()
+        breaksOff.enabled = false
+        breaksOff.longEnabled = true
+        breaksOff.ideas = true
+        assert(!BreakSettingsSection.microBreakEnabled(breaksOff) && !BreakSettingsSection.longBreakSwitchEnabled(breaksOff)
+               && !BreakSettingsSection.longBreakIntervalEnabled(breaksOff) && !BreakSettingsSection.scheduleOptionsEnabled(breaksOff)
+               && !BreakSettingsSection.breakScreenEnabled(breaksOff) && !BreakSettingsSection.partyModeEnabled(breaksOff)
+               && !BreakSettingsSection.ideasSwitchEnabled(breaksOff) && !BreakSettingsSection.ideasControlsEnabled(breaksOff),
+               "Breaks controls disable when reminders are off")
+        assert(BreakSettingsSection.historyEnabled(breaksOff),
+               "Break history stays enabled when reminders are off")
+        var longOff = BreakSettings()
+        longOff.enabled = true
+        longOff.longEnabled = false
+        longOff.ideas = false
+        assert(BreakSettingsSection.microBreakEnabled(longOff) && BreakSettingsSection.longBreakSwitchEnabled(longOff),
+               "micro break and long break switch stay enabled when reminders are on")
+        assert(!BreakSettingsSection.longBreakIntervalEnabled(longOff),
+               "long break interval disables when long breaks are off")
+        assert(BreakSettingsSection.ideasSwitchEnabled(longOff) && !BreakSettingsSection.ideasControlsEnabled(longOff),
+               "Ideas level and editor disable when Ideas switch is off")
         switchWindow.close()
     }
 

@@ -776,20 +776,25 @@ struct BreakSettingsSection: View {
                         .accessibilityLabel("Micro break duration")
                 }
             }
+            .disabled(!Self.microBreakEnabled(settings))
             LabeledContent("Long break") {
                 HStack(spacing: 6) {
-                    Text("every").foregroundStyle(.pulseSecondary)
-                    minutes($settings.longEvery, [30, 45, 60, 90, 120])
-                        .accessibilityLabel("Long break interval")
-                    Text("for").foregroundStyle(.pulseSecondary)
-                    minutes($settings.longLength, [2, 3, 5, 10, 15])
-                        .accessibilityLabel("Long break duration")
+                    Group {
+                        Text("every").foregroundStyle(.pulseSecondary)
+                        minutes($settings.longEvery, [30, 45, 60, 90, 120])
+                            .accessibilityLabel("Long break interval")
+                        Text("for").foregroundStyle(.pulseSecondary)
+                        minutes($settings.longLength, [2, 3, 5, 10, 15])
+                            .accessibilityLabel("Long break duration")
+                    }
+                    .disabled(!Self.longBreakIntervalEnabled(settings))
                     Toggle("Long break", isOn: $settings.longEnabled).labelsHidden().toggleStyle(.switch)
                         .accessibilityRepresentation {
                             Toggle("Enable long breaks", isOn: $settings.longEnabled).toggleStyle(.checkbox)
                         }
                 }
             }
+            .disabled(!Self.longBreakSwitchEnabled(settings))
             if settings.enabled {
                 TimelineView(.periodic(from: .now, by: 30)) { tick in
                     if let next = controller.nextText(tick.date) {
@@ -803,11 +808,13 @@ struct BreakSettingsSection: View {
                 Text("Hold a reminder once another app has used the microphone for 10 seconds straight. Call time still counts toward your next break.")
             }
             .accessibilityLabel("Wait during calls")
+            .disabled(!Self.scheduleOptionsEnabled(settings))
             Picker("Time away counts as a break", selection: $settings.awayMode) {
                 Text("When locked, asleep or idle for 5 minutes").tag(BreakAwayMode.idle)
                 Text("Only when locked or asleep (fixed schedule)").tag(BreakAwayMode.fixed)
             }
             .pickerStyle(.radioGroup)
+            .disabled(!Self.scheduleOptionsEnabled(settings))
             SettingsDisclosure(title: "How scheduling works") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Breaks are timed from one start to the next. A long break replaces a micro break due within two minutes of it.")
@@ -840,16 +847,22 @@ struct BreakSettingsSection: View {
                     .accessibilityValue(custom.map(BreakColor.hex) ?? "")
                     .accessibilityAddTraits(custom != nil ? .isSelected : [])
                 }
+                .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
             }
+            .disabled(!Self.breakScreenEnabled(settings))
             LabeledContent("Sound at start") { SoundChoice(title: "Sound at start", sound: soundBinding(\.startSound), sounds: sounds) }
+                .disabled(!Self.breakScreenEnabled(settings))
             LabeledContent("Sound at end") { SoundChoice(title: "Sound at end", sound: soundBinding(\.endSound), sounds: sounds) }
                 .onAppear { sounds = BatterySounds.all().map(\.name) }
+                .disabled(!Self.breakScreenEnabled(settings))
             // the caption is outside the switch, so its link to Rex can be clicked
             LabeledContent {
                 Toggle("Show agents", isOn: $settings.showAgents).labelsHidden().toggleStyle(.switch)
                     .accessibilityLabel("Show agents")
+                    .disabled(!Self.breakScreenEnabled(settings))
             } label: {
                 Text("Show agents")
+                    .foregroundStyle(Self.breakScreenEnabled(settings) ? .primary : .secondary)
                 if agents.rexFound {
                     Text("The Codex pet. With Rex, also the agents open in it on this Mac and the Macs it connects to: working, waiting for you, failed, just finished, or asleep")
                 } else {
@@ -861,9 +874,10 @@ struct BreakSettingsSection: View {
                 Text("Hats, costumes and props on the agents")
             }
             .accessibilityLabel("Party mode")
-            .disabled(!settings.showAgents)
+            .disabled(!Self.partyModeEnabled(settings))
             Toggle("Holiday surprises", isOn: $settings.holidays)
                 .accessibilityLabel("Holiday surprises")
+                .disabled(!Self.breakScreenEnabled(settings))
         }
         Section("Ideas") {
             Toggle(isOn: $settings.ideas) {
@@ -871,6 +885,7 @@ struct BreakSettingsSection: View {
                 Text("From Pulse's list of quick ideas, or your own")
             }
             .accessibilityLabel("Suggest something to do")
+            .disabled(!Self.ideasSwitchEnabled(settings))
             LabeledContent {
                 HStack(spacing: 8) {
                     Text("Easy").foregroundStyle(.pulseSecondary)
@@ -881,18 +896,34 @@ struct BreakSettingsSection: View {
                     Text("Wild").foregroundStyle(.pulseSecondary)
                 }
             } label: { Text("Level") }
+            .disabled(!Self.ideasControlsEnabled(settings))
             LabeledContent("Your own ideas") {
                 TextEditor(text: $settings.ownIdeas)
                     .font(.body)
                     .multilineTextAlignment(.leading)   // the Form right-aligns a row's content
                     .frame(width: 250, height: 72)
+                    .opacity(Self.ideasControlsEnabled(settings) ? 1 : 0.45)
                     .accessibilityLabel("Your own ideas")
             }
+            .disabled(!Self.ideasControlsEnabled(settings))
             Text("One idea per line; yours come up about one break in three. Reroll picks another at your level, Surprise me one from any level.")
                 .font(.caption).foregroundStyle(.pulseSecondary)
+                .opacity(Self.ideasControlsEnabled(settings) ? 1 : 0.5)
         }
         BreakHistorySection(history: controller.history)
+            .disabled(!Self.historyEnabled(settings))
     }
+
+    static func microBreakEnabled(_ s: BreakSettings) -> Bool { s.enabled }
+    static func longBreakSwitchEnabled(_ s: BreakSettings) -> Bool { s.enabled }
+    static func longBreakIntervalEnabled(_ s: BreakSettings) -> Bool { s.enabled && s.longEnabled }
+    static func scheduleOptionsEnabled(_ s: BreakSettings) -> Bool { s.enabled }
+    static func breakScreenEnabled(_ s: BreakSettings) -> Bool { s.enabled }
+    static func partyModeEnabled(_ s: BreakSettings) -> Bool { s.enabled && s.showAgents }
+    static func ideasSwitchEnabled(_ s: BreakSettings) -> Bool { s.enabled }
+    static func ideasControlsEnabled(_ s: BreakSettings) -> Bool { s.enabled && s.ideas }
+    /// Break history stays readable even while break reminders are off.
+    static func historyEnabled(_ s: BreakSettings) -> Bool { true }
 
     /// "" in the settings is None in the picker.
     private func soundBinding(_ key: WritableKeyPath<BreakSettings, String>) -> Binding<String?> {

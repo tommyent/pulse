@@ -1661,14 +1661,18 @@ struct SettingsView: View {
                         .accessibilityLabel("Show usage rings on desktop")
                     Toggle("Always on top", isOn: $state.persisted.alwaysOnTop)
                         .accessibilityLabel("Always on top")
+                        .disabled(!Self.ringsAlwaysOnTopEnabled(showOverlay: state.persisted.showOverlay))
                     Text("Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.")
                         .font(.caption).foregroundStyle(.pulseSecondary)
+                        .opacity(state.persisted.showOverlay ? 1 : 0.5)
                     Toggle("Peek when the pointer rests on the minimized rings", isOn: state.tuckPeekBinding)
                         .accessibilityLabel("Peek when the pointer rests on the minimized rings")
                         .help("The rings slide out while the pointer stays on the sliver, and back when it leaves. Off, only a click brings them back.")
+                        .disabled(!Self.ringsPeekEnabled(showOverlay: state.persisted.showOverlay))
                     Toggle("Show what's left", isOn: state.showsRemainingBinding)
                         .accessibilityLabel("Show what's left")
                         .help("Rings, bars and percentages show what's left of each limit instead of what's used, emptying as you use it.")
+                        .disabled(!Self.ringsShowRemainingEnabled(showOverlay: state.persisted.showOverlay))
                 }
             }
         case .battery:
@@ -1754,6 +1758,11 @@ struct SettingsView: View {
         if !enabled { return "Sign in now; readings start when \(id.displayName) is switched on" }
         return id == .claude ? "Sign in to claude.ai in a Pulse window; Pulse uses it when Claude Code isn't signed in" : ""
     }
+
+    static func ringsAlwaysOnTopEnabled(showOverlay: Bool) -> Bool { showOverlay }
+    static func ringsPeekEnabled(showOverlay: Bool) -> Bool { showOverlay }
+    /// Stays usable when desktop rings are off because the menu bar reads it too.
+    static func ringsShowRemainingEnabled(showOverlay: Bool) -> Bool { true }
 }
 
 /// Codex pet → Reset remembered approvals: disabled when empty, confirms before clearing, and reports completion.
@@ -2139,13 +2148,17 @@ struct BatterySettingsSection: View {
                 .accessibilityLabel("Yellow and low battery alert threshold")
                 .accessibilityValue("\(b.lowPercent) percent")
         }
+        .disabled(!Self.thresholdsEnabled(alerts: b.alerts))
         LabeledContent("Red and critical alert at") {
             Stepper("\(b.criticalPercent)%", value: $settings.criticalPercent, in: 5...(b.lowPercent - 5), step: 5)
                 .accessibilityLabel("Red and critical battery alert threshold")
                 .accessibilityValue("\(b.criticalPercent) percent")
         }
+        .disabled(!Self.thresholdsEnabled(alerts: b.alerts))
         soundRow("Low sound", sound: $settings.lowSound, loops: $settings.lowLoops)
+            .disabled(!Self.alertSoundsEnabled(alerts: b.alerts))
         soundRow("Critical sound", sound: $settings.criticalSound, loops: $settings.criticalLoops)
+            .disabled(!Self.alertSoundsEnabled(alerts: b.alerts))
         LabeledContent {
             Button("Import Sounds…") {
                 DispatchQueue.main.async {
@@ -2172,7 +2185,7 @@ struct BatterySettingsSection: View {
                  : "Needs Pushover's PUSHOVER_USER and PUSHOVER_TOKEN in ~/.config/pushover.env")
         }
         .accessibilityLabel("Push to your phone when critical")
-        .disabled(!pushoverReady)
+        .disabled(!Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady))
         if pushoverReady {
             LabeledContent(results.testPush) {
                 Button("Send Test Push") {
@@ -2180,6 +2193,7 @@ struct BatterySettingsSection: View {
                     Task { results.testPush = await BatteryAlerts.push(title: "Pulse test", message: "Battery alerts will reach you here.") ?? "Sent" }
                 }
             }
+            .disabled(!Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady))
         }
         Text("An alert stays on screen with its sound until you click Dismiss or plug in. It never goes to Notification Center.")
             .font(.caption).foregroundStyle(.pulseSecondary)
@@ -2196,6 +2210,11 @@ struct BatterySettingsSection: View {
                 .accessibilityLabel("Loop \(title.lowercased())")
         }
     }
+
+    /// Thresholds stay usable when battery alerts are off because the battery ring's colour uses them.
+    static func thresholdsEnabled(alerts: Bool) -> Bool { true }
+    static func alertSoundsEnabled(alerts: Bool) -> Bool { alerts }
+    static func pushoverEnabled(alerts: Bool, configured: Bool) -> Bool { alerts && configured }
 }
 
 /// A sound picker with None and a play button, for Battery's alerts and the breaks.
