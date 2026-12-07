@@ -105,6 +105,7 @@ enum Action {
     CloseSettings,
     PreviewTheme(egui::ThemePreference),
     PreviewLook(dock::Look),
+    PreviewEdge(dock::Edge),
     PreviewState(Option<preview::Preview>),
     Limit(pulse_core::ProviderId, Vec<pulse_core::Window>),
     Quit,
@@ -499,6 +500,10 @@ impl eframe::App for Pulse {
                     let mut rail = self.rail.lock().unwrap();
                     rail.dock.theme = theme;
                     ctx.set_theme(rail.dock.effective_theme());
+                }
+                Action::PreviewEdge(edge) => {
+                    self.rail.lock().unwrap().dock.edge = edge;
+                    ctx.request_repaint_of(rail::id());
                 }
                 Action::PreviewLook(look) => {
                     let mut rail = self.rail.lock().unwrap();

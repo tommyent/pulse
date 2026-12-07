@@ -44,12 +44,16 @@ pub enum Action {
 
 fn rail_metrics(area: Rect, vertical: bool, count: usize, expansion: f32, faces: f32) -> (Vec2, f32, f32) {
     let along = if vertical { area.height() } else { area.width() };
-    let max_stride = (along - 8.0).max(1.0) / count as f32;
-    let full_stride = (if vertical { 86.0_f32 } else { 104.0 }).min(max_stride);
-    let stride =
-        egui::lerp(24.0_f32.min(max_stride)..=egui::lerp(34.0_f32.min(max_stride)..=full_stride, expansion), faces);
-    let cross = egui::lerp(9.0..=egui::lerp(40.0..=if vertical { 66.0 } else { 62.0 }, expansion), faces);
-    let length = count as f32 * stride + 8.0;
+    // Each stride includes a full gap. At the two ends replace its two half-gaps with the Mac rail's insets.
+    let end = egui::lerp(14.0..=if vertical { 16.0 } else { 20.0 }, expansion);
+    let gap = egui::lerp(10.0..=if vertical { 12.0 } else { 16.0 }, expansion);
+    let extra = egui::lerp(8.0..=2.0 * end - gap, faces).min(along);
+    let max_stride = (along - extra) / count as f32;
+    // A 52-point ring plus its caption: 6 + 19 below or 9 + 34 beside.
+    let item = egui::lerp(28.0..=if vertical { 77.0 } else { 95.0 }, expansion);
+    let stride = egui::lerp(24.0..=item + gap, faces).min(max_stride);
+    let cross = egui::lerp(9.0..=egui::lerp(44.0..=76.0, expansion), faces);
+    let length = count as f32 * stride + extra;
     (if vertical { vec2(cross, length) } else { vec2(length, cross) }, stride, cross)
 }
 
@@ -63,7 +67,7 @@ pub fn builder() -> egui::ViewportBuilder {
         .with_always_on_top()
         .with_active(false)
         .with_taskbar(false);
-    if cfg!(windows) { builder } else { builder.with_inner_size([40.0, 180.0]) }
+    if cfg!(windows) { builder } else { builder.with_inner_size([44.0, 208.0]) }
 }
 
 struct Press {
@@ -442,7 +446,8 @@ impl Rail {
         for provider in &report.providers {
             for ring in &provider.rings {
                 let reading = Reading { provider, ring, remaining: self.dock.remaining };
-                let along = 4.0 + (index as f32 + 0.5) * stride;
+                let length = if vertical { size.y } else { size.x };
+                let along = length * 0.5 + (index as f32 + 0.5 - count as f32 * 0.5) * stride;
                 let center = bounds.min + if vertical { vec2(cross / 2.0, along) } else { vec2(along, cross / 2.0) };
                 let mut anchor = center;
                 let cell = if vertical { vec2(cross, stride) } else { vec2(stride, cross) };
@@ -486,14 +491,14 @@ impl Rail {
                 }
                 if faces > 0.0 {
                     // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
-                    let stacked = vertical || full_stride < 104.0;
+                    let stacked = vertical || full_stride < 111.0;
                     let caption_fits = expansion > 0.0 && (vertical || full_stride >= 42.0);
                     let offset = if !caption_fits {
                         Vec2::ZERO
                     } else if stacked {
-                        vec2(0.0, -9.5)
+                        vec2(0.0, if vertical { -12.5 } else { -9.5 })
                     } else {
-                        vec2(-22.0, 0.0)
+                        vec2(-21.5, 0.0)
                     };
                     let diameter = egui::lerp(28.0..=if !vertical && stacked { 38.0 } else { 52.0 }, expansion);
                     let mut painter = ui.painter().clone();
@@ -506,9 +511,9 @@ impl Rail {
                     reading.paint(&painter, &self.marks, ring_center, diameter);
                     if caption_fits && caption_opacity > 0.0 {
                         let (offset, align) = if stacked {
-                            (vec2(0.0, if vertical { 31.0 } else { 19.0 }), Align2::CENTER_CENTER)
+                            (vec2(0.0, if vertical { 29.0 } else { 19.0 }), Align2::CENTER_CENTER)
                         } else {
-                            (vec2(9.0, 0.0), Align2::LEFT_CENTER)
+                            (vec2(13.5, 0.0), Align2::LEFT_CENTER)
                         };
                         let color = Color32::from_white_alpha(if provider.stale { 109 } else { 217 });
                         let label = painter.layout_no_wrap(reading.caption(), self.caption_font.clone(), color);
@@ -628,6 +633,26 @@ mod tests {
     }
 
     #[test]
+    fn capsule_has_the_mac_end_and_side_insets_for_one_or_many_rings() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1710.0, 1107.0));
+        for count in [1, 5, 8] {
+            for vertical in [true, false] {
+                for expanded in [false, true] {
+                    let (size, stride, cross) = rail_metrics(area, vertical, count, u8::from(expanded) as f32, 1.0);
+                    let (item, diameter, end, side) = match (expanded, vertical) {
+                        (false, _) => (28.0, 28.0, 14.0, 8.0),
+                        (true, true) => (77.0, 52.0, 16.0, 12.0),
+                        (true, false) => (95.0, 52.0, 20.0, 12.0),
+                    };
+                    let along = if vertical { size.y } else { size.x };
+                    assert_eq!(along - (count - 1) as f32 * stride - item, 2.0 * end);
+                    assert_eq!(cross - diameter, 2.0 * side);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn initial_window_uses_expanded_geometry_on_the_saved_monitor() {
         let screens = [
             Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1040.0)),
@@ -635,7 +660,7 @@ mod tests {
         ];
         let mut rail = Rail::new(&egui::Context::default(), Some(screens[1].center()), Dock::default());
         let frame = rail.initial_window(&screens, 1.25, 5).unwrap() * 1.25;
-        assert_eq!(frame.round(), Rect::from_min_size(pos2(-83.0, 176.0), vec2(83.0, 548.0)));
+        assert_eq!(frame.round(), Rect::from_min_size(pos2(-95.0, 160.0), vec2(95.0, 581.0)));
         rail.revealed = true;
         assert!(rail.initial_window(&screens, 1.25, 5).is_none());
     }
@@ -645,15 +670,15 @@ mod tests {
         use dock::Edge::*;
         for scale in [1.0, 1.25, 1.5, 2.25] {
             for edge in [Left, Right, Top, Bottom] {
-                let full = if edge.vertical() { vec2(66.0, 438.0) } else { vec2(528.0, 62.0) };
                 for origin in [Pos2::ZERO, pos2(-1920.0, -1040.0)] {
                     let area = Rect::from_min_size(origin, vec2(1920.0, 1040.0));
+                    let full = rail_metrics(area / scale, edge.vertical(), 5, 1.0, 1.0).0;
                     for fraction in [0.0, 0.5, 1.0] {
                         let dock = Dock { edge, fraction, ..Dock::default() };
                         let host = pixel_aligned_frame(&dock, area, full, scale);
                         let host_px = Rect::from_min_size((host.min * scale).round(), (host.size() * scale).round());
                         assert!(area.contains_rect(host_px));
-                        for (cross, length) in [(40.0, 178.0), (9.0, 128.0)] {
+                        for (cross, length) in [(44.0, 208.0), (9.0, 128.0)] {
                             let size = if edge.vertical() { vec2(cross, length) } else { vec2(length, cross) };
                             let capsule = pixel_aligned_frame(&dock, area, size, scale);
                             let px = (capsule * scale).round();
@@ -671,10 +696,10 @@ mod tests {
                             let clip = Rect::from_min_max(pos2(l as f32, t as f32), pos2(r as f32, b as f32))
                                 .translate(host_px.min.to_vec2());
                             assert!(host_px.contains_rect(clip) && clip.contains_rect(px));
-                            if scale == 1.0 && edge == Right && fraction == 0.5 {
+                            if scale == 1.0 && edge == Right && fraction == 0.5 && origin == Pos2::ZERO {
                                 assert_eq!(
                                     [l, t, r, b],
-                                    if cross == 40.0 { [26, 130, 66, 308] } else { [57, 155, 66, 283] }
+                                    if cross == 44.0 { [32, 128, 76, 336] } else { [67, 168, 76, 296] }
                                 );
                             }
                             assert_eq!(resting_clip(size, full, full, surface, actual, scale), None);
@@ -689,9 +714,9 @@ mod tests {
     #[test]
     fn dpi_hops_repair_actual_size_and_clip_while_the_resize_is_pending() {
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
-        let full = vec2(66.0, 438.0);
+        let full = vec2(76.0, 465.0);
         let area = Rect::from_min_size(Pos2::ZERO, vec2(3840.0, 2160.0));
-        for hops in [&[1.25, 2.50][..], &[1.25, 1.50, 1.75], &[1.25, 1.50, 2.25]] {
+        for hops in [&[1.25, 2.50][..], &[1.25, 1.50, 1.75], &[1.10, 1.50, 2.25]] {
             let mut physical = (full * hops[0]).round();
             for pair in hops.windows(2) {
                 physical = (physical / pair[0] * pair[1]).round();
@@ -700,7 +725,7 @@ mod tests {
             let expected = (full * scale).round();
             assert_ne!(physical, expected);
             for tucked in [false, true] {
-                let size = if tucked { vec2(9.0, 128.0) } else { vec2(40.0, 178.0) };
+                let size = if tucked { vec2(9.0, 128.0) } else { vec2(44.0, 208.0) };
                 let ctx = egui::Context::default();
                 let mut rail = Rail::new(&ctx, None, Dock { tucked, ..Dock::default() });
                 rail.fixed_window = true;
@@ -774,7 +799,7 @@ mod tests {
                     &report,
                 );
                 let time = f64::from(step) / 60.0 + if step > 0 { 60.0 } else { 0.0 };
-                let compact = if edge.vertical() { vec2(40.0, 178.0) } else { vec2(178.0, 40.0) };
+                let compact = if edge.vertical() { vec2(44.0, 208.0) } else { vec2(208.0, 44.0) };
                 let host = rail.window_frame.unwrap_or(Rect::from_min_size(rail.dock.origin(screen, compact), compact));
                 let mut input = RawInput {
                     time: Some(time),
@@ -846,7 +871,7 @@ mod tests {
                 widths.push(if edge.vertical() { frame.width() } else { frame.height() });
             }
             assert_eq!(widths[0], widths[39]);
-            assert_eq!(widths[19], if edge.vertical() { 66.0 } else { 62.0 });
+            assert_eq!(widths[19], 76.0);
             assert!(widths[0] < widths[6] && widths[6] < widths[19]);
             assert!(widths[39] < widths[26] && widths[26] < widths[19]);
         }
@@ -975,7 +1000,7 @@ mod tests {
                     thickness = current;
                 }
                 assert_eq!(rail.window_frame == Some(initial_host), fixed_window);
-                assert_eq!(thickness, if edge.vertical() { 66.0 } else { 62.0 });
+                assert_eq!(thickness, 76.0);
             }
         }
     }
@@ -991,7 +1016,7 @@ mod tests {
         pointer_frame(&mut rail, &ctx, &report, 0.6, None, None);
         pointer_frame(&mut rail, &ctx, &report, 0.9, None, None);
         let peek = rail.last_frame.unwrap();
-        assert_eq!(peek.width(), 66.0);
+        assert_eq!(peek.width(), 76.0);
         let grab = peek.center();
         pointer_frame(&mut rail, &ctx, &report, 1.0, Some(grab), Some(true));
         for i in 1..=8 {
@@ -1026,7 +1051,7 @@ mod tests {
                 pointer_frame(&mut rail, &ctx, &report, 0.1 + f64::from(i) / 60.0, None, None);
             }
             let peeked = rail.last_frame.unwrap();
-            assert_eq!(peeked.size().min_elem(), if edge.vertical() { 66.0 } else { 62.0 });
+            assert_eq!(peeked.size().min_elem(), 76.0);
             let grab = peeked.center();
             pointer_frame(&mut rail, &ctx, &report, 1.2, Some(grab), Some(true));
             for i in 1..=8 {
@@ -1042,7 +1067,7 @@ mod tests {
     fn hover_expansion_rounds_the_current_frame_while_waiting_for_the_resize(fixed_window: bool) {
         let ctx = egui::Context::default();
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
-        let collapsed = Rect::from_min_size(Pos2::ZERO, vec2(40.0, 178.0));
+        let collapsed = Rect::from_min_size(Pos2::ZERO, vec2(44.0, 208.0));
         let mut rail = Rail::new(&ctx, None, Dock::default());
         rail.fixed_window = fixed_window;
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
@@ -1057,7 +1082,7 @@ mod tests {
         output.textures_delta.clear();
         assert!(rail.last_frame.unwrap().width() > collapsed.width());
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
-            if rect.rect == collapsed && rect.corner_radius == egui::CornerRadius::same(20))));
+            if rect.rect == collapsed && rect.corner_radius == egui::CornerRadius::same(22))));
     }
 
     fn desktop_ring_buttons_expose_each_pools_core_sentence_and_health(fixed_window: bool) {
@@ -1153,7 +1178,7 @@ mod tests {
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         let mut rail = Rail::new(&ctx, Some(screen.center()), Dock::default());
         rail.fixed_window = fixed_window;
-        let mut frame = Rect::from_min_size(pos2(1160.0, 360.0), vec2(40.0, 178.0));
+        let mut frame = Rect::from_min_size(pos2(1156.0, 346.0), vec2(44.0, 208.0));
         let mut time = 0.0;
         let mut stationary = None;
         let mut paint = |rail: &mut Rail, mut events: Vec<Event>| {

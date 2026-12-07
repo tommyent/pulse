@@ -42,6 +42,8 @@ impl Preview {
         std::thread::spawn(move || {
             for command in std::io::stdin().lock().lines().map_while(Result::ok) {
                 match command.trim() {
+                    "rail-top" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Top)),
+                    "rail-right" => dispatch.send(Action::PreviewEdge(crate::dock::Edge::Right)),
                     "classic" => dispatch.send(Action::PreviewLook(crate::dock::Look::Classic)),
                     "windows" => dispatch.send(Action::PreviewLook(crate::dock::Look::Windows)),
                     "light" => dispatch.send(Action::PreviewTheme(ThemePreference::Light)),
