@@ -312,7 +312,7 @@ fn main() -> eframe::Result {
                 rail: Arc::new(Mutex::new(rail::Rail::new(&cc.egui_ctx, monitor, dock))),
                 #[cfg(windows)]
                 system_font: system_font::SystemFont::from_system(),
-                _tray: tray,
+                _tray: Some(tray),
                 #[cfg(windows)]
                 tray_light: light,
                 #[cfg(windows)]
@@ -343,7 +343,7 @@ struct Pulse {
     rail: Arc<Mutex<rail::Rail>>,
     #[cfg(windows)]
     system_font: Option<system_font::SystemFont>,
-    _tray: TrayIcon,
+    _tray: Option<TrayIcon>,
     #[cfg(windows)]
     tray_light: bool,
     events: mpsc::Receiver<Action>,
@@ -530,8 +530,9 @@ impl eframe::App for Pulse {
             set_reduced_motion(ctx, platform::reduced_motion());
             let light = platform::taskbar_light();
             if light != self.tray_light
+                && let Some(tray) = &self._tray
                 && let Ok(icon) = tray_icon(light)
-                && self._tray.set_icon(Some(icon)).is_ok()
+                && tray.set_icon(Some(icon)).is_ok()
             {
                 self.tray_light = light;
             }

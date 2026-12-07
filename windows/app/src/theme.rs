@@ -40,7 +40,10 @@ mod tests {
         ring::{Marks, Reading},
         usage::{self, CardPlacement},
     };
-    use eframe::egui::{self, FullOutput, RawInput, Rect, Shape, Theme, ViewportId, pos2, vec2};
+    use eframe::{
+        App as _,
+        egui::{self, FullOutput, RawInput, Rect, Shape, Theme, ViewportId, pos2, vec2},
+    };
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::{
         cell::RefCell,
@@ -48,6 +51,7 @@ mod tests {
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, Ordering},
+            mpsc,
         },
         time::{Duration, Instant, SystemTime},
     };
@@ -67,9 +71,10 @@ mod tests {
     }
 
     #[test]
-    fn auto_theme_changes_repaint_idle_usage_and_settings() {
+    fn auto_theme_changes_wake_usage_and_all_open_children() {
         let ctx = egui::Context::default();
         ctx.set_embed_viewports(false);
+        ctx.enable_accesskit();
         ctx.set_theme(Theme::Dark);
         Palette::install(&ctx, Look::Windows);
         let system_dark = Arc::new(AtomicBool::new(false));
@@ -85,25 +90,41 @@ mod tests {
                 observed.lock().unwrap().push(request.viewport_id);
             }
         });
-        let marks = Marks::load(&ctx);
-        let render_usage = |input, repaint_children| {
-            let mut out = ctx.run_ui(input, |ui| {
-                let palette = Palette::of(Look::Windows, ui.visuals().dark_mode);
-                let panel = usage::window_frame(ui, &marks, palette);
-                egui::CentralPanel::default().frame(panel).show(ui, |ui| crate::heading(ui, "Usage"));
-                ui.ctx().show_viewport_deferred(settings_id, egui::ViewportBuilder::default(), |_, _| {});
-                crate::repaint_child(ui.ctx(), settings_id, repaint_children);
-            });
-            out.textures_delta.clear();
-            out
+        let service = Arc::new(StubService::new(Scenario::Typical, Duration::ZERO));
+        let dock = Dock { theme: egui::ThemePreference::Dark, ..Default::default() };
+        let mut rail = crate::rail::Rail::new(&ctx, None, dock);
+        rail.set_preview(Some(crate::preview::Preview::Expanded), &service.report(SystemTime::now()));
+        let mut alert = crate::alert::Alert::default();
+        let near = StubService::new(Scenario::NearLimit, Duration::ZERO).report(SystemTime::now());
+        let claude = near.providers.iter().find(|p| p.id == ProviderId::Claude).unwrap();
+        alert.merge(claude.id, claude.windows[..1].to_vec());
+        let (sender, events) = mpsc::channel();
+        let mut app = crate::Pulse {
+            #[cfg(windows)]
+            usage_scale: None,
+            repaint_children: false,
+            browser: Default::default(),
+            service,
+            rail: Arc::new(Mutex::new(rail)),
+            #[cfg(windows)]
+            system_font: None,
+            _tray: None,
+            #[cfg(windows)]
+            tray_light: false,
+            events,
+            dispatch: crate::Dispatch { sender, ctx: ctx.clone() },
+            settings: Some(Arc::new(Mutex::new(crate::settings::Settings::new()))),
+            focus_settings: false,
+            alert: Arc::new(Mutex::new(alert)),
+            about: false,
+            preview_more: false,
+            quitting: false,
+            tray_popup_focused: None,
+            tray_anchor: None,
         };
-        let service = StubService::new(Scenario::Typical, Duration::ZERO);
-        let mut settings = crate::settings::Settings::new();
-        let mut dock = Dock::default();
-        let mut render_settings = |mut input: RawInput| {
-            input.viewport_id = settings_id;
-            input.screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(480.0, 1050.0)));
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+        let mut frame = eframe::Frame::_new_kittest();
+        let render_usage = |app: &mut crate::Pulse, input, frame: &mut eframe::Frame| {
+            let mut out = ctx.run_ui(input, |ui| app.ui(ui, frame));
             out.textures_delta.clear();
             out
         };
@@ -121,8 +142,29 @@ mod tests {
         let dark = Palette::of(Look::Windows, true);
         let light = Palette::of(Look::Windows, false);
         let initial = input(Theme::Dark);
-        assert_surface_and_title(&render_usage(initial.clone(), false), dark, "Usage", "before Auto");
-        assert_surface_and_title(&render_settings(initial.clone()), dark, "Settings", "before Auto");
+        let usage = render_usage(&mut app, initial.clone(), &mut frame);
+        assert_surface_and_title(&usage, dark, "Usage", "before Auto");
+        let settings_callback = usage.viewport_output[&settings_id].viewport_ui_cb.as_ref().unwrap();
+        let render_settings = |mut input: RawInput, events| {
+            input.viewport_id = settings_id;
+            input.events = events;
+            input.screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(480.0, 1050.0)));
+            let mut out = ctx.run_ui(input, |ui| settings_callback(ui));
+            out.textures_delta.clear();
+            out
+        };
+        let find_control = |out: &FullOutput, label| {
+            let tree = out.platform_output.accesskit_update.as_ref().unwrap();
+            tree.nodes.iter().find(|(_, node)| node.label() == Some(label)).unwrap().0
+        };
+        let settings = render_settings(initial.clone(), vec![]);
+        assert_surface_and_title(&settings, dark, "Settings", "before Auto");
+        let mut expand = crate::tests::click(find_control(&settings, "App theme"));
+        let egui::Event::AccessKitActionRequest(request) = &mut expand else { unreachable!() };
+        request.action = egui::accesskit::Action::Expand;
+        render_settings(initial.clone(), vec![expand]);
+        let open = render_settings(initial.clone(), vec![]);
+        let auto = find_control(&open, "Auto");
 
         for (case, mut input, expected, usage_hidden) in [
             ("Settings switches from Dark to Auto", initial, light, false),
@@ -132,14 +174,14 @@ mod tests {
             if usage_hidden {
                 system_dark.store(true, Ordering::Relaxed);
                 input.viewports.get_mut(&ViewportId::ROOT).unwrap().occluded = Some(true);
+                crate::wake_root(&ctx);
             } else {
-                ctx.set_theme(egui::ThemePreference::System);
+                render_settings(input.clone(), vec![crate::tests::click(auto)]);
+                assert_eq!(app.rail.lock().unwrap().dock.theme, egui::ThemePreference::System);
             }
-            crate::wake_root(&ctx);
             assert!(requests.lock().unwrap().contains(&ViewportId::ROOT), "{case}: Usage never requested a repaint");
 
-            let mut repaint_children = false;
-            let logic = ctx.run_logic(&input, |ctx| repaint_children = crate::request_pending_layout(ctx));
+            let logic = ctx.run_logic(&input, |ctx| app.logic(ctx, &mut frame));
             if usage_hidden {
                 let command = egui::ViewportCommand::RequestPaintWhileHidden;
                 assert!(
@@ -147,9 +189,17 @@ mod tests {
                     "{case}: hidden Usage never requested a full pass"
                 );
             }
-            assert_surface_and_title(&render_usage(input.clone(), repaint_children), expected, "Usage", case);
-            assert!(requests.lock().unwrap().contains(&settings_id), "{case}: Settings never requested a repaint");
-            assert_surface_and_title(&render_settings(input), expected, "Settings", case);
+            requests.lock().unwrap().clear();
+            let usage = render_usage(&mut app, input.clone(), &mut frame);
+            assert_surface_and_title(&usage, expected, "Usage", case);
+            for (id, name) in [
+                (settings_id, "Settings"),
+                (crate::rail::id(), "Rail"),
+                (ViewportId::from_hash_of("limit alert"), "Alert"),
+            ] {
+                assert!(requests.lock().unwrap().contains(&id), "{case}: {name} never requested a repaint");
+            }
+            assert_surface_and_title(&render_settings(input, vec![]), expected, "Settings", case);
         }
     }
 

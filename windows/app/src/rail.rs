@@ -270,7 +270,7 @@ impl Rail {
 
     pub fn save(&mut self) {
         self.drop_pending = false;
-        if crate::preview::Preview::requested().is_some() {
+        if self.preview.is_some() || crate::preview::Preview::requested().is_some() {
             return;
         }
         self.save_error = dock::prefs_path()
