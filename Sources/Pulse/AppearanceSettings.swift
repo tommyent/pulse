@@ -814,7 +814,7 @@ struct ThemeBrowser: View {
             switch only.outcome {
             case .added:
                 EmptyView()
-            case .existing(let id, _, _, _):
+            case .existing(let id, _, _):
                 Text("Already in your Themes folder — selected \(id).json.")
                     .font(.callout).foregroundStyle(.secondary)
             case .savedNotListed(let id, let name, let alreadyInFolder, let maxThemes):
@@ -850,12 +850,12 @@ struct ThemeBrowser: View {
 
     static func itemLine(_ item: ThemeImportItem) -> String {
         switch item.outcome {
-        case .added(let id, let name, _, _):
+        case .added(let id, let name, _):
             let file = "\(id).json"
             return item.fileName == file
                 ? "\(item.fileName): added (\(name))"
                 : "\(item.fileName): added \(name) as \(file)"
-        case .existing(let id, let name, _, _):
+        case .existing(let id, let name, _):
             let file = "\(id).json"
             return item.fileName == file
                 ? "\(item.fileName): already imported (\(name))"

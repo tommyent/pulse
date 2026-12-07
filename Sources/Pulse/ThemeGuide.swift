@@ -187,12 +187,12 @@ The rings' geometry must fit: the outer channel inside the box
 outer one, `hubSingle` inside the outer channel, `hubDouble` inside the inner
 one, and a porthole around the outer channel.
 
-## Legibility: a warning, not a refusal
+## Legibility
 
-A theme that is hard to read still loads and draws. Pulse's own themes are
-measured against the thresholds Fable's Groove designs were measured against
-(WCAG contrast ratios) and pass them all. If someone wants a theme readable,
-keep to these:
+Pulse does not check contrast for an imported theme — a hard-to-read theme still
+loads and draws. Pulse's own themes are held to the thresholds Fable's Groove
+designs were measured against (WCAG contrast ratios) and pass them all. If you
+want a theme to stay readable, keep to these:
 
 - **Text, 4.5:1**, anywhere along the slab's gradient: from
   `groove.slabTop` through `groove.slab` to `groove.slabBottom`, every colour
@@ -207,13 +207,13 @@ keep to these:
   gradient, from `groove.faceTop` through `groove.face` to
   `groove.faceBottom`.
 
-A translucent colour gets a warning too, since how well it reads depends on
-what's behind it. Not measured, as in Pulse's own themes: the providers' logos
-(brand marks), an empty channel against the slab (carried by its shadow), and
-a later window's half-strength bar.
+Translucent colours are avoided in Pulse's own themes too, since how well they
+read depends on what's behind them. Not measured in Pulse's own themes: the
+providers' logos (brand marks), an empty channel against the slab (carried by
+its shadow), and a later window's half-strength bar.
 
 Light colours on a white floor fall short first: deepen a colour (same hue,
-darker) until the warning goes, as Groove White does (Grok's amber becomes
+darker) until it clears the ratio, as Groove White does (Grok's amber becomes
 `#986300`).
 
 Increase Contrast (System Settings › Accessibility › Display) makes Pulse

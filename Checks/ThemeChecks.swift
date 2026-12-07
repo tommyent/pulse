@@ -436,11 +436,12 @@ enum ThemeChecks {
         for w in words { assert(text.contains(w), "refusing \(path) = \(String(describing: value)) should mention \(w): \(text)") }
     }
 
-    /// What's hard to read in a theme that loads; fails the check if it's refused or reads fine.
+    /// Contrast failures measured on a theme that loads; fails the check if it's refused or passes every ratio.
     static func warning(_ data: Data, _ what: String) -> String {
-        guard case .success(let file) = ThemeStore.decode(data) else { fatalError("refused, not warned: \(what): \(refusal(data, what))") }
-        guard let text = ThemeStore.warnings(file) else { fatalError("no warning: \(what)") }
-        return text
+        guard case .success(let file) = ThemeStore.decode(data) else { fatalError("refused, not measured: \(what): \(refusal(data, what))") }
+        let lines = file.warnings()
+        guard !lines.isEmpty else { fatalError("no contrast failure: \(what)") }
+        return lines.joined(separator: "\n")
     }
 
     static func expectWarned(_ file: PulseThemeFile, _ path: String, _ value: Any?, mentioning words: [String]) {
@@ -609,7 +610,7 @@ enum ThemeChecks {
                "the format has no key that refers outside the file")
     }
 
-    /// Hard-to-read themes load, with a warning that says where (the owner: low contrast warns, it doesn't refuse).
+    /// Contrast-floor measuring (held against Pulse's built-in themes and guide examples; never refuses a theme).
     static func checkContrastFloor() {
         for (id, file) in PulseThemeFile.builtIn { assert(file.warnings().isEmpty, "\(id) reads well: \(file.warnings())") }
         // text hard to read on the slab, each kind on its own
@@ -652,7 +653,7 @@ enum ThemeChecks {
         guard case .success(let ringPass) = ThemeStore.decode(edited(.classicSolid, "accents.codex", passRing.hex)) else {
             fatalError("2.76:1 ring colour should decode")
         }
-        assert(ThemeStore.warnings(ringPass) == nil, "2.76:1 ring colour passes: \(String(describing: ThemeStore.warnings(ringPass)))")
+        assert(ringPass.warnings().isEmpty, "2.76:1 ring colour passes: \(ringPass.warnings())")
         expectWarned(.classicSolid, "accents.codex", warnRing.hex, mentioning: ["accents.codex", "needs 2.75:1"])
         expectWarned(.classicSolid, "ink.secondary", warnText.hex, mentioning: ["ink.secondary", "text needs 4.5:1"])
         var hubFloor = PulseThemeFile.groove
@@ -673,7 +674,7 @@ enum ThemeChecks {
         barPass.look.groove!.floor = "#000000"
         barPass.look.groove!.barFloor = barGround
         barPass.look.accents.codex = barPassColor
-        assert(ThemeStore.warnings(barPass) == nil, "2.76:1 Groove bar colour passes: \(String(describing: ThemeStore.warnings(barPass)))")
+        assert(barPass.warnings().isEmpty, "2.76:1 Groove bar colour passes: \(barPass.warnings())")
         var barWarn = barPass
         barWarn.look.accents.codex = barWarnColor
         let barWarnText = warning(ThemeStore.file(barWarn), "2.74:1 Groove bar colour")
@@ -772,20 +773,18 @@ enum ThemeChecks {
         try! fm.removeItem(at: broken)
         assert(waitUntil { !fm.fileExists(atPath: folder.appending(path: "broken.error").path) }, "a removed file's .error is removed")
 
-        // hard to read: it loads and draws, Settings warns and says where, and there's no .error
+        // low-contrast theme: loads and draws with no .error (Pulse does not refuse or warn in Settings)
         let dim = folder.appending(path: "dim.json")
         try! Data(String(decoding: guideExample, as: UTF8.self).replacingOccurrences(of: "#E8DDD8", with: "#3A302C").utf8).write(to: dim)
-        assert(waitUntil { listed("dim") != nil && store.warnings["dim"] != nil }, "a hard-to-read theme loads, with a warning")
-        assert(store.warnings["dim"]!.contains("ink.secondary #3A302C on surface") && store.problems["dim"] == nil, store.warnings["dim"]!)
+        assert(waitUntil { listed("dim") != nil }, "a hard-to-read theme loads without refusal")
+        assert(listed("dim")!.file.warnings().contains { $0.contains("ink.secondary #3A302C on surface") } && store.problems["dim"] == nil)
         assert(store.current(both("dim")).id == "dim" && !fm.fileExists(atPath: folder.appending(path: "dim.error").path))
-        // a broken edit keeps drawing the last good version, so its warning stays too (Sol's round 3 review)
-        let warned = store.warnings["dim"]
+        // a broken edit keeps drawing the last good version
         try! Data("{\"format\": 1".utf8).write(to: dim)
         assert(waitUntil { store.problems["dim"] != nil }, "the broken edit is noticed")
-        assert(listed("dim") != nil && store.warnings["dim"] == warned, "the last good version and its warning stay: \(String(describing: store.warnings["dim"]))")
+        assert(listed("dim") != nil, "the last good version stays listed")
         try! fm.removeItem(at: dim)
-        assert(waitUntil { store.warnings["dim"] == nil }, "the warning goes with the file")
-
+        assert(waitUntil { listed("dim") == nil && store.problems["dim"] == nil }, "removed theme leaves the list")
         // a built-in's name: the built-in draws, the edit is reported, and the next launch's examples keep the edit aside
         try! edited(.groove, "name", "My Groove").write(to: folder.appending(path: "groove.json"))
         settle(store, store.reload())
@@ -970,12 +969,12 @@ enum ThemeChecks {
         try! guideExample.write(to: source)
         let firstImport = takeOne(source)
         assert(try! Data(contentsOf: folder.appending(path: "my-ember.json")) == guideExample, "copied byte for byte under a tidy name")
-        assert(firstImport.outcome == .added(id: "my-ember", name: "Ember", appearance: .dark, warnings: []), "\(firstImport)")
+        assert(firstImport.outcome == .added(id: "my-ember", name: "Ember", appearance: .dark), "\(firstImport)")
         assert(store.themes.contains { $0.id == "my-ember" && $0.file.name == "Ember" })
 
         // identical bytes imported a second time: leaves one file and returns the existing theme
         let repeatImport = takeOne(source)
-        assert(repeatImport.outcome == .existing(id: "my-ember", name: "Ember", appearance: .dark, warnings: []),
+        assert(repeatImport.outcome == .existing(id: "my-ember", name: "Ember", appearance: .dark),
                "identical bytes return the existing theme: \(repeatImport)")
         assert(!fm.fileExists(atPath: folder.appending(path: "my-ember-2.json").path), "identical bytes make no second copy")
 
@@ -984,7 +983,7 @@ enum ThemeChecks {
         let variantData = Data(String(decoding: guideExample, as: UTF8.self).replacingOccurrences(of: "#1A1412", with: "#181210").utf8)
         try! variantData.write(to: variant)
         let variantImport = takeOne(variant)
-        assert(variantImport.outcome == .added(id: "my-ember-2", name: "Ember", appearance: .dark, warnings: []), "\(variantImport)")
+        assert(variantImport.outcome == .added(id: "my-ember-2", name: "Ember", appearance: .dark), "\(variantImport)")
         assert(fm.fileExists(atPath: folder.appending(path: "my-ember-2.json").path), "different bytes with same name get a second file")
         // duplicate names show filename and distinct accessibility labels
         let darkChoices = store.choices(for: .dark)
@@ -996,17 +995,13 @@ enum ThemeChecks {
         let ax2 = ThemeBrowser.rowAccessibilityLabel(for: ember2, in: darkChoices, current: "classic-solid")
         assert(ax1 != ax2 && ax1.contains("my-ember.json") && ax2.contains("my-ember-2.json"), "duplicate rows have distinct AX titles: \(ax1) vs \(ax2)")
 
-        // warning file: reports warnings and plain-language summary
+        // low-contrast file imports cleanly with no refusal
         let dim = elsewhere.appending(path: "dim.json")
         try! edited(.groove, "ink.secondary", "#45484F").write(to: dim)
         let dimImport = takeOne(dim)
-        if case .added(let id, let name, _, let warns) = dimImport.outcome {
-            assert(id == "dim" && name == "Groove" && !warns.isEmpty, "dim warns: \(dimImport)")
-        } else { fatalError("expected dim to import with warnings: \(dimImport)") }
-        assert(ThemeWarningSummary.headline(for: "- accents.codex #111111 on surface #202020: 1.50:1\n- accents.antigravity #111111 on surface #202020: 1.50:1") == "Two ring colours may be hard to see")
-        assert(ThemeWarningSummary.headline(for: "- accents.codex #111111 on surface #202020: 1.50:1") == "One ring colour may be hard to see")
-        assert(ThemeWarningSummary.headline(for: "- ink.secondary #45484F on groove.slab #202226: 1.80:1") == "Some text may be hard to read")
-
+        if case .added(let id, let name, _) = dimImport.outcome {
+            assert(id == "dim" && name == "Groove", "dim imports cleanly: \(dimImport)")
+        } else { fatalError("expected dim to import cleanly: \(dimImport)") }
         // a built-in's filename with custom bytes: free name, never replaces the built-in
         let named = elsewhere.appending(path: "groove.json")
         let customGroove = Data(String(decoding: guideExample, as: UTF8.self).replacingOccurrences(of: "\"Ember\"", with: "\"Custom Groove\"").utf8)
@@ -1127,7 +1122,7 @@ enum ThemeChecks {
         let other = self.folder("other-mac")
         defer { try? fm.removeItem(at: other) }
         let otherImport = ThemeFolder.importTheme(exported, into: other)
-        guard case .added(let addedID, let addedName, _, _) = otherImport.outcome else { fatalError("an exported theme imports: \(otherImport)") }
+        guard case .added(let addedID, let addedName, _) = otherImport.outcome else { fatalError("an exported theme imports: \(otherImport)") }
         guard case .success(let file) = ThemeFolder.load(other.appending(path: "\(addedID).json")) else { fatalError("and loads") }
         assert(file == .grooveWhite && addedName == "Groove White", "the exported file is the whole theme")
 
@@ -1224,7 +1219,7 @@ enum ThemeChecks {
         let longBatch = ThemeImportBatch(items: [
             ThemeImportItem(fileName: "very-long-broken-theme-filename-that-fails-validation-check.json",
                             outcome: .failed(reason: "- appearance: missing")),
-            ThemeImportItem(fileName: "dim.json", outcome: .existing(id: "dim", name: "Groove", appearance: .dark, warnings: ["ink.secondary"])),
+            ThemeImportItem(fileName: "dim.json", outcome: .existing(id: "dim", name: "Groove", appearance: .dark)),
         ])
         for avail in [CGFloat(376), CGFloat(600)] {
             var metrics = ThemeListLayoutMetrics()
@@ -1247,8 +1242,8 @@ enum ThemeChecks {
         }
         // Fix H: a theme flagged by contrast measuring ("dim") shows NO warning mark and NO warning text in Settings
         // (checked on the rendered ThemeBrowser: row pixels on plain dark background, natural height, and AX label).
-        assert(store.warnings["dim"] != nil && store.problems["dim"] == nil, "dim fixture is flagged by measuring alone")
         let dimTheme = store.themes.first { $0.id == "dim" }!
+        assert(!dimTheme.file.warnings().isEmpty && store.problems["dim"] == nil, "dim fixture is flagged by measuring alone")
         let dimAX = ThemeBrowser.rowAccessibilityLabel(for: dimTheme, in: store.choices(for: .dark), current: "classic-solid")
         assert(!dimAX.lowercased().contains("warning") && !dimAX.lowercased().contains("contrast") && !dimAX.contains("⚠"),
                "flagged theme AX label carries no legibility warning: \(dimAX)")
@@ -1314,15 +1309,15 @@ enum ThemeChecks {
         }
         // Fix I2: itemLine never repeats a file name when fileName == "<id>.json", and still names both when renamed.
         let sameExisting = ThemeImportItem(fileName: "dim-slate.json",
-                                           outcome: .existing(id: "dim-slate", name: "Dim Slate", appearance: .dark, warnings: []))
+                                           outcome: .existing(id: "dim-slate", name: "Dim Slate", appearance: .dark))
         assert(ThemeBrowser.itemLine(sameExisting) == "dim-slate.json: already imported (Dim Slate)",
                "same filename said once: \(ThemeBrowser.itemLine(sameExisting))")
         let renamedExisting = ThemeImportItem(fileName: "copy.json",
-                                              outcome: .existing(id: "dim-slate", name: "Dim Slate", appearance: .dark, warnings: []))
+                                              outcome: .existing(id: "dim-slate", name: "Dim Slate", appearance: .dark))
         assert(ThemeBrowser.itemLine(renamedExisting) == "copy.json: already imported as Dim Slate (dim-slate.json)",
                "distinct filenames both shown: \(ThemeBrowser.itemLine(renamedExisting))")
         let sameAdded = ThemeImportItem(fileName: "ember.json",
-                                        outcome: .added(id: "ember", name: "Ember", appearance: .dark, warnings: []))
+                                        outcome: .added(id: "ember", name: "Ember", appearance: .dark))
         assert(ThemeBrowser.itemLine(sameAdded) == "ember.json: added (Ember)",
                "added same filename said once: \(ThemeBrowser.itemLine(sameAdded))")
 

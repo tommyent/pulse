@@ -12,7 +12,6 @@ enum ThemeFolder {
     struct Scan: Sendable {
         var found: [PulseTheme] = []
         var issues: [String: String] = [:]
-        var warnings: [String: String] = [:]   // themes that load but are hard to read in places
         var notice: String?
     }
 
@@ -159,12 +158,10 @@ enum ThemeFolder {
             case .success(let file):
                 cache.lastGood[id] = file
                 scan.found.append(PulseTheme(id: id, file: file))
-                scan.warnings[id] = ThemeStore.warnings(file)
             case .failure(let problem):
                 scan.issues[id] = problem.text
-                if let good = cache.lastGood[id] {   // still drawn, so still hard to read where it was
+                if let good = cache.lastGood[id] {   // broken edit keeps drawing the last good version
                     scan.found.append(PulseTheme(id: id, file: good))
-                    scan.warnings[id] = ThemeStore.warnings(good)
                 }
             }
         }
@@ -230,14 +227,13 @@ enum ThemeFolder {
         case .failure(let problem): return ThemeImportItem(fileName: fileName, outcome: .failed(reason: problem.text))
         }
         let reserved = Set(PulseThemeFile.builtIn.map(\.id))
-        let warnings = file.warnings()
         let existingFiles = names(folder).names.filter { $0.hasSuffix(".json") }.sorted()
         for existingName in existingFiles {
             let id = String(existingName.dropLast(5))
             guard !reserved.contains(id) else { continue }
             let url = folder.appending(path: existingName)
             if read(url, limit: data.count) == .data(data) {
-                return ThemeImportItem(fileName: fileName, outcome: .existing(id: id, name: file.name, appearance: file.appearance, warnings: warnings))
+                return ThemeImportItem(fileName: fileName, outcome: .existing(id: id, name: file.name, appearance: file.appearance))
             }
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -250,7 +246,7 @@ enum ThemeFolder {
             guard !reserved.contains(id), kind(folder.appending(path: "\(id).json")) == nil else { continue }
             do {
                 try data.write(to: folder.appending(path: "\(id).json"), options: .withoutOverwriting)
-                return ThemeImportItem(fileName: fileName, outcome: .added(id: id, name: file.name, appearance: file.appearance, warnings: warnings))
+                return ThemeImportItem(fileName: fileName, outcome: .added(id: id, name: file.name, appearance: file.appearance))
             } catch {
                 return ThemeImportItem(fileName: fileName, outcome: .failed(reason: "- it couldn't be copied into the Themes folder: \(error.localizedDescription)"))
             }

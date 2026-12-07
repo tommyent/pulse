@@ -31,9 +31,8 @@ struct ThemeChoice: Equatable {
 /// The outcome of importing one theme file into Pulse's Themes folder.
 struct ThemeImportItem: Equatable, Sendable, Identifiable {
     enum Outcome: Equatable, Sendable {
-        case added(id: String, name: String, appearance: ThemeSlot, warnings: [String])
-        case existing(id: String, name: String, appearance: ThemeSlot, warnings: [String])
-        /// The file is on disk in the Themes folder, but wasn't loaded into the published list (past the 50-file cap).
+        case added(id: String, name: String, appearance: ThemeSlot)
+        case existing(id: String, name: String, appearance: ThemeSlot)
         case savedNotListed(id: String, name: String, alreadyInFolder: Bool, maxThemes: Int)
         case failed(reason: String)
     }
@@ -49,21 +48,21 @@ struct ThemeImportItem: Equatable, Sendable, Identifiable {
 
     var themeID: String? {
         switch outcome {
-        case .added(let id, _, _, _), .existing(let id, _, _, _): id
+        case .added(let id, _, _), .existing(let id, _, _): id
         case .savedNotListed, .failed: nil
         }
     }
 
     var themeName: String? {
         switch outcome {
-        case .added(_, let name, _, _), .existing(_, let name, _, _), .savedNotListed(_, let name, _, _): name
+        case .added(_, let name, _), .existing(_, let name, _), .savedNotListed(_, let name, _, _): name
         case .failed: nil
         }
     }
 
     var appearance: ThemeSlot? {
         switch outcome {
-        case .added(_, _, let slot, _), .existing(_, _, let slot, _): slot
+        case .added(_, _, let slot), .existing(_, _, let slot): slot
         case .savedNotListed, .failed: nil
         }
     }
@@ -124,8 +123,12 @@ struct ThemeImportBatch: Equatable, Sendable {
 
 /// Plain-language summary for a rejected theme file or folder problem, with the exact field detail after it.
 enum ThemeRejectionSummary {
+    private static func lines(for text: String) -> [String] {
+        text.split(separator: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "- ")) }.filter { !$0.isEmpty }
+    }
+
     static func describe(_ rawReason: String) -> (summary: String, detail: String?) {
-        let first = ThemeWarningSummary.lines(for: rawReason).first ?? rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = lines(for: rawReason).first ?? rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !first.isEmpty else { return ("This file isn't a valid Pulse theme.", nil) }
         if first.hasPrefix("Drop a theme") || first.hasPrefix("Pulse themes must be") {
             return (first, nil)
@@ -167,45 +170,6 @@ enum ThemeRejectionSummary {
     }
 }
 
-/// Plain-language summary for a theme's contrast warnings, with exact lines kept for disclosure.
-enum ThemeWarningSummary {
-    static func lines(for text: String) -> [String] {
-        text.split(separator: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "- ")) }.filter { !$0.isEmpty }
-    }
-
-    static func headline(for text: String) -> String {
-        let entries = lines(for: text)
-        var accentNames: Set<String> = []
-        var hasText = false
-        var hasHub = false
-        var hasTranslucent = false
-        for line in entries {
-            if line.contains(": translucent") {
-                hasTranslucent = true
-            } else if line.hasPrefix("accents.") {
-                let name = String(line.dropFirst("accents.".count).prefix { $0 != " " && $0 != ":" })
-                if !name.isEmpty { accentNames.insert(name) }
-            } else if line.hasPrefix("groove.onFace") {
-                hasHub = true
-            } else {
-                hasText = true
-            }
-        }
-        let kinds = [(!accentNames.isEmpty), hasText, hasHub, hasTranslucent].filter { $0 }.count
-        if kinds > 1 { return "Some text and colours may be hard to read" }
-        if !accentNames.isEmpty {
-            switch accentNames.count {
-            case 1: return "One ring colour may be hard to see"
-            case 2: return "Two ring colours may be hard to see"
-            default: return "\(accentNames.count) ring colours may be hard to see"
-            }
-        }
-        if hasHub { return "Some hub marks may be hard to see" }
-        if hasTranslucent { return "Some translucent colours may be hard to read" }
-        return "Some text may be hard to read"
-    }
-}
-
 extension PulseThemeFile {
     /// Picks from the theme collection (`themes/` in the repository), bundled as their files, the same bytes as there.
     static let picks: [(id: String, file: PulseThemeFile)] = ["glacier", "orchard", "matcha-washi", "linen", "abyss", "forest-canopy",
@@ -234,7 +198,6 @@ extension PulseThemeFile {
 
     @Published private(set) var themes: [PulseTheme] = PulseThemeFile.builtIn.map { PulseTheme(id: $0.id, file: $0.file, builtIn: true) }
     @Published private(set) var problems: [String: String] = [:]   // a file's id: what its .error says
-    @Published private(set) var warnings: [String: String] = [:]   // a theme that loads: what's hard to read in it
     @Published private(set) var notice: String?                    // about the folder as a whole (too many files)
     @Published private(set) var systemScheme: ColorScheme = .dark
     @Published private(set) var choice = ThemeChoice()             // as state.json has it
@@ -340,10 +303,10 @@ extension PulseThemeFile {
         let listed = Set(scan.found.map(\.id))
         return items.map { item in
             switch item.outcome {
-            case .added(let id, let name, _, _) where !listed.contains(id):
+            case .added(let id, let name, _) where !listed.contains(id):
                 return ThemeImportItem(fileName: item.fileName,
                                        outcome: .savedNotListed(id: id, name: name, alreadyInFolder: false, maxThemes: maxThemes))
-            case .existing(let id, let name, _, _) where !listed.contains(id):
+            case .existing(let id, let name, _) where !listed.contains(id):
                 return ThemeImportItem(fileName: item.fileName,
                                        outcome: .savedNotListed(id: id, name: name, alreadyInFolder: true, maxThemes: maxThemes))
             default:
@@ -415,7 +378,6 @@ extension PulseThemeFile {
             let all = PulseThemeFile.builtIn.map { PulseTheme(id: $0.id, file: $0.file, builtIn: true) } + scan.found
             if all != themes { themes = all }
             if scan.issues != problems { problems = scan.issues }
-            if scan.warnings != warnings { warnings = scan.warnings }
             if scan.notice != notice { notice = scan.notice }
         }
         finished = max(finished, number)
@@ -517,12 +479,6 @@ extension PulseThemeFile {
         } catch {
             return .failure(Problem(text: "- \(error)"))
         }
-    }
-
-    /// What's hard to read in a theme that loads, as Settings shows it; nil when nothing is.
-    nonisolated static func warnings(_ file: PulseThemeFile) -> String? {
-        let lines = file.warnings()
-        return lines.isEmpty ? nil : bounded(lines.map { "- \($0)" })
     }
 
     /// At most 20 problems of at most 200 characters each: a diagnostic stays well under `ThemeFolder.maxDiagnosticBytes`.
@@ -642,10 +598,10 @@ extension PulseThemeFile {
 // MARK: - checks on a theme's values
 
 extension PulseThemeFile {
-    /// What's hard to read in a theme that can be used: each pair under the floor, with where. Empty for the built-ins.
+    /// Contrast checks held against Pulse's built-in themes and guide examples (not shown in Settings). Empty for built-ins.
     func warnings() -> [String] { check().warnings }
 
-    /// Problems (the theme can't be used) and warnings (it can, but some text or colour is hard to read).
+    /// Problems (the theme can't be used) and contrast findings (measured by the built-ins' checks, not shown in Settings).
     func check(allowsFlatLight: Bool = false) -> (problems: [String], warnings: [String]) {
         var out: [String] = [], warnings: [String] = []
         func text(_ key: String, _ value: String?, max: Int, lines: Bool = false) {
