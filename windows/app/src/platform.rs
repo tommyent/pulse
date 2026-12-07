@@ -79,6 +79,34 @@ fn rail_is_a_popup_without_client_or_nonclient_borders() {
     assert_eq!(rail_popup_styles(styles.0, styles.1), styles);
 }
 
+#[cfg(any(windows, test))]
+fn overlay_default_proc(msg: u32, lparam: isize, next: impl FnOnce(isize) -> isize) -> isize {
+    match msg {
+        0x0021 => 3,        // WM_MOUSEACTIVATE: MA_NOACTIVATE delivers the button press without taking focus.
+        0x0085 => 0,        // WM_NCPAINT: the overlay has no native frame.
+        0x0086 => next(-1), // WM_NCACTIVATE: let winit track activation, but skip the default caption repaint.
+        _ => next(lparam),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn overlay_clicks_keep_focus_and_activation_reaches_winit_without_frame_paint() {
+    assert_eq!(overlay_default_proc(0x0021, 0, |_| panic!("default mouse activation")), 3);
+    assert_eq!(overlay_default_proc(0x0085, 0, |_| panic!("native frame paint")), 0);
+    assert_eq!(
+        overlay_default_proc(0x0086, 0, |lparam| {
+            assert_eq!(lparam, -1);
+            17
+        }),
+        17
+    );
+    // The click, focus notifications and UI Automation queries still reach the next procedure intact.
+    for msg in [0x0201, 0x0202, 0x0007, 0x0008, 0x003d] {
+        assert_eq!(overlay_default_proc(msg, 23, |lparam| lparam), 23);
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn overlay_styles_converge_and_preserve_the_creation_time_bitmap_setting() {
@@ -261,14 +289,13 @@ mod win {
                 }
             }
             0x0014 if rail != 0 && clear_rail_background(hwnd, w as *mut c_void) => return 1, // WM_ERASEBKGND
-            0x0085 if rail != 0 => return 0, // WM_NCPAINT: the popup has no native frame.
-            0x0083 if w != 0 => return 0,    // WM_NCCALCSIZE: the whole borderless window is client area.
+            0x0083 if w != 0 => return 0, // WM_NCCALCSIZE: the whole borderless window is client area.
             0x0082 => unsafe {
                 RemoveWindowSubclass(hwnd, overlay_frame, id);
             },
             _ => {}
         }
-        unsafe { DefSubclassProc(hwnd, msg, w, l) }
+        super::overlay_default_proc(msg, l, |param| unsafe { DefSubclassProc(hwnd, msg, w, param) })
     }
 
     fn window_named(title: &str) -> Option<Hwnd> {
