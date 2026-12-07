@@ -1771,8 +1771,8 @@ struct SettingsView: View {
     @Published private(set) var resultMessage: String?
     let approvals: PetApprovals
 
-    init(approvals: PetApprovals = .shared) {
-        self.approvals = approvals
+    init(approvals: PetApprovals? = nil) {
+        self.approvals = approvals ?? .shared
     }
 
     var canReset: Bool { approvals.rememberedCount > 0 }
@@ -1805,9 +1805,10 @@ struct PetApprovalsResetRow: View {
     @ObservedObject var approvals: PetApprovals
     @StateObject private var model: PetApprovalsResetModel
 
-    init(approvals: PetApprovals = .shared) {
-        self.approvals = approvals
-        _model = StateObject(wrappedValue: PetApprovalsResetModel(approvals: approvals))
+    init(approvals: PetApprovals? = nil) {
+        let store = approvals ?? .shared
+        self.approvals = store
+        _model = StateObject(wrappedValue: PetApprovalsResetModel(approvals: store))
     }
 
     var body: some View {
