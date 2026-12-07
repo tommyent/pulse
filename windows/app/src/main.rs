@@ -541,6 +541,7 @@ impl eframe::App for Pulse {
                     let mut rail = self.rail.lock().unwrap();
                     rail.dock.theme = theme;
                     ctx.set_theme(rail.dock.effective_theme());
+                    self.repaint_children = true;
                 }
                 Action::PreviewEdge(edge) => {
                     self.rail.lock().unwrap().dock.edge = edge;

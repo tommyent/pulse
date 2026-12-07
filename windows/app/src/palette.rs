@@ -71,7 +71,7 @@ const WINDOWS_LIGHT: Palette = Palette {
     toggle_on: Color32::from_rgb(0, 95, 184),
     toggle_knob: Color32::WHITE,
     gloss: false,
-    stale: 0.5,
+    stale: 0.65,
 };
 
 const CLASSIC: Palette = Palette {
