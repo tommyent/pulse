@@ -1312,6 +1312,73 @@ enum ThemeChecks {
             assert(metrics.isVisible("group-imported"),
                    "Imported heading must be inside visible list at \(avail): viewport=\(metrics.viewport) frame=\(String(describing: metrics.frames["group-imported"]))")
         }
+        // Fix I2: itemLine never repeats a file name when fileName == "<id>.json", and still names both when renamed.
+        let sameExisting = ThemeImportItem(fileName: "dim-slate.json",
+                                           outcome: .existing(id: "dim-slate", name: "Dim Slate", appearance: .dark, warnings: []))
+        assert(ThemeBrowser.itemLine(sameExisting) == "dim-slate.json: already imported (Dim Slate)",
+               "same filename said once: \(ThemeBrowser.itemLine(sameExisting))")
+        let renamedExisting = ThemeImportItem(fileName: "copy.json",
+                                              outcome: .existing(id: "dim-slate", name: "Dim Slate", appearance: .dark, warnings: []))
+        assert(ThemeBrowser.itemLine(renamedExisting) == "copy.json: already imported as Dim Slate (dim-slate.json)",
+               "distinct filenames both shown: \(ThemeBrowser.itemLine(renamedExisting))")
+        let sameAdded = ThemeImportItem(fileName: "ember.json",
+                                        outcome: .added(id: "ember", name: "Ember", appearance: .dark, warnings: []))
+        assert(ThemeBrowser.itemLine(sameAdded) == "ember.json: added (Ember)",
+               "added same filename said once: \(ThemeBrowser.itemLine(sameAdded))")
+
+        // Fix I3: "Use for Dark/Light Look" is disabled when the selected theme is already in use for that look,
+        // enabled for any other theme, and goes disabled right after Use on an opposite-look import.
+        let glossTheme = store.themes.first { $0.id == "classic-solid" }!
+        let flatTheme = store.themes.first { $0.id == "flat" }!
+        var useChoice = ThemeChoice(mode: .dark, light: "groove-white", dark: "classic-solid", classic: "classic-solid")
+        assert(!ThemeBrowser.canUse(candidate: glossTheme, targetSlot: .dark, in: store, choice: useChoice),
+               "Use must be disabled when Gloss is already in use for Dark")
+        assert(ThemeBrowser.canUse(candidate: flatTheme, targetSlot: .dark, in: store, choice: useChoice),
+               "Use must be enabled when Flat is not in use for Dark")
+        assert(ThemeBrowser.canUse(candidate: lightTheme, targetSlot: .light, in: store, choice: useChoice),
+               "Use for Light Look must be enabled before saving opposite-look import")
+        ThemeBrowser.applyTheme(lightTheme, to: .light, in: &useChoice)
+        assert(!ThemeBrowser.canUse(candidate: lightTheme, targetSlot: .light, in: store, choice: useChoice),
+               "Use for Light Look must go disabled after saving opposite-look import")
+        // Rendered check: on a hosted dark ThemeBrowser, the disabled Use button for in-use Gloss dims its label
+        // clearly below the enabled Use button for Flat.
+        func useButtonPeakBrightness(selection: String) -> CGFloat {
+            var metrics = ThemeListLayoutMetrics()
+            var p = AppState.Persisted()
+            p.themeChoice = ThemeChoice(mode: .dark, light: "groove-white", dark: "classic-solid", classic: "classic-solid")
+            let h = ThemeBrowser.sheetHeight(for: 376)
+            let view = ThemeBrowser(slot: .dark, saved: .constant(p), themes: store,
+                                    initialSelection: selection, availableHeight: 376,
+                                    onListMeasure: { metrics = $0 })
+                .environment(\.colorScheme, .dark)
+                .background(Color.black)
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: 618, height: h)
+            let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.appearance = NSAppearance(named: .darkAqua)
+            win.contentView = host
+            for _ in 0 ..< 10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() }
+            defer { win.close() }
+            guard let rect = metrics.buttonFrames["btn-use"] else { fatalError("btn-use frame missing") }
+            let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let s = CGFloat(rep.pixelsHigh) / host.bounds.height
+            let x0 = max(0, Int((rect.minX + 6) * s)), x1 = min(rep.pixelsWide, Int((rect.maxX - 6) * s))
+            let y0 = max(0, Int((rect.minY + 4) * s)), y1 = min(rep.pixelsHigh, Int((rect.maxY - 4) * s))
+            var peak: CGFloat = 0
+            for y in y0 ..< y1 {
+                for x in x0 ..< x1 {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    peak = max(peak, max(c.redComponent, max(c.greenComponent, c.blueComponent)))
+                }
+            }
+            return peak
+        }
+        let disabledPeak = useButtonPeakBrightness(selection: "classic-solid")
+        let enabledPeak = useButtonPeakBrightness(selection: "flat")
+        assert(disabledPeak < 0.65 && enabledPeak > 0.85,
+               "Use button must render visibly dimmed when in use and full strength otherwise: disabled=\(disabledPeak) enabled=\(enabledPeak)")
     }
 
     /// A theme's appearance changed while it's in use: the drawn theme comes from the new list each time, and the

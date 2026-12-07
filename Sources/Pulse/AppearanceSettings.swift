@@ -92,13 +92,13 @@ struct AppearanceSettings: View {
                 }
                 Divider()
                 HStack(alignment: .firstTextBaseline) {
-                    Text(name + " look").font(.title2.bold())
+                    Text(name + " Look").font(.title2.bold())
                     if slot != active {
                         Text("Saved for " + name.lowercased() + " mode").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if Self.showsOtherLookLink(mode: saved.themeChoice.mode) {
-                        Button(light ? "Edit dark look" : "Edit light look") {
+                        Button(light ? "Edit Dark Look" : "Edit Light Look") {
                             let other: ColorScheme = light ? .dark : .light
                             editing = other == active ? nil : other
                         }
@@ -421,7 +421,7 @@ struct ThemeBrowser: View {
         let pinnedFailure = importBatch.flatMap { $0.failed.isEmpty ? nil : $0 }
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(slot == .light ? "Themes for Light look" : "Themes for Dark look").font(.title2.bold())
+                Text(slot == .light ? "Themes for Light Look" : "Themes for Dark Look").font(.title2.bold())
                 Spacer()
                 Button("Import…", action: importPanel)
                     .background(browserFrameReporter(id: "btn-import"))
@@ -534,10 +534,12 @@ struct ThemeBrowser: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                     .background(browserFrameReporter(id: "btn-done"))
+                let canUse = Self.canUse(candidate: candidate, targetSlot: targetSlot, in: themes, choice: saved.themeChoice)
                 Button("Use for \(targetLookName) Look") {
                     applyTheme(candidate, to: targetSlot)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(!canUse)
                 .keyboardShortcut(.defaultAction)
                 .background(browserFrameReporter(id: "btn-use"))
                 .accessibilityLabel("Use \(candidate.file.name) for \(targetLookName) Look")
@@ -842,14 +844,30 @@ struct ThemeBrowser: View {
         }
     }
 
+    static func canUse(candidate: PulseTheme, targetSlot: ColorScheme, in themes: ThemeStore, choice: ThemeChoice) -> Bool {
+        candidate.id != themes.theme(for: targetSlot, in: choice).id
+    }
+
     static func itemLine(_ item: ThemeImportItem) -> String {
         switch item.outcome {
         case .added(let id, let name, _, _):
-            return "\(item.fileName): added \(name) as \(id).json"
+            let file = "\(id).json"
+            return item.fileName == file
+                ? "\(item.fileName): added (\(name))"
+                : "\(item.fileName): added \(name) as \(file)"
         case .existing(let id, let name, _, _):
-            return "\(item.fileName): already imported (\(name), \(id).json)"
+            let file = "\(id).json"
+            return item.fileName == file
+                ? "\(item.fileName): already imported (\(name))"
+                : "\(item.fileName): already imported as \(name) (\(file))"
         case .savedNotListed(let id, let name, let alreadyInFolder, let maxThemes):
-            let whereText = alreadyInFolder ? "already in Themes folder as \(id).json" : "saved \(name) as \(id).json"
+            let file = "\(id).json"
+            let whereText: String
+            if item.fileName == file {
+                whereText = alreadyInFolder ? "already in Themes folder" : "saved \(name)"
+            } else {
+                whereText = alreadyInFolder ? "already in Themes folder as \(file)" : "saved \(name) as \(file)"
+            }
             return "\(item.fileName): \(whereText), but not listed (Pulse shows at most \(maxThemes) imported themes)"
         case .failed(let reason):
             let described = ThemeRejectionSummary.describe(reason)
