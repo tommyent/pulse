@@ -29,13 +29,14 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             checkRexOffAndSimulatedQuiet()
             checkFreshStartDefaults()
             checkFolderStoresRefuseRealRoot()
+            checkPetWorkspaceRefusesProtectedRoot()
             checkVisualMarks()
         }
         await checkRealCallerAuthorityAndRefusal()
         await checkProvidersAndPushoverOff()
         await checkInertProvidersAndKeychainOff()
-        await checkDirectAdaptersAndPetOff()
-        print("Preview checks passed: three-state flavor (real/preview/inert), launch policy, process-bound real-folder refusal, fresh-start defaults, folder-store guards, direct adapter/pet/voice refusal, inert bare-binary guards (paths, save, fetch/keychain, poll, mic), isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
+        await checkDirectDispatchAndPetAdmissions()
+        print("Preview checks passed: three-state flavor (real/preview/inert), launch policy, process-bound real-folder refusal, fresh-start defaults, folder-store & pet-workspace guards, safe dispatch/pet admission checks, inert bare-binary guards (paths, save, fetch/keychain, poll, mic), isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
     }
 
     // Requirements 1, 2, 6: single three-state bundle-ID flavor check and shared Application Support path helper.
@@ -192,8 +193,6 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         assert(!pulseKeychainTouched && kcRead == nil && kcSave == false && kcReadForced == nil && kcSaveForced == false,
                "Keychain.read/save/delete must never touch Keychain in an unbundled binary (default or flavor: .real)")
 
-        assert(HotKey(.voiceDefault) == nil && HotKey(.voiceDefault, flavor: .real) == nil,
-               "HotKey must return nil in an unbundled binary (default or flavor: .real)")
         assert(Updates.allowsUpdater() == false && Updates.allowsUpdater(flavor: .real) == false,
                "Updates.allowsUpdater must be false in an unbundled binary (default or flavor: .real)")
 
@@ -463,8 +462,8 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "Pushover push with flavor: .real must refuse outside real app before reading env or sending HTTP: \(String(describing: forcedPushResult))")
     }
 
-    // pulse-496: direct adapters, fetchLiveSnapshot, fetchSnapshot(flavor: .real), CodexAppServer, CodexPetSession, VoiceBridge.
-    static func checkDirectAdaptersAndPetOff() async {
+    // pulse-496: safe checks with independent gates or recording seams (unseamed live defaults are verified by reading).
+    static func checkDirectDispatchAndPetAdmissions() async {
         for id in AccountID.allCases {
             var liveCalled = false
             let snapForced = await fetchSnapshot(id, flavor: .real) { calledID in
@@ -479,65 +478,9 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                    "fetchLiveSnapshot must return mock snapshot outside real app for \(id)")
         }
 
-        let claude = await ClaudeAdapter.fetch()
-        assert(claude.health == .needsAuth && claude.windows.isEmpty, "ClaudeAdapter.fetch must refuse outside real app")
-        let claudeWeb = await MainActor.run { ClaudeWeb.shared }
-        let webRes = await claudeWeb.fetchUsage()
-        assert(webRes.usage == nil && webRes.pageLoaded == false, "ClaudeWeb.fetchUsage must refuse outside real app")
-        await claudeWeb.clearSession()
-
-        let codexDefault = await CodexAdapter.fetch()
-        let codexPartial = await CodexAdapter.fetch(cliFound: true)
-        assert(codexDefault.health == .needsAuth && codexDefault.windows.isEmpty, "CodexAdapter.fetch() must refuse outside real app")
-        assert(codexPartial.health == .needsAuth && codexPartial.windows.isEmpty, "CodexAdapter.fetch with partial args must refuse outside real app")
-
-        do {
-            _ = try await GrokCLIAuth.shared.token()
-            assertionFailure("GrokCLIAuth.token must throw .noCLIAuth outside real app")
-        } catch GrokError.noCLIAuth {
-            // expected
-        } catch {
-            assertionFailure("unexpected GrokCLIAuth.token error: \(error)")
-        }
-        do {
-            _ = try await GrokAdapter.fetchCLI()
-            assertionFailure("GrokAdapter.fetchCLI must throw .noCLIAuth outside real app")
-        } catch GrokError.noCLIAuth {
-            // expected
-        } catch {
-            assertionFailure("unexpected GrokAdapter.fetchCLI error: \(error)")
-        }
-        let grokSnap = await GrokAdapter.fetch()
-        assert(grokSnap.health == .needsAuth && grokSnap.windows.isEmpty, "GrokAdapter.fetch must refuse outside real app")
-        let grokCookie = await GrokAdapter.cookieHeader()
-        assert(grokCookie == nil, "GrokAdapter.cookieHeader must return nil outside real app")
-        let grokValid = await GrokAdapter.validate(cookieHeader: "sso=fake")
-        assert(grokValid == false, "GrokAdapter.validate must return false outside real app")
-
         assert(AntigravityAdapter.sessionMarker(flavor: .real) == nil,
                "AntigravityAdapter.sessionMarker(flavor: .real) must return nil outside real app")
-        let agySnap = await AntigravityAdapter.fetch()
-        assert(agySnap.health == .missingClient && agySnap.windows.isEmpty, "AntigravityAdapter.fetch must refuse outside real app")
 
-        // CodexAppServer, CodexPetSession, VoiceBridge
-        do {
-            try await CodexAppServer.shared.start()
-            assertionFailure("CodexAppServer.start must throw .notInstalled outside real app without locateCodex")
-        } catch CodexAppServer.Failure.notInstalled {
-            // expected
-        } catch {
-            assertionFailure("unexpected CodexAppServer.start error: \(error)")
-        }
-        do {
-            _ = try await MainActor.run { try CodexPetSession.petHome() }
-            assertionFailure("CodexPetSession.petHome() must refuse outside real app")
-        } catch CodexAppServer.Failure.notRunning {
-            // expected
-        } catch {
-            assertionFailure("unexpected CodexPetSession.petHome error: \(error)")
-        }
-        let micAllowed = await CodexPetSession.microphoneAccess()
-        assert(micAllowed == false, "default CodexPetSession.microphoneAccess must return false outside real app")
         await MainActor.run {
             let scratchWS = FileManager.default.temporaryDirectory.appending(path: "pulse-pet-ws-\(UUID().uuidString)")
             let suiteName = "pulse.pet.guard.check.\(UUID().uuidString)"
@@ -548,27 +491,15 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             assert(pet.voiceState == .off, "CodexPetSession(workspace:) without locateCodex & custom mic must not start voice")
             pet.send("hello")
             assert(pet.messages.isEmpty && !pet.thinking, "CodexPetSession(workspace:) without locateCodex must not send")
-            pet.loadWorkModels()
-            assert(pet.workModels.isEmpty, "CodexPetSession(workspace:) without locateCodex must not load models")
-        }
-        do {
-            _ = try await VoiceBridge.shared.createOffer(muted: true)
-            assertionFailure("VoiceBridge.createOffer must throw .notInstalled outside real app without locateCodex")
-        } catch CodexAppServer.Failure.notInstalled {
-            // expected
-        } catch {
-            assertionFailure("unexpected VoiceBridge.createOffer error: \(error)")
         }
     }
 
-    // Requirement 4: HotKey is never created in preview/inert and agents shortcut is suppressed.
+    // Requirement 4: HotKey is never created in preview (via register: seam) and agents shortcut is suppressed.
     @MainActor static func checkHotKeyAndShortcuts() {
         var fakeRegisterCalled = false
         assert(HotKey(.voiceDefault, flavor: .preview, register: { _, _ in fakeRegisterCalled = true; return {} }) == nil,
                "voice HotKey must never be created in preview")
         assert(!fakeRegisterCalled, "preview HotKey must refuse before calling register")
-        assert(HotKey(.agentsDefault, flavor: .preview) == nil, "agents HotKey must never be created in preview")
-        assert(HotKey(.voiceDefault, flavor: .real) == nil, "HotKey(flavor: .real) without fake must refuse outside real app")
         var persisted = AppState.Persisted()
         persisted.agents.showOnRail = true
         let shortcut = persisted.agentsShortcut(rexFound: true, preview: true)
@@ -576,18 +507,12 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "agents shortcut must be nil in preview: \(shortcut)")
     }
 
-    // Requirement 4: Sparkle updater is never started outside real app.
+    // Requirement 4: Sparkle updater decision stays false outside real app (pure check; never invokes SPUStandardUpdaterController).
     @MainActor static func checkUpdaterOff() {
         assert(Updates.allowsUpdater(flavor: .preview) == false, "updater must not be allowed in preview")
         assert(Updates.allowsUpdater(flavor: .inert) == false, "updater must not be allowed in inert binary")
         assert(Updates.allowsUpdater(flavor: .real) == false, "updater(flavor: .real) must still be false outside real app")
-        let updates = Updates()
-        assert(updates.startIfAllowed(flavor: .preview) == false, "startIfAllowed(flavor: .preview) must return false")
-        assert(updates.startIfAllowed(flavor: .inert) == false, "startIfAllowed(flavor: .inert) must return false")
-        assert(updates.startIfAllowed(flavor: .real) == false, "startIfAllowed(flavor: .real) must return false outside real app")
-        assert(!updates.isStarted, "Sparkle updater controller must not be instantiated outside real app")
     }
-
     // Requirement 4: Launch at login never calls SMAppService outside real app (including partial fakes & flavor: .real).
     @MainActor static func checkLoginItemOff() {
         var readCalled = false
@@ -631,11 +556,6 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         let board = AgentBoard(rex.agents, dismissed: [:], now: .now)
         assert(board.needsYou == 0, "preview stand-in agents must not trigger alerts/sounds: \(board)")
         rex.want(false, for: "preview-check")
-
-        let rexForced = RexAgents(flavor: .real)
-        rexForced.want(true, for: "forced-real-check")
-        assert(rexForced.agents.isEmpty, "RexAgents(flavor: .real) without find: must stay inert outside real app")
-        rexForced.want(false, for: "forced-real-check")
     }
     // Fresh start (no state.json): Preview starts like a new install, with breaks off, battery alerts off,
     // and the rail docked on the left edge, and preserves user changes on later launches.
@@ -750,6 +670,68 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             && !fm.fileExists(atPath: synthReal.appending(path: "Sounds").path),
                "BatterySounds.importFiles must reject all files on protected real folder without creating it: \(soundRes)")
     }
+    // pulse-496 finding 2: real pet workspace (and symlinks / missing children under it) refused outside real app;
+    // uses ONLY a synthetic protected root and scratch workspace (never names, lists, or touches ~/Documents/codex-pet).
+    @MainActor static func checkPetWorkspaceRefusesProtectedRoot() {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appending(path: "pulse-pet-ws-guard-\(UUID().uuidString)")
+        let synthPetRoot = tmp.appending(path: "Documents/codex-pet")
+        let alias = tmp.appending(path: "alias-to-pet")
+        let nestedMissing = alias.appending(path: "nested/subdir")
+        let scratchWS = tmp.appending(path: "scratch-ws")
+        try! fm.createDirectory(at: synthPetRoot, withIntermediateDirectories: true)
+        let sentinel = "sentinel-pet-instructions"
+        let agentsFile = synthPetRoot.appending(path: "AGENTS.md")
+        try! sentinel.write(to: agentsFile, atomically: true, encoding: .utf8)
+        try! fm.createSymbolicLink(at: alias, withDestinationURL: synthPetRoot)
+        defer { try? fm.removeItem(at: tmp) }
+
+        assert(CodexPetSession.isProtectedWorkspace(synthPetRoot, protectedHome: synthPetRoot) == true,
+               "synthetic protected pet workspace must be classified as protected")
+        assert(CodexPetSession.isProtectedWorkspace(alias, protectedHome: synthPetRoot) == true,
+               "symlink to protected pet workspace must be classified as protected")
+        assert(CodexPetSession.isProtectedWorkspace(nestedMissing, protectedHome: synthPetRoot) == true,
+               "missing child under symlinked protected pet workspace must be classified as protected")
+        assert(CodexPetSession.isProtectedWorkspace(scratchWS, protectedHome: synthPetRoot) == false,
+               "scratch pet workspace must not be classified as protected")
+
+        for target in [alias, nestedMissing] {
+            var refused = false
+            do {
+                _ = try CodexPetSession.petHome(at: target, protectedHome: synthPetRoot)
+            } catch CodexAppServer.Failure.notRunning {
+                refused = true
+            } catch {
+                assertionFailure("unexpected petHome error: \(error)")
+            }
+            assert(refused, "petHome must refuse protected pet workspace path: \(target.path)")
+        }
+        assert((try? String(contentsOf: agentsFile, encoding: .utf8)) == sentinel
+            && !fm.fileExists(atPath: synthPetRoot.appending(path: "nested").path),
+               "refused petHome must leave protected pet workspace untouched")
+
+        // Scratch workspaces stay callable.
+        let openedScratch = try! CodexPetSession.petHome(at: scratchWS, protectedHome: synthPetRoot)
+        assert(openedScratch == scratchWS && fm.fileExists(atPath: scratchWS.appending(path: "AGENTS.md").path),
+               "scratch pet workspace must stay callable")
+
+        // Even with a scratch locateCodex seam present, a protected pet workspace is refused by send & startVoice.
+        let suiteName = "pulse.pet.protected.check.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        var locateCalled = false
+        let nonexistent = tmp.appending(path: "missing-codex")
+        CodexAppServer.shared.locateCodex = { locateCalled = true; return nonexistent }
+        defer {
+            CodexAppServer.shared.locateCodex = nil
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        let pet = CodexPetSession(workspace: alias, defaults: defaults, protectedPetHome: synthPetRoot)
+        pet.send("hello")
+        pet.startVoice()
+        assert(pet.messages.isEmpty && !pet.thinking && pet.voiceState == .off && !locateCalled,
+               "CodexPetSession must refuse protected pet workspace even when locateCodex is injected")
+    }
+
 
 
     // Requirement 9: About text and amber P menu bar icon clearly distinguish Pulse Preview from Pulse.
