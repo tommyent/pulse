@@ -55,6 +55,7 @@ struct AppearanceSettings: View {
     @State private var pendingImport: ThemeImportBatch?
     @State private var pictureError: String?
     @State private var isDropTarget = false
+    @State private var paneHeight: CGFloat = SettingsPane.initialHeight
 
     // Native segments choose their label ink from the tint before blending it with the theme.
     private var selectionTint: Color {
@@ -154,6 +155,11 @@ struct AppearanceSettings: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .background(GeometryReader { proxy in
+            Color.clear
+                .onAppear { paneHeight = proxy.size.height }
+                .onChange(of: proxy.size.height) { _, h in paneHeight = h }
+        })
         .overlay { if isDropTarget { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
@@ -164,7 +170,8 @@ struct AppearanceSettings: View {
             return true
         } isTargeted: { isDropTarget = $0 }
         .sheet(isPresented: $browsesThemes, onDismiss: { pendingImport = nil }) {
-            ThemeBrowser(slot: slot, saved: $saved, themes: themes, initialImport: pendingImport)
+            ThemeBrowser(slot: slot, saved: $saved, themes: themes, initialImport: pendingImport,
+                         availableHeight: paneHeight)
         }
         .sheet(item: $crop) { selection in
             WallpaperCropEditor(selection: selection) { saved.setRailCrop($0, light: selection.setting.light) }
@@ -240,11 +247,54 @@ struct ThemeTrash: Sendable {
     static let system = ThemeTrash { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 }
 
+struct ThemeListLayoutMetrics: Equatable {
+    var browserSize: CGSize = .zero
+    var viewport: CGSize = .zero
+    var frames: [String: CGRect] = [:]
+    var buttonFrames: [String: CGRect] = [:]
+    var feedbackScrollFrame: CGRect? = nil
+
+    func isVisible(_ id: String, tolerance: CGFloat = 2) -> Bool {
+        guard viewport.height > 0, let frame = frames[id] else { return false }
+        return frame.minY >= -tolerance && frame.maxY <= viewport.height + tolerance
+    }
+
+    func buttonInsideBrowser(_ id: String, tolerance: CGFloat = 1) -> Bool {
+        guard browserSize.width > 0, browserSize.height > 0, let frame = buttonFrames[id] else { return false }
+        let bounds = CGRect(origin: .zero, size: browserSize).insetBy(dx: -tolerance, dy: -tolerance)
+        return frame.width >= 24 && frame.height >= 14 && bounds.contains(frame)
+    }
+}
+
+private struct ThemeListLayoutKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct ThemeBrowserButtonsKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct ThemeListViewportKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
 struct ThemeBrowser: View {
     let slot: ColorScheme
     @Binding var saved: AppState.Persisted
     @ObservedObject var themes: ThemeStore
     let trash: ThemeTrash
+    let availableHeight: CGFloat?
+    let onListMeasure: ((ThemeListLayoutMetrics) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pulseSkin) private var skin
@@ -258,17 +308,25 @@ struct ThemeBrowser: View {
     @State private var showsCreate = false
     @State private var pendingRemoval: PulseTheme?
     @State private var isDropTarget = false
+    @State private var listViewport: CGSize = .zero
+    @State private var listFrames: [String: CGRect] = [:]
+    @State private var browserSize: CGSize = .zero
+    @State private var buttonFrames: [String: CGRect] = [:]
     @FocusState private var listFocused: Bool
 
     init(slot: ColorScheme, saved: Binding<AppState.Persisted>, themes: ThemeStore,
          initialImport: ThemeImportBatch? = nil, initialSelection: String? = nil,
          initialWarningExpanded: Bool = false, initialFolderIssuesExpanded: Bool = false,
          initialRemovalTarget: PulseTheme? = nil,
-         trash: ThemeTrash = .system) {
+         availableHeight: CGFloat? = nil,
+         trash: ThemeTrash = .system,
+         onListMeasure: ((ThemeListLayoutMetrics) -> Void)? = nil) {
         self.slot = slot
         self._saved = saved
         self.themes = themes
+        self.availableHeight = availableHeight
         self.trash = trash
+        self.onListMeasure = onListMeasure
         let preferred = initialSelection
             ?? initialImport?.preferredThemeID(for: slot)
             ?? themes.theme(for: slot, in: saved.wrappedValue.themeChoice).id
@@ -288,6 +346,21 @@ struct ThemeBrowser: View {
         _warningExpanded = State(initialValue: initialWarningExpanded)
         _folderIssuesExpanded = State(initialValue: initialFolderIssuesExpanded)
         _pendingRemoval = State(initialValue: initialRemovalTarget)
+    }
+
+    static func sheetHeight(for availableHeight: CGFloat) -> CGFloat {
+        availableHeight < 420 ? max(348, availableHeight - 16) : min(640, availableHeight - 80)
+    }
+
+    /// Scroll anchor when the list opens so both the target row and its group heading land in view.
+    static func initialScrollTarget(selection: String, imported: [PulseTheme], builtIn: [PulseTheme]) -> (id: String, anchor: UnitPoint) {
+        if let idx = imported.firstIndex(where: { $0.id == selection }) {
+            return idx < 3 ? ("group-imported", .top) : (selection, .center)
+        }
+        if let idx = builtIn.firstIndex(where: { $0.id == selection }) {
+            return idx < 3 ? ("group-builtin", .top) : (selection, .center)
+        }
+        return (selection, .top)
     }
 
     /// Imported rows visible in the list: every imported theme that fits `slot`, plus any opposite-look themes
@@ -346,11 +419,13 @@ struct ThemeBrowser: View {
         let fitsSlot = candidate.file.appearance.fits(slot)
         let targetSlot: ColorScheme = fitsSlot ? slot : (candidate.file.appearance == .light ? .light : .dark)
         let targetLookName = targetSlot == .light ? "Light" : "Dark"
-        VStack(alignment: .leading, spacing: 10) {
+        let pinnedFailure = importBatch.flatMap { $0.failed.isEmpty ? nil : $0 }
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(slot == .light ? "Themes for Light look" : "Themes for Dark look").font(.title2.bold())
                 Spacer()
                 Button("Import…", action: importPanel)
+                    .background(browserFrameReporter(id: "btn-import"))
                     .accessibilityLabel("Import theme files")
                 Menu("More") {
                     Button("Export \(candidate.file.name)…") { export(candidate) }
@@ -370,33 +445,47 @@ struct ThemeBrowser: View {
                         .disabled(candidate.builtIn)
                 }
                 .fixedSize()
+                .background(browserFrameReporter(id: "btn-more"))
                 .accessibilityLabel("More theme actions")
             }
+            .layoutPriority(2)
 
             Divider()
 
             HStack(alignment: .top, spacing: 16) {
                 ScrollViewReader { reader in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
+                        LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
                             if !imported.isEmpty {
-                                Text("Imported")
-                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 7).padding(.top, 2).padding(.bottom, 2)
-                                    .accessibilityAddTraits(.isHeader)
-                                ForEach(imported) { item in
-                                    themeRow(item, in: ordered, current: current)
+                                Section {
+                                    ForEach(imported) { item in
+                                        themeRow(item, in: ordered, current: current)
+                                    }
+                                } header: {
+                                    groupHeader("Imported", id: "group-imported", topPadding: 2)
                                 }
                             }
-                            Text("Built into Pulse")
-                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 7).padding(.top, imported.isEmpty ? 2 : 8).padding(.bottom, 2)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(builtIn) { item in
-                                themeRow(item, in: ordered, current: current)
+                            Section {
+                                ForEach(builtIn) { item in
+                                    themeRow(item, in: ordered, current: current)
+                                }
+                            } header: {
+                                groupHeader("Built into Pulse", id: "group-builtin", topPadding: imported.isEmpty ? 2 : 6)
                             }
                         }
                         .padding(.vertical, 2)
+                    }
+                    .coordinateSpace(name: "themeList")
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(key: ThemeListViewportKey.self, value: proxy.size)
+                    })
+                    .onPreferenceChange(ThemeListLayoutKey.self) { frames in
+                        listFrames = frames
+                        publishMetrics()
+                    }
+                    .onPreferenceChange(ThemeListViewportKey.self) { size in
+                        listViewport = size
+                        publishMetrics()
                     }
                     .focusable()
                     .focused($listFocused)
@@ -405,27 +494,40 @@ struct ThemeBrowser: View {
                         selection = ordered.moved(from: selection, by: press.key == .upArrow ? -1 : 1)
                         return .handled
                     }
-                    .onAppear { reader.scrollTo(selection) }
+                    .onAppear {
+                        let target = Self.initialScrollTarget(selection: selection, imported: imported, builtIn: builtIn)
+                        reader.scrollTo(target.id, anchor: target.anchor)
+                        DispatchQueue.main.async {
+                            reader.scrollTo(target.id, anchor: target.anchor)
+                        }
+                    }
                     .onChange(of: selection) { _, id in
                         warningExpanded = false
                         reader.scrollTo(id)
                     }
                 }
-                .frame(width: 168)
+                .frame(width: 174)
+                .frame(maxHeight: .infinity)
 
                 Divider()
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(candidate.file.name).font(.headline)
                     Text(candidate.builtIn ? "Built into Pulse" : "\(candidate.id).json")
                         .font(.caption).foregroundStyle(.secondary)
-                    LookPreview(theme: candidate, slot: targetSlot, saved: saved)
+                    LookPreview(theme: candidate, slot: targetSlot, saved: saved, compact: true)
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(height: 178)
+            .frame(minHeight: 152, maxHeight: .infinity)
 
-            feedbackSection(candidate: candidate, fitsSlot: fitsSlot)
+            if let batch = pinnedFailure {
+                pinnedFailureBar(batch)
+                    .layoutPriority(2)
+            }
+
+            feedbackSection(candidate: candidate, fitsSlot: fitsSlot, hasPinnedFailure: pinnedFailure != nil)
 
             Divider()
 
@@ -433,16 +535,30 @@ struct ThemeBrowser: View {
                 Text("Drop theme files here").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .background(browserFrameReporter(id: "btn-done"))
                 Button("Use for \(targetLookName) Look") {
                     applyTheme(candidate, to: targetSlot)
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
+                .background(browserFrameReporter(id: "btn-use"))
                 .accessibilityLabel("Use \(candidate.file.name) for \(targetLookName) Look")
             }
+            .layoutPriority(2)
         }
-        .padding(16)
+        .padding(14)
         .frame(width: 618)
+        .frame(height: availableHeight.map(Self.sheetHeight(for:)))
+        .coordinateSpace(name: "themeBrowser")
+        .background(GeometryReader { proxy in
+            Color.clear
+                .onAppear { browserSize = proxy.size; publishMetrics() }
+                .onChange(of: proxy.size) { _, s in browserSize = s; publishMetrics() }
+        })
+        .onPreferenceChange(ThemeBrowserButtonsKey.self) { frames in
+            buttonFrames = frames
+            publishMetrics()
+        }
         .overlay {
             if isDropTarget {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
@@ -463,6 +579,64 @@ struct ThemeBrowser: View {
             }
         }
         .onExitCommand { dismiss() }
+    }
+
+    private func groupHeader(_ title: String, id: String, topPadding: CGFloat) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 7).padding(.top, topPadding).padding(.bottom, 2)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .id(id)
+            .background(frameReporter(id: id))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func publishMetrics() {
+        guard let onListMeasure else { return }
+        var btns = buttonFrames
+        let scrollRect = btns.removeValue(forKey: "feedback-scroll")
+        onListMeasure(ThemeListLayoutMetrics(browserSize: browserSize, viewport: listViewport,
+                                             frames: listFrames, buttonFrames: btns,
+                                             feedbackScrollFrame: scrollRect))
+    }
+
+    @ViewBuilder
+    private func frameReporter(id: String) -> some View {
+        if onListMeasure != nil {
+            GeometryReader { proxy in
+                Color.clear.preference(key: ThemeListLayoutKey.self, value: [id: proxy.frame(in: .named("themeList"))])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func browserFrameReporter(id: String) -> some View {
+        if onListMeasure != nil {
+            GeometryReader { proxy in
+                Color.clear.preference(key: ThemeBrowserButtonsKey.self, value: [id: proxy.frame(in: .named("themeBrowser"))])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pinnedFailureBar(_ batch: ThemeImportBatch) -> some View {
+        let title: String = {
+            if let headline = batch.batchHeadline { return headline }
+            if let only = batch.failed.first { return "\(only.fileName) couldn't be imported" }
+            return "Some files couldn't be imported"
+        }()
+        HStack(alignment: .center, spacing: 10) {
+            Text(title)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Button("Choose Another…", action: importPanel)
+                .controlSize(.small)
+                .fixedSize()
+                .background(browserFrameReporter(id: "btn-choose-another"))
+        }
     }
 
     private func themeRow(_ item: PulseTheme, in choices: [PulseTheme], current: String) -> some View {
@@ -516,6 +690,7 @@ struct ThemeBrowser: View {
         }
         .buttonStyle(.plain)
         .id(item.id)
+        .background(frameReporter(id: item.id))
         .accessibilityLabel(Self.rowAccessibilityLabel(for: item, in: choices, current: isCurrentForRow ? item.id : "", hasWarning: hasWarning, slot: slot))
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
@@ -529,13 +704,14 @@ struct ThemeBrowser: View {
     }
 
     @ViewBuilder
-    private func feedbackSection(candidate: PulseTheme, fitsSlot: Bool) -> some View {
+    private func feedbackSection(candidate: PulseTheme, fitsSlot: Bool, hasPinnedFailure: Bool) -> some View {
         let warningText = themes.warnings[candidate.id]
         let problemText = themes.problems[candidate.id]
         let folderHeadline = Self.folderIssuesHeadline(problemCount: themes.problems.count, notice: themes.notice)
-        let hasFeedback = !fitsSlot || warningText != nil || problemText != nil || folderHeadline != nil || importBatch != nil || actionMessage != nil
+        let hasImportDetails = importBatch.map(Self.hasImportDetails) ?? false
+        let hasFeedback = !fitsSlot || warningText != nil || problemText != nil || folderHeadline != nil || hasImportDetails || actionMessage != nil
         if hasFeedback {
-            let content = VStack(alignment: .leading, spacing: 6) {
+            let content = VStack(alignment: .leading, spacing: 5) {
                 if !fitsSlot {
                     let otherSlot: ColorScheme = candidate.file.appearance == .light ? .light : .dark
                     let isSaved = (otherSlot == .light ? saved.themeChoice.light : saved.themeChoice.dark) == candidate.id
@@ -545,7 +721,7 @@ struct ThemeBrowser: View {
                 }
                 if let warningText {
                     let headline = ThemeWarningSummary.headline(for: warningText)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Button {
                             warningExpanded.toggle()
                         } label: {
@@ -560,7 +736,7 @@ struct ThemeBrowser: View {
                         .accessibilityLabel("Show contrast details: \(headline)")
                         .accessibilityValue(warningExpanded ? "Expanded" : "Collapsed")
                         if warningExpanded {
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 ForEach(ThemeWarningSummary.lines(for: warningText), id: \.self) { line in
                                     Text(line).font(.caption).foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -576,11 +752,11 @@ struct ThemeBrowser: View {
                     ThemeFileWarning(text: "\(candidate.id).json couldn't be reloaded: \(described.summary)")
                         .font(.caption)
                 }
-                if let batch = importBatch {
-                    importBanner(batch)
+                if let batch = importBatch, hasImportDetails {
+                    importDetails(batch)
                 }
                 if let folderHeadline {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Button {
                             folderIssuesExpanded.toggle()
                         } label: {
@@ -595,7 +771,7 @@ struct ThemeBrowser: View {
                         .accessibilityLabel("Show Themes folder problems: \(folderHeadline)")
                         .accessibilityValue(folderIssuesExpanded ? "Expanded" : "Collapsed")
                         if folderIssuesExpanded {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 ForEach(themes.problems.keys.sorted(), id: \.self) { id in
                                     let described = ThemeRejectionSummary.describe(themes.problems[id] ?? "")
                                     VStack(alignment: .leading, spacing: 1) {
@@ -624,33 +800,39 @@ struct ThemeBrowser: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            let cap: CGFloat = {
+                if let availableHeight, availableHeight >= 520 { return hasPinnedFailure ? 110 : 140 }
+                return hasPinnedFailure ? 46 : 72
+            }()
             ViewThatFits(in: .vertical) {
                 content
                 ScrollView { content }
             }
-            .frame(maxHeight: 74)
+            .frame(maxHeight: cap)
+            .background(browserFrameReporter(id: "feedback-scroll"))
         }
     }
 
+    private static func hasImportDetails(_ batch: ThemeImportBatch) -> Bool {
+        if batch.items.count > 1 { return true }
+        guard let only = batch.items.first else { return false }
+        if case .added = only.outcome { return false }
+        return true
+    }
+
     @ViewBuilder
-    private func importBanner(_ batch: ThemeImportBatch) -> some View {
-        if let headline = batch.batchHeadline {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
+    private func importDetails(_ batch: ThemeImportBatch) -> some View {
+        if batch.items.count > 1 {
+            VStack(alignment: .leading, spacing: 2) {
+                if batch.failed.isEmpty, let headline = batch.batchHeadline {
                     Text(headline).font(.callout.weight(.medium))
-                    Spacer()
-                    if !batch.failed.isEmpty {
-                        Button("Choose Another…", action: importPanel).controlSize(.small)
-                    }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(batch.items) { item in
-                        Text(Self.itemLine(item)).font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                ForEach(batch.items) { item in
+                    Text(Self.itemLine(item)).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else if let only = batch.items.first {
             switch only.outcome {
             case .added:
@@ -671,20 +853,15 @@ struct ThemeBrowser: View {
                 }
             case .failed(let reason):
                 let described = ThemeRejectionSummary.describe(reason)
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(only.fileName) couldn't be imported").font(.callout.weight(.medium))
-                        Text(described.summary)
-                            .font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(described.summary)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail = described.detail {
+                        Text(detail)
+                            .font(.caption2).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let detail = described.detail {
-                            Text(detail)
-                                .font(.caption2).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
                     }
-                    Spacer()
-                    Button("Choose Another…", action: importPanel).controlSize(.small)
                 }
             }
         }
@@ -885,6 +1062,7 @@ struct LookPreview: View {
     let theme: PulseTheme
     let slot: ColorScheme
     let saved: AppState.Persisted
+    var compact = false
     private static let sample = AccountSnapshot(id: .codex, displayName: "Codex", planLabel: "Sample",
         health: .ok, windows: [UsageWindow(id: "weekly", label: "Weekly", percentUsed: 7, resetsAt: Calendar.current.startOfDay(for: .now).addingTimeInterval(2 * 86400))],
         fetchedAt: .now, source: .mock)
@@ -906,7 +1084,7 @@ struct LookPreview: View {
         .environment(\.showsRemaining, saved.showRemaining ?? false)
         .environment(\.colorScheme, theme.file.scheme)
         .allowsHitTesting(false)
-        .frame(maxWidth: .infinity, minHeight: 132)
+        .frame(maxWidth: .infinity, minHeight: compact ? 118 : 132)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Rail and usage card preview")

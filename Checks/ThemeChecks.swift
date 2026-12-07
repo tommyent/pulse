@@ -1177,6 +1177,80 @@ enum ThemeChecks {
                "Use writes only the Light slot and never changes Mode: \(darkModeChoice)")
         let afterUseText = ThemeBrowser.otherLookExplanation(theme: lightTheme, mode: .dark, isSaved: true)
         assert(afterUseText == "Saved for Light look. It will show when you switch Mode to Light or Auto.", afterUseText)
+
+        // Fix C1/C2/C3: rendered ThemeBrowser checks at 651x376 (min), 651x600 (default), and 1710x1041 (large).
+        func hostBrowser(_ view: ThemeBrowser, height: CGFloat) -> (host: NSHostingView<ThemeBrowser>, window: NSWindow) {
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: 618, height: height)
+            let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.contentView = host
+            for _ in 0 ..< 10 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                host.layoutSubtreeIfNeeded()
+            }
+            return (host, win)
+        }
+        // C1: at 651x376 and 651x600 with long-name mixed batch + expanded warning, every button including Choose Another… is whole inside bounds and sits outside/above the feedback area.
+        let longBatch = ThemeImportBatch(items: [
+            ThemeImportItem(fileName: "very-long-broken-theme-filename-that-fails-validation-check.json",
+                            outcome: .failed(reason: "- appearance: missing")),
+            ThemeImportItem(fileName: "dim.json", outcome: .existing(id: "dim", name: "Groove", appearance: .dark, warnings: ["ink.secondary"])),
+        ])
+        for avail in [CGFloat(376), CGFloat(600)] {
+            var metrics = ThemeListLayoutMetrics()
+            let h = ThemeBrowser.sheetHeight(for: avail)
+            assert(h <= avail, "sheetHeight(\(avail)) must fit window: \(h)")
+            let (_, win) = hostBrowser(
+                ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store,
+                             initialImport: longBatch, initialSelection: "dim", initialWarningExpanded: true,
+                             availableHeight: avail, onListMeasure: { metrics = $0 }),
+                height: h)
+            defer { win.close() }
+            for needed in ["btn-import", "btn-more", "btn-choose-another", "btn-done", "btn-use"] {
+                assert(metrics.buttonInsideBrowser(needed),
+                       "button '\(needed)' must be whole inside browser at \(avail): frame=\(String(describing: metrics.buttonFrames[needed])) browser=\(metrics.browserSize)")
+            }
+            if let chooseFrame = metrics.buttonFrames["btn-choose-another"], let feedbackRect = metrics.feedbackScrollFrame {
+                assert(chooseFrame.maxY <= feedbackRect.minY + 1,
+                       "Choose Another… must sit above the scrollable feedback area: choose=\(chooseFrame) feedback=\(feedbackRect)")
+            }
+        }
+        // C2 & C3: list grows with window height; opening on in-use Gloss or on a new import keeps row + group heading in view.
+        var listHeights: [CGFloat: CGFloat] = [:]
+        for avail in [CGFloat(376), CGFloat(600), CGFloat(1041)] {
+            var metrics = ThemeListLayoutMetrics()
+            let h = ThemeBrowser.sheetHeight(for: avail)
+            let (_, win) = hostBrowser(
+                ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store,
+                             availableHeight: avail, onListMeasure: { metrics = $0 }),
+                height: h)
+            defer { win.close() }
+            listHeights[avail] = metrics.viewport.height
+            if avail == 376 || avail == 600 {
+                assert(metrics.isVisible("classic-solid"),
+                       "in-use Gloss row must be inside visible list at \(avail): viewport=\(metrics.viewport) frame=\(String(describing: metrics.frames["classic-solid"]))")
+                assert(metrics.isVisible("group-builtin"),
+                       "Built into Pulse heading must be inside visible list at \(avail): viewport=\(metrics.viewport) frame=\(String(describing: metrics.frames["group-builtin"]))")
+            }
+        }
+        assert(listHeights[600]! > listHeights[376]! + 80, "list must grow at default 600 pt height: \(listHeights)")
+        assert(listHeights[1041]! > listHeights[600]! + 60, "list must grow at large 1041 pt height: \(listHeights)")
+        // Opening after an import keeps the imported row and Imported heading in view at 651x376 and 651x600.
+        for avail in [CGFloat(376), CGFloat(600)] {
+            var metrics = ThemeListLayoutMetrics()
+            let h = ThemeBrowser.sheetHeight(for: avail)
+            let (_, win) = hostBrowser(
+                ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store,
+                             initialSelection: "batch-one", availableHeight: avail,
+                             onListMeasure: { metrics = $0 }),
+                height: h)
+            defer { win.close() }
+            assert(metrics.isVisible("batch-one"),
+                   "imported row must be inside visible list at \(avail): viewport=\(metrics.viewport) frame=\(String(describing: metrics.frames["batch-one"]))")
+            assert(metrics.isVisible("group-imported"),
+                   "Imported heading must be inside visible list at \(avail): viewport=\(metrics.viewport) frame=\(String(describing: metrics.frames["group-imported"]))")
+        }
     }
 
     /// A theme's appearance changed while it's in use: the drawn theme comes from the new list each time, and the
