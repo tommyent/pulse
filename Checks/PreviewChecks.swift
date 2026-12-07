@@ -28,12 +28,14 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             checkLoginItemOff()
             checkRexOffAndSimulatedQuiet()
             checkFreshStartDefaults()
+            checkFolderStoresRefuseRealRoot()
             checkVisualMarks()
         }
         await checkRealCallerAuthorityAndRefusal()
         await checkProvidersAndPushoverOff()
         await checkInertProvidersAndKeychainOff()
-        print("Preview checks passed: three-state flavor (real/preview/inert), launch policy, process-bound real-folder refusal, fresh-start defaults, inert bare-binary guards (paths, save, fetch/keychain, poll, mic), isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
+        await checkDirectAdaptersAndPetOff()
+        print("Preview checks passed: three-state flavor (real/preview/inert), launch policy, process-bound real-folder refusal, fresh-start defaults, folder-store guards, direct adapter/pet/voice refusal, inert bare-binary guards (paths, save, fetch/keychain, poll, mic), isolated Application Support path, mock providers, quiet stand-in agents, Sparkle/LoginItem/HotKey/Pushover off, and amber icon/About marks")
     }
 
     // Requirements 1, 2, 6: single three-state bundle-ID flavor check and shared Application Support path helper.
@@ -106,8 +108,11 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "inert must report no call without touching MicrophoneWatch.shared")
         assert(MicrophoneWatch.isAppRecording(flavor: .inert, check: { micTouched = true; return true }) == false,
                "inert must report no recording without touching MicrophoneWatch.shared")
+        assert(MicrophoneWatch.isCallActive(flavor: .real, check: { micTouched = true; return true }) == false,
+               "caller .real must still report no call outside real app without touching MicrophoneWatch.shared")
+        assert(MicrophoneWatch.isAppRecording(flavor: .real, check: { micTouched = true; return true }) == false,
+               "caller .real must still report no recording outside real app without touching MicrophoneWatch.shared")
         assert(!micTouched, "MicrophoneWatch.shared must never be invoked outside .real")
-
         var settings = AgentSettings()
         settings.holdDuringCalls = true
         let hold = AgentHold.current(settings, now: .now, locked: false, onBreak: false, voiceCall: false,
@@ -169,27 +174,40 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             newestModified: { claudeKeychainTouched = true; return Date() },
             readSecret: { claudeKeychainTouched = true; return nil }
         )
-        assert(!claudeKeychainTouched && claudeCreds == nil,
-               "ClaudeKeychain.credentials must never touch Keychain in an unbundled binary")
+        let claudeCredsForced = ClaudeKeychain.shared.credentials(
+            flavor: .real,
+            newestModified: { claudeKeychainTouched = true; return Date() },
+            readSecret: { claudeKeychainTouched = true; return nil }
+        )
+        assert(!claudeKeychainTouched && claudeCreds == nil && claudeCredsForced == nil,
+               "ClaudeKeychain.credentials must never touch Keychain in an unbundled binary (default or flavor: .real)")
 
         var pulseKeychainTouched = false
         let kcRead = Keychain.read("pulse-inert-probe", lookup: { _ in pulseKeychainTouched = true; return "leaked" })
         let kcSave = Keychain.save("pulse-inert-probe", "x", write: { _, _ in pulseKeychainTouched = true; return true })
         Keychain.delete("pulse-inert-probe", remove: { _ in pulseKeychainTouched = true })
-        assert(!pulseKeychainTouched && kcRead == nil && kcSave == false,
-               "Keychain.read/save/delete must never touch Keychain in an unbundled binary")
+        let kcReadForced = Keychain.read("pulse-inert-probe", flavor: .real, lookup: { _ in pulseKeychainTouched = true; return "leaked" })
+        let kcSaveForced = Keychain.save("pulse-inert-probe", "x", flavor: .real, write: { _, _ in pulseKeychainTouched = true; return true })
+        Keychain.delete("pulse-inert-probe", flavor: .real, remove: { _ in pulseKeychainTouched = true })
+        assert(!pulseKeychainTouched && kcRead == nil && kcSave == false && kcReadForced == nil && kcSaveForced == false,
+               "Keychain.read/save/delete must never touch Keychain in an unbundled binary (default or flavor: .real)")
 
-        assert(HotKey(.voiceDefault) == nil, "HotKey must return nil in an unbundled binary")
-        assert(Updates.allowsUpdater() == false, "Updates.allowsUpdater must be false in an unbundled binary")
+        assert(HotKey(.voiceDefault) == nil && HotKey(.voiceDefault, flavor: .real) == nil,
+               "HotKey must return nil in an unbundled binary (default or flavor: .real)")
+        assert(Updates.allowsUpdater() == false && Updates.allowsUpdater(flavor: .real) == false,
+               "Updates.allowsUpdater must be false in an unbundled binary (default or flavor: .real)")
 
         var pushoverEnvRead = false
         let pushoverConfigured = Pushover.configured(readEnv: {
             pushoverEnvRead = true
             return "PUSHOVER_USER=u\nPUSHOVER_TOKEN=t"
         })
-        assert(!pushoverEnvRead && pushoverConfigured == false,
-               "Pushover.configured must never read pushover.env in an unbundled binary")
-
+        let pushoverForced = Pushover.configured(flavor: .real, readEnv: {
+            pushoverEnvRead = true
+            return "PUSHOVER_USER=u\nPUSHOVER_TOKEN=t"
+        })
+        assert(!pushoverEnvRead && pushoverConfigured == false && pushoverForced == false,
+               "Pushover.configured must never read pushover.env in an unbundled binary (default or flavor: .real)")
         let inertLogin = LoginItemController()
         inertLogin.refresh()
         inertLogin.setEnabled(true)
@@ -426,12 +444,131 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         )
         assert(!previewEnvRead && !previewHttpSent && pushResult == "Pushover is off in Pulse Preview",
                "Pushover push must refuse before reading env or sending HTTP in preview: \(String(describing: pushResult))")
+        var forcedEnvRead = false
+        var forcedHttpSent = false
+        let forcedPushResult = await BatteryAlerts.push(
+            title: "Test",
+            message: "Body",
+            flavor: .real,
+            readEnv: {
+                forcedEnvRead = true
+                return "PUSHOVER_USER=u\nPUSHOVER_TOKEN=t"
+            },
+            send: { _ in
+                forcedHttpSent = true
+                return nil
+            }
+        )
+        assert(!forcedEnvRead && !forcedHttpSent && forcedPushResult == "Pushover is off outside Pulse",
+               "Pushover push with flavor: .real must refuse outside real app before reading env or sending HTTP: \(String(describing: forcedPushResult))")
     }
 
-    // Requirement 4: HotKey is never created in preview and agents shortcut is suppressed.
+    // pulse-496: direct adapters, fetchLiveSnapshot, fetchSnapshot(flavor: .real), CodexAppServer, CodexPetSession, VoiceBridge.
+    static func checkDirectAdaptersAndPetOff() async {
+        for id in AccountID.allCases {
+            var liveCalled = false
+            let snapForced = await fetchSnapshot(id, flavor: .real) { calledID in
+                liveCalled = true
+                return AccountSnapshot(id: calledID, displayName: calledID.displayName, planLabel: "Live",
+                                       health: .ok, windows: [], fetchedAt: .now, source: .officialProtocol)
+            }
+            assert(!liveCalled && snapForced.source == .mock,
+                   "fetchSnapshot(flavor: .real) must refuse outside real app for \(id)")
+            let direct = await fetchLiveSnapshot(id)
+            assert(direct.id == id && direct.source == .mock,
+                   "fetchLiveSnapshot must return mock snapshot outside real app for \(id)")
+        }
+
+        let claude = await ClaudeAdapter.fetch()
+        assert(claude.health == .needsAuth && claude.windows.isEmpty, "ClaudeAdapter.fetch must refuse outside real app")
+        let claudeWeb = await MainActor.run { ClaudeWeb.shared }
+        let webRes = await claudeWeb.fetchUsage()
+        assert(webRes.usage == nil && webRes.pageLoaded == false, "ClaudeWeb.fetchUsage must refuse outside real app")
+        await claudeWeb.clearSession()
+
+        let codexDefault = await CodexAdapter.fetch()
+        let codexPartial = await CodexAdapter.fetch(cliFound: true)
+        assert(codexDefault.health == .needsAuth && codexDefault.windows.isEmpty, "CodexAdapter.fetch() must refuse outside real app")
+        assert(codexPartial.health == .needsAuth && codexPartial.windows.isEmpty, "CodexAdapter.fetch with partial args must refuse outside real app")
+
+        do {
+            _ = try await GrokCLIAuth.shared.token()
+            assertionFailure("GrokCLIAuth.token must throw .noCLIAuth outside real app")
+        } catch GrokError.noCLIAuth {
+            // expected
+        } catch {
+            assertionFailure("unexpected GrokCLIAuth.token error: \(error)")
+        }
+        do {
+            _ = try await GrokAdapter.fetchCLI()
+            assertionFailure("GrokAdapter.fetchCLI must throw .noCLIAuth outside real app")
+        } catch GrokError.noCLIAuth {
+            // expected
+        } catch {
+            assertionFailure("unexpected GrokAdapter.fetchCLI error: \(error)")
+        }
+        let grokSnap = await GrokAdapter.fetch()
+        assert(grokSnap.health == .needsAuth && grokSnap.windows.isEmpty, "GrokAdapter.fetch must refuse outside real app")
+        let grokCookie = await GrokAdapter.cookieHeader()
+        assert(grokCookie == nil, "GrokAdapter.cookieHeader must return nil outside real app")
+        let grokValid = await GrokAdapter.validate(cookieHeader: "sso=fake")
+        assert(grokValid == false, "GrokAdapter.validate must return false outside real app")
+
+        assert(AntigravityAdapter.sessionMarker(flavor: .real) == nil,
+               "AntigravityAdapter.sessionMarker(flavor: .real) must return nil outside real app")
+        let agySnap = await AntigravityAdapter.fetch()
+        assert(agySnap.health == .missingClient && agySnap.windows.isEmpty, "AntigravityAdapter.fetch must refuse outside real app")
+
+        // CodexAppServer, CodexPetSession, VoiceBridge
+        do {
+            try await CodexAppServer.shared.start()
+            assertionFailure("CodexAppServer.start must throw .notInstalled outside real app without locateCodex")
+        } catch CodexAppServer.Failure.notInstalled {
+            // expected
+        } catch {
+            assertionFailure("unexpected CodexAppServer.start error: \(error)")
+        }
+        do {
+            _ = try CodexPetSession.petHome()
+            assertionFailure("CodexPetSession.petHome() must refuse outside real app")
+        } catch CodexAppServer.Failure.notRunning {
+            // expected
+        } catch {
+            assertionFailure("unexpected CodexPetSession.petHome error: \(error)")
+        }
+        let micAllowed = await CodexPetSession.microphoneAccess()
+        assert(micAllowed == false, "default CodexPetSession.microphoneAccess must return false outside real app")
+        await MainActor.run {
+            let scratchWS = FileManager.default.temporaryDirectory.appending(path: "pulse-pet-ws-\(UUID().uuidString)")
+            let suiteName = "pulse.pet.guard.check.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suiteName)!
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let pet = CodexPetSession(workspace: scratchWS, defaults: defaults)
+            pet.startVoice()
+            assert(pet.voiceState == .off, "CodexPetSession(workspace:) without locateCodex & custom mic must not start voice")
+            pet.send("hello")
+            assert(pet.messages.isEmpty && !pet.thinking, "CodexPetSession(workspace:) without locateCodex must not send")
+            pet.loadWorkModels()
+            assert(pet.catalog.isEmpty, "CodexPetSession(workspace:) without locateCodex must not load models")
+        }
+        do {
+            _ = try await VoiceBridge.shared.createOffer(muted: true)
+            assertionFailure("VoiceBridge.createOffer must throw .notInstalled outside real app without locateCodex")
+        } catch CodexAppServer.Failure.notInstalled {
+            // expected
+        } catch {
+            assertionFailure("unexpected VoiceBridge.createOffer error: \(error)")
+        }
+    }
+
+    // Requirement 4: HotKey is never created in preview/inert and agents shortcut is suppressed.
     @MainActor static func checkHotKeyAndShortcuts() {
-        assert(HotKey(.voiceDefault, flavor: .preview) == nil, "voice HotKey must never be created in preview")
+        var fakeRegisterCalled = false
+        assert(HotKey(.voiceDefault, flavor: .preview, register: { _, _ in fakeRegisterCalled = true; return {} }) == nil,
+               "voice HotKey must never be created in preview")
+        assert(!fakeRegisterCalled, "preview HotKey must refuse before calling register")
         assert(HotKey(.agentsDefault, flavor: .preview) == nil, "agents HotKey must never be created in preview")
+        assert(HotKey(.voiceDefault, flavor: .real) == nil, "HotKey(flavor: .real) without fake must refuse outside real app")
         var persisted = AppState.Persisted()
         persisted.agents.showOnRail = true
         let shortcut = persisted.agentsShortcut(rexFound: true, preview: true)
@@ -439,18 +576,19 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "agents shortcut must be nil in preview: \(shortcut)")
     }
 
-    // Requirement 4: Sparkle updater is never started in preview.
+    // Requirement 4: Sparkle updater is never started outside real app.
     @MainActor static func checkUpdaterOff() {
         assert(Updates.allowsUpdater(flavor: .preview) == false, "updater must not be allowed in preview")
         assert(Updates.allowsUpdater(flavor: .inert) == false, "updater must not be allowed in inert binary")
-        assert(Updates.allowsUpdater(flavor: .real) == true, "updater must be allowed in real app")
+        assert(Updates.allowsUpdater(flavor: .real) == false, "updater(flavor: .real) must still be false outside real app")
         let updates = Updates()
         assert(updates.startIfAllowed(flavor: .preview) == false, "startIfAllowed(flavor: .preview) must return false")
         assert(updates.startIfAllowed(flavor: .inert) == false, "startIfAllowed(flavor: .inert) must return false")
-        assert(!updates.isStarted, "Sparkle updater controller must not be instantiated in preview or inert binary")
+        assert(updates.startIfAllowed(flavor: .real) == false, "startIfAllowed(flavor: .real) must return false outside real app")
+        assert(!updates.isStarted, "Sparkle updater controller must not be instantiated outside real app")
     }
 
-    // Requirement 4: Launch at login never calls SMAppService in preview.
+    // Requirement 4: Launch at login never calls SMAppService outside real app (including partial fakes & flavor: .real).
     @MainActor static func checkLoginItemOff() {
         var readCalled = false
         var setCalled = false
@@ -465,9 +603,18 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         assert(!readCalled, "SMAppService.status must never be called in preview")
         assert(!setCalled, "SMAppService.register/unregister must never be called in preview")
         assert(controller.status == .notRegistered, "preview login item status must stay .notRegistered")
+
+        var partialReadCalled = false
+        let partial = LoginItemController(flavor: .real, readStatus: { partialReadCalled = true; return .enabled })
+        partial.refresh()
+        assert(!partialReadCalled && partial.status == .notRegistered,
+               "LoginItemController with only one injected closure must refuse outside real app")
+        let forcedReal = LoginItemController(flavor: .real)
+        forcedReal.refresh()
+        assert(forcedReal.status == .notRegistered, "LoginItemController(flavor: .real) must stay inert outside real app")
     }
 
-    // Requirement 3 & 5: Rex is never invoked in preview; stand-in agents are quiet (0 needing attention).
+    // Requirement 3 & 5: Rex is never invoked in preview or with flavor: .real outside real app; stand-ins are quiet.
     @MainActor static func checkRexOffAndSimulatedQuiet() {
         var findCalled = false
         let nonexistentScratchRex = FileManager.default.temporaryDirectory
@@ -484,6 +631,11 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         let board = AgentBoard(rex.agents, dismissed: [:], now: .now)
         assert(board.needsYou == 0, "preview stand-in agents must not trigger alerts/sounds: \(board)")
         rex.want(false, for: "preview-check")
+
+        let rexForced = RexAgents(flavor: .real)
+        rexForced.want(true, for: "forced-real-check")
+        assert(rexForced.agents.isEmpty, "RexAgents(flavor: .real) without find: must stay inert outside real app")
+        rexForced.want(false, for: "forced-real-check")
     }
     // Fresh start (no state.json): Preview starts like a new install, with breaks off, battery alerts off,
     // and the rail docked on the left edge, and preserves user changes on later launches.
@@ -538,6 +690,67 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "later preview launch with an existing state.json must preserve saved preview settings")
         assert(!pollScheduled && !fetchCalled.value, "later preview launch must stay offline")
     }
+    // pulse-496 item 5: folder-taking stores (ThemeStore/ThemeFolder, Wallpaper, BatterySounds) refuse real folder (via synthetic base + symlink).
+    @MainActor static func checkFolderStoresRefuseRealRoot() {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appending(path: "pulse-store-guard-\(UUID().uuidString)")
+        let synthBase = tmp.appending(path: "AppSupport")
+        let synthReal = synthBase.appending(path: "Pulse")
+        let alias = tmp.appending(path: "alias-to-real")
+        let themesDir = alias.appending(path: "Themes")
+        let wallpapersDir = alias.appending(path: "Wallpapers")
+        let soundsDir = alias.appending(path: "Sounds")
+        try! fm.createDirectory(at: synthReal.appending(path: "Themes"), withIntermediateDirectories: true)
+        try! fm.createSymbolicLink(at: alias, withDestinationURL: synthReal)
+        defer { try? fm.removeItem(at: tmp) }
+
+        // 1. ThemeStore / ThemeFolder refuse writeExamples, scan, watch, importTheme, and trashTheme on protected root.
+        let store = ThemeStore(folder: themesDir, appSupport: synthBase)
+        assert(store.folderProtected, "ThemeStore must mark synthetic real folder as protected")
+        assert(store.watch() == false, "ThemeStore.watch must refuse protected real folder")
+        let existingTheme = synthReal.appending(path: "Themes/existing.json")
+        try! ThemeStore.file(PulseThemeFile.builtIn[0].file).write(to: existingTheme)
+        let srcTheme = tmp.appending(path: "new-theme.json")
+        try! ThemeStore.file(PulseThemeFile.builtIn[0].file).write(to: srcTheme)
+        _ = ThemeFolder.writeExamples(themesDir, appSupport: synthBase)
+        let imported = ThemeFolder.importTheme(srcTheme, into: themesDir, appSupport: synthBase)
+        if case .failed = imported.outcome {} else {
+            assertionFailure("ThemeFolder.importTheme must fail on protected real folder: \(imported)")
+        }
+        var trashCalled = false
+        let trashed = ThemeFolder.trashTheme(id: "existing", in: themesDir, appSupport: synthBase) { _ in trashCalled = true }
+        if case .failure = trashed {} else {
+            assertionFailure("ThemeFolder.trashTheme must fail on protected real folder")
+        }
+        assert(!trashCalled && fm.fileExists(atPath: existingTheme.path),
+               "ThemeFolder.trashTheme must never invoke trash on protected real folder")
+        let themeFiles = (try? fm.contentsOfDirectory(atPath: synthReal.appending(path: "Themes").path)) ?? []
+        assert(themeFiles == ["existing.json"], "ThemeFolder must write zero files into protected real folder: \(themeFiles)")
+
+        // 2. Wallpaper.copyIn refuses protected real Wallpapers folder.
+        let srcImg = tmp.appending(path: "sample.png")
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
+                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try! rep.representation(using: .png, properties: [:])!.write(to: srcImg)
+        var copyThrew = false
+        do {
+            _ = try Wallpaper.copyIn(srcImg, light: true, into: wallpapersDir, appSupport: synthBase)
+        } catch {
+            copyThrew = true
+        }
+        assert(copyThrew && !fm.fileExists(atPath: synthReal.appending(path: "Wallpapers").path),
+               "Wallpaper.copyIn must refuse protected real folder without creating it")
+
+        // 3. BatterySounds.importFiles refuses protected real Sounds folder.
+        let srcSound = tmp.appending(path: "ping.aiff")
+        try! Data("stub".utf8).write(to: srcSound)
+        let soundRes = BatterySounds.importFiles([srcSound], into: soundsDir, appSupport: synthBase)
+        assert(soundRes.added.isEmpty && soundRes.replaced.isEmpty && soundRes.rejected == ["ping.aiff"]
+            && !fm.fileExists(atPath: synthReal.appending(path: "Sounds").path),
+               "BatterySounds.importFiles must reject all files on protected real folder without creating it: \(soundRes)")
+    }
+
 
     // Requirement 9: About text and amber P menu bar icon clearly distinguish Pulse Preview from Pulse.
     @MainActor static func checkVisualMarks() {
