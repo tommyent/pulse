@@ -3,6 +3,7 @@
 #[cfg(any(windows, test))]
 mod accessibility;
 mod alert;
+mod atlas;
 mod classic;
 mod dock;
 mod palette;
@@ -227,6 +228,7 @@ fn main() -> eframe::Result {
         "Pulse",
         options,
         Box::new(move |cc| {
+            cc.egui_ctx.add_plugin(atlas::FontAtlasOrder::default());
             #[cfg(windows)]
             cc.egui_ctx.add_plugin(accessibility::SecondaryWindows::new(platform::WindowAccessibility));
             let (sender, events) = mpsc::channel();

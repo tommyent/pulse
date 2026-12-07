@@ -307,6 +307,10 @@ fn flat_card_surface(ui: &egui::Ui, palette: Palette, edge: Edge, anchor: Pos2) 
     ui.painter().add(egui::Shape::closed_line(outline, stroke));
 }
 
+pub fn card_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("usage card")
+}
+
 pub fn card(
     ui: &mut egui::Ui,
     reading: ring::Reading<'_>,
@@ -316,7 +320,7 @@ pub fn card(
     dock: crate::dock::Dock,
     #[cfg(windows)] mut dismiss: Option<&mut CardDismiss>,
 ) -> (bool, bool) {
-    let id = egui::ViewportId::from_hash_of("usage card");
+    let id = card_id();
     let rail_scale = ui.ctx().pixels_per_point();
     let available = placement.area_px.size() / rail_scale;
     let palette = Palette::of(dock.look, ui.visuals().dark_mode);
