@@ -4,7 +4,21 @@ use std::{io, process::Command};
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct TitleBarAppearance {
     theme: eframe::egui::SystemTheme,
-    colors: [u32; 2],
+    caption: u32,
+    active_text: u32,
+    inactive_text: u32,
+}
+
+#[cfg(any(windows, test))]
+impl TitleBarAppearance {
+    fn colors(self, active: bool) -> [u32; 2] {
+        [self.caption, if active { self.active_text } else { self.inactive_text }]
+    }
+
+    fn activation_text(self, wparam: usize) -> Option<u32> {
+        let [_, text] = self.colors(wparam != 0);
+        (text != u32::MAX).then_some(text)
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -12,14 +26,21 @@ impl From<crate::dock::Dock> for TitleBarAppearance {
     fn from(dock: crate::dock::Dock) -> Self {
         use eframe::egui::{Color32, SystemTheme, ThemePreference};
         match dock.effective_theme() {
-            ThemePreference::System => Self { theme: SystemTheme::SystemDefault, colors: [u32::MAX; 2] },
+            ThemePreference::System => Self {
+                theme: SystemTheme::SystemDefault,
+                caption: u32::MAX,
+                active_text: u32::MAX,
+                inactive_text: u32::MAX,
+            },
             theme => {
                 let dark = theme == ThemePreference::Dark;
                 let palette = crate::palette::Palette::of(dock.look, dark);
                 let colorref = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
                 Self {
                     theme: if dark { SystemTheme::Dark } else { SystemTheme::Light },
-                    colors: [colorref(palette.surface), colorref(palette.primary)],
+                    caption: colorref(palette.surface),
+                    active_text: colorref(palette.primary),
+                    inactive_text: colorref(palette.inactive_caption_text(dark)),
                 }
             }
         }
@@ -27,18 +48,28 @@ impl From<crate::dock::Dock> for TitleBarAppearance {
 }
 
 #[test]
-fn title_bar_uses_the_app_theme_and_restores_windows_defaults_for_auto() {
+fn title_bar_dims_the_text_only_in_inactive_windows() {
     use crate::dock::{Dock, Look};
     use eframe::egui::{SystemTheme, ThemePreference};
-    for (look, preference, theme, colors) in [
-        (Look::Windows, ThemePreference::Light, SystemTheme::Light, [0xf3f3f3, 0x1a1a1a]),
-        (Look::Windows, ThemePreference::Dark, SystemTheme::Dark, [0x202020, 0xffffff]),
-        (Look::Windows, ThemePreference::System, SystemTheme::SystemDefault, [u32::MAX; 2]),
-        (Look::Classic, ThemePreference::System, SystemTheme::Dark, [0x080606, 0xdadada]),
-        (Look::Classic, ThemePreference::Light, SystemTheme::Dark, [0x080606, 0xdadada]),
+    for (look, preference, theme, caption, active, inactive) in [
+        (Look::Windows, ThemePreference::Light, SystemTheme::Light, 0xf3f3f3, 0x1a1a1a, 0x929292),
+        (Look::Windows, ThemePreference::Dark, SystemTheme::Dark, 0x202020, 0xffffff, 0x797979),
+        (Look::Windows, ThemePreference::System, SystemTheme::SystemDefault, u32::MAX, u32::MAX, u32::MAX),
+        (Look::Classic, ThemePreference::System, SystemTheme::Dark, 0x080606, 0xdadada, 0x6b6a6a),
+        (Look::Classic, ThemePreference::Light, SystemTheme::Dark, 0x080606, 0xdadada, 0x6b6a6a),
+        (Look::Classic, ThemePreference::Dark, SystemTheme::Dark, 0x080606, 0xdadada, 0x6b6a6a),
     ] {
-        let caption = TitleBarAppearance::from(Dock { look, theme: preference, ..Default::default() });
-        assert_eq!((caption.theme, caption.colors), (theme, colors), "{look:?} {preference:?}");
+        let appearance = TitleBarAppearance::from(Dock { look, theme: preference, ..Default::default() });
+        assert_eq!(appearance.theme, theme, "{look:?} {preference:?}");
+        assert_eq!(appearance.colors(true), [caption, active], "{look:?} {preference:?} active COLORREFs");
+        assert_eq!(appearance.colors(false), [caption, inactive], "{look:?} {preference:?} inactive COLORREFs");
+        if theme == SystemTheme::SystemDefault {
+            assert_eq!(appearance.activation_text(0), None);
+            assert_eq!(appearance.activation_text(1), None);
+        } else {
+            assert_eq!(appearance.activation_text(0), Some(inactive));
+            assert_eq!(appearance.activation_text(1), Some(active));
+        }
     }
 }
 

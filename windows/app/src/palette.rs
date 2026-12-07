@@ -100,6 +100,14 @@ impl Palette {
         ctx.all_styles_mut(|style| Self::of(look, style.visuals.dark_mode).apply(&mut style.visuals));
     }
 
+    #[cfg(any(windows, test))]
+    pub fn inactive_caption_text(self, dark: bool) -> Color32 {
+        // Windows blends the inactive button ink at 40% over the caption.
+        let button_ink = if dark { 255 } else { 0 };
+        let blend = |c| ((3 * u16::from(c) + 2 * button_ink + 2) / 5) as u8;
+        Color32::from_rgb(blend(self.surface.r()), blend(self.surface.g()), blend(self.surface.b()))
+    }
+
     pub fn accent(self, provider: ProviderId, pool: usize) -> Color32 {
         self.accents[match (provider, pool) {
             (ProviderId::Claude, _) => 0,

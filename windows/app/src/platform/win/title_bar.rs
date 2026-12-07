@@ -1,4 +1,7 @@
-use super::{DefSubclassProc, DwmSetWindowAttribute, GetWindowSubclass, Hwnd, RemoveWindowSubclass, SetWindowSubclass};
+use super::{
+    DefSubclassProc, DwmSetWindowAttribute, GetForegroundWindow, GetWindowSubclass, Hwnd, RemoveWindowSubclass,
+    SetWindowSubclass,
+};
 use super::{TitleBarAppearance, window_named};
 use crate::dock::Dock;
 use eframe::egui::{Context, ViewportCommand, ViewportId};
@@ -6,6 +9,7 @@ use eframe::egui::{Context, ViewportCommand, ViewportId};
 const WM_SETTINGCHANGE: u32 = 0x001a;
 const WM_SHOWWINDOW: u32 = 0x0018;
 const WM_DPICHANGED: u32 = 0x02e0;
+const WM_NCACTIVATE: u32 = 0x0086;
 const WM_NCDESTROY: u32 = 0x0082;
 const DWMWA_CAPTION_COLOR: u32 = 35;
 const DWMWA_TEXT_COLOR: u32 = 36;
@@ -20,11 +24,16 @@ struct TitleBar {
 impl TitleBar {
     fn apply(&self, hwnd: Hwnd) {
         // Explicit caption and text colors are available on Windows 11. The native theme also controls the buttons.
-        for (attribute, color) in [DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR].into_iter().zip(self.appearance.colors) {
-            unsafe { DwmSetWindowAttribute(hwnd, attribute, (&raw const color).cast(), 4) };
-        }
+        let active = hwnd == unsafe { GetForegroundWindow() };
+        let [caption, text] = self.appearance.colors(active);
+        set_color(hwnd, DWMWA_CAPTION_COLOR, caption);
+        set_color(hwnd, DWMWA_TEXT_COLOR, text);
         self.ctx.send_viewport_cmd_to(self.id, ViewportCommand::SetTheme(self.appearance.theme));
     }
+}
+
+fn set_color(hwnd: Hwnd, attribute: u32, color: u32) {
+    unsafe { DwmSetWindowAttribute(hwnd, attribute, (&raw const color).cast(), 4) };
 }
 
 unsafe extern "system" fn title_bar(hwnd: Hwnd, msg: u32, w: usize, l: isize, id: usize, data: usize) -> isize {
@@ -32,6 +41,13 @@ unsafe extern "system" fn title_bar(hwnd: Hwnd, msg: u32, w: usize, l: isize, id
         unsafe {
             RemoveWindowSubclass(hwnd, title_bar, id);
             drop(Box::from_raw(data as *mut TitleBar));
+        }
+    }
+    if msg == WM_NCACTIVATE {
+        // Set only the text before Windows draws the caption and its buttons for the new state.
+        let appearance = unsafe { (*(data as *const TitleBar)).appearance };
+        if let Some(text) = appearance.activation_text(w) {
+            set_color(hwnd, DWMWA_TEXT_COLOR, text);
         }
     }
     let result = unsafe { DefSubclassProc(hwnd, msg, w, l) };
