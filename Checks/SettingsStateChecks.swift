@@ -515,6 +515,37 @@ enum SettingsStateChecks {
             assert(switchWindow.frame == originalFrame, "changing panes preserves the window frame")
         }
         assert(results.soundImport == "Added Bell. Choose it under Low sound or Critical sound." && results.testPush == "Sent", "results survive pane switches")
+        assert(AppearanceSettings.showsOtherLookLink(mode: .auto), "Edit other look shows in Auto")
+        assert(!AppearanceSettings.showsOtherLookLink(mode: .dark) && !AppearanceSettings.showsOtherLookLink(mode: .light),
+               "Edit other look is hidden in Dark and Light")
+        // Render the real AppearanceSettings view in Auto, Dark and Light and confirm the link button only exists in Auto.
+        func renderedHasOtherLookLink(mode: AppearanceMode) -> Bool {
+            var p = AppState.Persisted()
+            p.themeChoice = ThemeChoice(mode: mode, light: "groove-white", dark: "classic-solid", classic: "classic-solid")
+            let host = NSHostingView(rootView: AppearanceSettings(saved: .constant(p), themes: store)
+                .frame(width: 460, height: 376).background(Color.black).environment(\.colorScheme, .dark))
+            host.frame = NSRect(x: 0, y: 0, width: 460, height: 376)
+            let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: .darkAqua)
+            win.contentView = host
+            for _ in 0 ..< 6 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() }
+            defer { win.close() }
+            let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsHigh) / host.bounds.height
+            // Right side of the "Dark look" heading row (x: 320..445, y: 65..125) holds the blue link only in Auto.
+            var linkPixels = 0
+            for y in Int(65 * scale) ..< Int(125 * scale) {
+                for x in Int(320 * scale) ..< Int(445 * scale) {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if c.blueComponent > 0.6, c.blueComponent - c.redComponent > 0.25 { linkPixels += 1 }
+                }
+            }
+            return linkPixels > 20
+        }
+        assert(renderedHasOtherLookLink(mode: .auto), "Edit other look link renders in Auto")
+        assert(!renderedHasOtherLookLink(mode: .dark), "Edit other look link is absent in Dark")
+        assert(!renderedHasOtherLookLink(mode: .light), "Edit other look link is absent in Light")
         switchWindow.close()
     }
 

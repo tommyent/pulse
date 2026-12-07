@@ -66,6 +66,8 @@ struct AppearanceSettings: View {
     private var name: String { light ? "Light" : "Dark" }
     private var theme: PulseTheme { themes.theme(for: slot, in: saved.themeChoice) }
 
+    static func showsOtherLookLink(mode: AppearanceMode) -> Bool { mode == .auto }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -93,11 +95,13 @@ struct AppearanceSettings: View {
                         Text("Saved for " + name.lowercased() + " mode").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(light ? "Edit dark look" : "Edit light look") {
-                        let other: ColorScheme = light ? .dark : .light
-                        editing = other == active ? nil : other
+                    if Self.showsOtherLookLink(mode: saved.themeChoice.mode) {
+                        Button(light ? "Edit dark look" : "Edit light look") {
+                            let other: ColorScheme = light ? .dark : .light
+                            editing = other == active ? nil : other
+                        }
+                        .buttonStyle(.link)
                     }
-                    .buttonStyle(.link)
                 }
                 LookPreview(theme: theme, slot: slot, saved: saved)
                 VStack(spacing: 0) {
