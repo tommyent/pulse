@@ -948,49 +948,137 @@ enum ThemeChecks {
     }
 
     /// Import… and a dropped file: the same checks as the folder's own files, copied in byte for byte under a free
-    /// name. Export…: one self-contained file that imports again on another Mac as the same theme.
+    /// name; identical bytes reuse the existing import; batch imports report every file in either order; Trash refuses
+    /// built-ins, removes imported files, and keeps saved choices resolvable.
     @MainActor static func checkImportExport() {
         let fm = FileManager.default
-        let folder = folder("import"), elsewhere = self.folder("elsewhere")
-        defer { try? fm.removeItem(at: folder); try? fm.removeItem(at: elsewhere) }
+        let folder = folder("import"), elsewhere = self.folder("elsewhere"), fakeTrash = self.folder("trash")
+        defer { try? fm.removeItem(at: folder); try? fm.removeItem(at: elsewhere); try? fm.removeItem(at: fakeTrash) }
         let store = ThemeStore(folder: folder)
         settle(store, store.writeExamples())
-        var messages: [String] = []
-        func take(_ url: URL) { settle(store, store.importTheme(url) { messages.append($0) }) }
+        var outcomes: [ThemeImportItem] = []
+        func take(_ urls: [URL]) -> [ThemeImportItem] {
+            var got: [ThemeImportItem] = []
+            settle(store, store.importThemes(urls) { got = $0 })
+            outcomes += got
+            return got
+        }
+        func takeOne(_ url: URL) -> ThemeImportItem { take([url])[0] }
+
         // a good file from elsewhere, named oddly: copied byte for byte, listed
         let source = elsewhere.appending(path: "My Ember!.json")
         try! guideExample.write(to: source)
-        take(source)
+        let firstImport = takeOne(source)
         assert(try! Data(contentsOf: folder.appending(path: "my-ember.json")) == guideExample, "copied byte for byte under a tidy name")
-        assert(store.themes.contains { $0.id == "my-ember" && $0.file.name == "Ember" } && messages.last == "Imported Ember as my-ember.json.", messages.description)
+        assert(firstImport.outcome == .added(id: "my-ember", name: "Ember", appearance: .dark, warnings: []), "\(firstImport)")
+        assert(store.themes.contains { $0.id == "my-ember" && $0.file.name == "Ember" })
+
+        // identical bytes imported a second time: leaves one file and returns the existing theme
+        let repeatImport = takeOne(source)
+        assert(repeatImport.outcome == .existing(id: "my-ember", name: "Ember", appearance: .dark, warnings: []),
+               "identical bytes return the existing theme: \(repeatImport)")
+        assert(!fm.fileExists(atPath: folder.appending(path: "my-ember-2.json").path), "identical bytes make no second copy")
+
+        // different bytes with the same filename: both stay, told apart by filename
+        let variant = elsewhere.appending(path: "My Ember!.json")
+        let variantData = Data(String(decoding: guideExample, as: UTF8.self).replacingOccurrences(of: "#1A1412", with: "#181210").utf8)
+        try! variantData.write(to: variant)
+        let variantImport = takeOne(variant)
+        assert(variantImport.outcome == .added(id: "my-ember-2", name: "Ember", appearance: .dark, warnings: []), "\(variantImport)")
+        assert(fm.fileExists(atPath: folder.appending(path: "my-ember-2.json").path), "different bytes with same name get a second file")
+        // duplicate names show filename and distinct accessibility labels
+        let darkChoices = store.choices(for: .dark)
+        let ember1 = darkChoices.first { $0.id == "my-ember" }!
+        let ember2 = darkChoices.first { $0.id == "my-ember-2" }!
+        assert(ThemeBrowser.showsFilename(for: ember1, in: darkChoices) && ThemeBrowser.showsFilename(for: ember2, in: darkChoices),
+               "duplicate names show their filenames")
+        let ax1 = ThemeBrowser.rowAccessibilityLabel(for: ember1, in: darkChoices, current: "classic-solid", hasWarning: false)
+        let ax2 = ThemeBrowser.rowAccessibilityLabel(for: ember2, in: darkChoices, current: "classic-solid", hasWarning: false)
+        assert(ax1 != ax2 && ax1.contains("my-ember.json") && ax2.contains("my-ember-2.json"), "duplicate rows have distinct AX titles: \(ax1) vs \(ax2)")
+
+        // warning file: reports warnings and plain-language summary
         let dim = elsewhere.appending(path: "dim.json")
         try! edited(.groove, "ink.secondary", "#45484F").write(to: dim)
-        take(dim)
-        assert(messages.last?.contains("Imported Groove as dim.json.") == true && messages.last?.contains("hard to read") == true, messages.description)
-        // the same name again, and a built-in's name: a free name, never a replacement
-        take(source)
-        assert(fm.fileExists(atPath: folder.appending(path: "my-ember-2.json").path))
+        let dimImport = takeOne(dim)
+        if case .added(let id, let name, _, let warns) = dimImport.outcome {
+            assert(id == "dim" && name == "Groove" && !warns.isEmpty, "dim warns: \(dimImport)")
+        } else { fatalError("expected dim to import with warnings: \(dimImport)") }
+        assert(ThemeWarningSummary.headline(for: "- accents.codex #111111 on surface #202020: 1.50:1\n- accents.antigravity #111111 on surface #202020: 1.50:1") == "Two ring colours may be hard to see")
+        assert(ThemeWarningSummary.headline(for: "- accents.codex #111111 on surface #202020: 1.50:1") == "One ring colour may be hard to see")
+        assert(ThemeWarningSummary.headline(for: "- ink.secondary #45484F on groove.slab #202226: 1.80:1") == "Some text may be hard to read")
+
+        // a built-in's filename with custom bytes: free name, never replaces the built-in
         let named = elsewhere.appending(path: "groove.json")
-        try! guideExample.write(to: named)
-        take(named)
+        let customGroove = Data(String(decoding: guideExample, as: UTF8.self).replacingOccurrences(of: "\"Ember\"", with: "\"Custom Groove\"").utf8)
+        try! customGroove.write(to: named)
+        let namedImport = takeOne(named)
+        assert(namedImport.themeID == "groove-2", "built-in filename gets -2: \(namedImport)")
         assert(try! Data(contentsOf: folder.appending(path: "groove.json")) == ThemeStore.file(.groove), "a built-in's file is never replaced")
         assert(fm.fileExists(atPath: folder.appending(path: "groove-2.json").path))
-        // refused: a bad value, a newer format, a link, an oversized file; nothing is copied
-        let before = Set(try! fm.contentsOfDirectory(atPath: folder.path))
+
+        // batch of a broken file and a good one: reports both in either order
         let bad = elsewhere.appending(path: "bad.json"), newer = elsewhere.appending(path: "newer.json")
         try! edited(.groove, "accents.codex", "#4E6FC").write(to: bad)
         try! edited(.groove, "format", 7).write(to: newer)
+        let good1 = elsewhere.appending(path: "batch-one.json"), good2 = elsewhere.appending(path: "batch-two.json")
+        try! Data(String(decoding: guideExample, as: UTF8.self).replacingOccurrences(of: "\"Ember\"", with: "\"Batch One\"").utf8).write(to: good1)
+        try! Data(String(decoding: guideExample, as: UTF8.self).replacingOccurrences(of: "\"Ember\"", with: "\"Batch Two\"").utf8).write(to: good2)
+        let badFirst = ThemeImportBatch(items: take([bad, good1]))
+        assert(badFirst.items.count == 2 && badFirst.added.count == 1 && badFirst.failed.count == 1, "bad-then-good reports both: \(badFirst)")
+        assert(badFirst.batchHeadline == "1 theme added · 1 file couldn't be imported", "headline: \(String(describing: badFirst.batchHeadline))")
+        assert(badFirst.preferredThemeID(for: .dark) == "batch-one", "selects the added theme: \(String(describing: badFirst.preferredThemeID(for: .dark)))")
+        let goodFirst = ThemeImportBatch(items: take([good2, bad]))
+        assert(goodFirst.items.count == 2 && goodFirst.added.count == 1 && goodFirst.failed.count == 1, "good-then-bad reports both: \(goodFirst)")
+        assert(goodFirst.batchHeadline == "1 theme added · 1 file couldn't be imported", "headline: \(String(describing: goodFirst.batchHeadline))")
+        assert(goodFirst.preferredThemeID(for: .dark) == "batch-two", "selects the added theme: \(String(describing: goodFirst.preferredThemeID(for: .dark)))")
+
+        // refused: a bad value, a newer format, a link, an oversized file; nothing is copied
+        let before = Set(try! fm.contentsOfDirectory(atPath: folder.path))
         let link = elsewhere.appending(path: "link.json"), huge = elsewhere.appending(path: "huge.json")
         try! fm.createSymbolicLink(at: link, withDestinationURL: source)
         var big = guideExample
         big.append(Data(repeating: 0x20, count: ThemeStore.maxFileBytes))
         try! big.write(to: huge)
-        for url in [bad, newer, link, huge] { take(url) }
+        let refusals = take([bad, newer, link, huge])
         assert(Set(try! fm.contentsOfDirectory(atPath: folder.path)) == before, "nothing refused is copied")
-        let refusals = messages.suffix(4)
-        assert(refusals.allSatisfy { $0.contains("wasn't imported") }, refusals.description)
-        assert(refusals.contains { $0.contains("accents.codex") } && refusals.contains { $0.contains("made for a newer Pulse") }
-               && refusals.contains { $0.contains("a link") } && refusals.contains { $0.contains("64 KB") }, refusals.description)
+        assert(refusals.allSatisfy { $0.failureReason != nil }, "\(refusals)")
+        let reasons = refusals.compactMap(\.failureReason)
+        assert(reasons.contains { $0.contains("accents.codex") } && reasons.contains { $0.contains("made for a newer Pulse") }
+               && reasons.contains { $0.contains("a link") } && reasons.contains { $0.contains("64 KB") }, "\(reasons)")
+
+        // Move to Trash: refuses built-ins, moves imported file into injected trash, and keeps active choice resolvable
+        let moveToScratchTrash: @Sendable (URL) throws -> Void = { url in
+            try FileManager.default.moveItem(at: url, to: fakeTrash.appending(path: url.lastPathComponent))
+        }
+        var builtInResult: Result<Void, ThemeStore.Problem>?
+        settle(store, store.trashTheme(id: "flat", trash: moveToScratchTrash) { builtInResult = $0 })
+        if case .failure = builtInResult {} else { fatalError("Move to Trash must refuse a built-in: \(String(describing: builtInResult))") }
+        assert(fm.fileExists(atPath: folder.appending(path: "flat.json").path), "built-in file stays untouched")
+        assert(!fm.fileExists(atPath: fakeTrash.appending(path: "flat.json").path), "built-in never trashed")
+
+        var activeChoice = ThemeChoice(mode: .dark, light: "groove-white", dark: "my-ember", classic: "classic-solid")
+        let replacement = store.replacementAfterRemoving("my-ember", in: activeChoice)
+        assert(replacement.id == "classic-solid" && replacement.file.name == "Gloss", "replacement is the fallback theme: \(replacement.id)")
+        activeChoice.replaceRemovedTheme("my-ember", with: replacement.id)
+        var removeResult: Result<Void, ThemeStore.Problem>?
+        settle(store, store.trashTheme(id: "my-ember", trash: moveToScratchTrash) { removeResult = $0 })
+        if case .success = removeResult {} else { fatalError("Move to Trash removes imported theme: \(String(describing: removeResult))") }
+        assert(!fm.fileExists(atPath: folder.appending(path: "my-ember.json").path), "removed from Themes folder")
+        assert(fm.fileExists(atPath: fakeTrash.appending(path: "my-ember.json").path), "moved to injected Trash folder")
+        assert(!store.themes.contains { $0.id == "my-ember" }, "unlisted after removal")
+        assert(store.theme(for: .dark, in: activeChoice).id == "classic-solid", "saved choice still resolves to replacement")
+        // even without updating the choice, a removed id still resolves cleanly via fallback
+        let dangling = ThemeChoice(mode: .dark, light: "groove-white", dark: "my-ember", classic: "classic-solid")
+        assert(store.theme(for: .dark, in: dangling).id == "classic-solid", "dangling id resolves to fallback")
+        // ThemeBrowser fits within Settings' smallest window (651 x 376 pt) even with warning or batch feedback
+        let browserState = AppState.Persisted()
+        let normalBrowser = NSHostingController(rootView: ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store))
+        let normalSize = normalBrowser.sizeThatFits(in: CGSize(width: 618, height: 0))
+        assert(normalSize.width <= 651 && normalSize.height <= SettingsPane.minHeight, "ThemeBrowser fits min Settings window: \(normalSize)")
+        let batchBrowser = NSHostingController(rootView: ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store, initialImport: badFirst, initialSelection: "dim", initialWarningExpanded: true))
+        let batchSize = batchBrowser.sizeThatFits(in: CGSize(width: 618, height: 0))
+        assert(batchSize.width <= 651 && batchSize.height <= SettingsPane.minHeight, "ThemeBrowser with warning + batch fits min Settings window: \(batchSize)")
+
         // exported metadata comes back exactly (Sol's round 3 review: brackets inside strings were reformatted, and a
         // 299-character description grew past 300 and was refused): export, import, export again, byte for byte
         var meta = PulseThemeFile.groove
@@ -1001,7 +1089,7 @@ enum ThemeChecks {
         try! once.write(to: metaFile)
         guard case .success(let back) = ThemeStore.decode(once) else { fatalError("an exported theme with bracketed metadata imports: \(refusal(once, "meta"))") }
         assert(back.author == meta.author && back.description == meta.description && back == meta, "metadata survives export: \(String(describing: back.author))")
-        take(metaFile)
+        _ = takeOne(metaFile)
         let copied = try! Data(contentsOf: folder.appending(path: "meta.json"))
         assert(copied == once && ThemeStore.file(back) == once, "export, import and export again are byte-equal")
         // exported: one file holding the whole theme; on another Mac (another folder) it imports as the same theme
@@ -1009,9 +1097,10 @@ enum ThemeChecks {
         try! ThemeStore.file(.grooveWhite).write(to: exported)
         let other = self.folder("other-mac")
         defer { try? fm.removeItem(at: other) }
-        guard case .success(let added) = ThemeFolder.importTheme(exported, into: other) else { fatalError("an exported theme imports") }
-        guard case .success(let file) = ThemeFolder.load(other.appending(path: "\(added.id).json")) else { fatalError("and loads") }
-        assert(file == .grooveWhite && added.name == "Groove White", "the exported file is the whole theme")
+        let otherImport = ThemeFolder.importTheme(exported, into: other)
+        guard case .added(let addedID, let addedName, _, _) = otherImport.outcome else { fatalError("an exported theme imports: \(otherImport)") }
+        guard case .success(let file) = ThemeFolder.load(other.appending(path: "\(addedID).json")) else { fatalError("and loads") }
+        assert(file == .grooveWhite && addedName == "Groove White", "the exported file is the whole theme")
     }
 
     /// A theme's appearance changed while it's in use: the drawn theme comes from the new list each time, and the

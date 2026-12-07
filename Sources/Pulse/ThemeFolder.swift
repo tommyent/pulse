@@ -208,41 +208,75 @@ enum ThemeFolder {
         }
     }
 
-    // MARK: importing
+    // MARK: importing & removing
 
     /// A theme file from anywhere, read and checked exactly as the folder's own files are, then copied into the folder,
     /// byte for byte, under a name of its own: the source's name in lower case, letters, digits and dashes only, with
-    /// "-2", "-3"… if that name is taken or is a built-in's. Never replaces a file.
-    static func importTheme(_ source: URL, into folder: URL) -> Result<(id: String, name: String, hardToRead: Bool), ThemeStore.Problem> {
+    /// "-2", "-3"… if that name is taken or is a built-in's. Never replaces a file. If an imported file with identical
+    /// bytes is already in the folder, returns that existing theme without making a second copy.
+    static func importTheme(_ source: URL, into folder: URL) -> ThemeImportItem {
+        let fileName = source.lastPathComponent
         let data: Data
         switch read(source, limit: ThemeStore.maxFileBytes) {
         case .data(let d): data = d
-        case .tooBig: return .failure(.init(text: "- the file is over \(ThemeStore.maxFileBytes / 1024) KB; a theme file is at most \(ThemeStore.maxFileBytes / 1024) KB"))
-        case .missing: return .failure(.init(text: "- the file isn't there"))
-        case .notRegular(let what): return .failure(.init(text: "- it's \(what); a theme is a regular file"))
-        case .unreadable(let why): return .failure(.init(text: "- the file can't be read: \(why)"))
+        case .tooBig: return ThemeImportItem(fileName: fileName, outcome: .failed(reason: "- the file is over \(ThemeStore.maxFileBytes / 1024) KB; a theme file is at most \(ThemeStore.maxFileBytes / 1024) KB"))
+        case .missing: return ThemeImportItem(fileName: fileName, outcome: .failed(reason: "- the file isn't there"))
+        case .notRegular(let what): return ThemeImportItem(fileName: fileName, outcome: .failed(reason: "- it's \(what); a theme is a regular file"))
+        case .unreadable(let why): return ThemeImportItem(fileName: fileName, outcome: .failed(reason: "- the file can't be read: \(why)"))
         }
         let file: PulseThemeFile
         switch ThemeStore.decode(data) {
         case .success(let f): file = f
-        case .failure(let problem): return .failure(problem)
+        case .failure(let problem): return ThemeImportItem(fileName: fileName, outcome: .failed(reason: problem.text))
+        }
+        let reserved = Set(PulseThemeFile.builtIn.map(\.id))
+        let warnings = file.warnings()
+        let existingFiles = names(folder).names.filter { $0.hasSuffix(".json") }.sorted()
+        for existingName in existingFiles {
+            let id = String(existingName.dropLast(5))
+            guard !reserved.contains(id) else { continue }
+            let url = folder.appending(path: existingName)
+            if read(url, limit: data.count) == .data(data) {
+                return ThemeImportItem(fileName: fileName, outcome: .existing(id: id, name: file.name, appearance: file.appearance, warnings: warnings))
+            }
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stem = source.deletingPathExtension().lastPathComponent.lowercased()
             .map { $0.isLetter && $0.isASCII || $0.isNumber && $0.isASCII ? String($0) : "-" }.joined()
             .split(separator: "-").joined(separator: "-").prefix(40)
         let base = stem.isEmpty ? "theme" : String(stem)
-        let reserved = Set(PulseThemeFile.builtIn.map(\.id))
         for n in 1 ... 100 {
             let id = n == 1 ? base : "\(base)-\(n)"
             guard !reserved.contains(id), kind(folder.appending(path: "\(id).json")) == nil else { continue }
             do {
                 try data.write(to: folder.appending(path: "\(id).json"), options: .withoutOverwriting)
-                return .success((id, file.name, ThemeStore.warnings(file) != nil))
+                return ThemeImportItem(fileName: fileName, outcome: .added(id: id, name: file.name, appearance: file.appearance, warnings: warnings))
             } catch {
-                return .failure(.init(text: "- it couldn't be copied into the Themes folder: \(error.localizedDescription)"))
+                return ThemeImportItem(fileName: fileName, outcome: .failed(reason: "- it couldn't be copied into the Themes folder: \(error.localizedDescription)"))
             }
         }
-        return .failure(.init(text: "- there's no free name for it in the Themes folder"))
+        return ThemeImportItem(fileName: fileName, outcome: .failed(reason: "- there's no free name for it in the Themes folder"))
+    }
+
+    /// Moves an imported theme file to Trash. Refuses built-in themes and leaves anything else untouched.
+    static func trashTheme(id: String, in folder: URL, trash: (URL) throws -> Void) -> Result<Void, ThemeStore.Problem> {
+        guard !PulseThemeFile.builtIn.contains(where: { $0.id == id }) else {
+            return .failure(.init(text: "Built-in themes can't be removed."))
+        }
+        guard !id.isEmpty, !id.contains("/"), id != ".", id != ".." else {
+            return .failure(.init(text: "That theme file can't be removed."))
+        }
+        let url = folder.appending(path: "\(id).json")
+        guard kind(url) != nil else {
+            return .failure(.init(text: "\(id).json isn't in the Themes folder."))
+        }
+        do {
+            try trash(url)
+        } catch {
+            return .failure(.init(text: error.localizedDescription))
+        }
+        let diagnostic = folder.appending(path: "\(id).error")
+        if isOurError(diagnostic) { try? FileManager.default.removeItem(at: diagnostic) }
+        return .success(())
     }
 }

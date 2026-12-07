@@ -506,7 +506,7 @@ enum SettingsStateChecks {
         switchWindow.contentView = switcher
         func spin() { for _ in 0 ..< 6 { RunLoop.main.run(until: Date().addingTimeInterval(0.03)); switcher.layoutSubtreeIfNeeded() } }
         spin()
-        results.themeImport = "Imported Ember as ember.json."
+        results.soundImport = "Added Bell. Choose it under Low sound or Critical sound."
         results.testPush = "Sent"
         let originalFrame = switchWindow.frame
         for pane in [SettingsPane.agents, .battery, .appearance, .agents, .appearance] {
@@ -514,7 +514,7 @@ enum SettingsStateChecks {
             spin()
             assert(switchWindow.frame == originalFrame, "changing panes preserves the window frame")
         }
-        assert(results.themeImport == "Imported Ember as ember.json." && results.testPush == "Sent", "results survive pane switches")
+        assert(results.soundImport == "Added Bell. Choose it under Low sound or Critical sound." && results.testPush == "Sent", "results survive pane switches")
         switchWindow.close()
     }
 

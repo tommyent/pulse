@@ -1484,11 +1484,10 @@ private struct SettingsWindowReader: NSViewRepresentable {
     func updateNSView(_ view: Reader, context: Context) {}
 }
 
-/// What Settings just did that people come back to read (a theme or sound import, a test push): kept here rather than
+/// What Settings just did that people come back to read (a sound import, a test push): kept here rather than
 /// in a pane, since a pane is built afresh each time it's chosen in the sidebar.
 @MainActor final class SettingsResults: ObservableObject {
     static let shared = SettingsResults()
-    @Published var themeImport: String?
     @Published var soundImport = ""
     @Published var testPush = ""
 }

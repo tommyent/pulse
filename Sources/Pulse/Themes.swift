@@ -20,6 +20,136 @@ struct ThemeChoice: Equatable {
     var light = "classic-solid"
     var dark = "classic-solid"
     var classic = "classic-solid"
+
+    /// Replaces a removed theme id in whichever slot(s) used it, keeping every slot resolvable.
+    mutating func replaceRemovedTheme(_ id: String, with replacementID: String) {
+        if light == id { light = replacementID }
+        if dark == id { dark = replacementID }
+    }
+}
+
+/// The outcome of importing one theme file into Pulse's Themes folder.
+struct ThemeImportItem: Equatable, Sendable, Identifiable {
+    enum Outcome: Equatable, Sendable {
+        case added(id: String, name: String, appearance: ThemeSlot, warnings: [String])
+        case existing(id: String, name: String, appearance: ThemeSlot, warnings: [String])
+        case failed(reason: String)
+    }
+
+    let id = UUID()
+    let fileName: String
+    let outcome: Outcome
+
+    init(fileName: String, outcome: Outcome) {
+        self.fileName = fileName
+        self.outcome = outcome
+    }
+
+    var themeID: String? {
+        switch outcome {
+        case .added(let id, _, _, _), .existing(let id, _, _, _): id
+        case .failed: nil
+        }
+    }
+
+    var themeName: String? {
+        switch outcome {
+        case .added(_, let name, _, _), .existing(_, let name, _, _): name
+        case .failed: nil
+        }
+    }
+
+    var appearance: ThemeSlot? {
+        switch outcome {
+        case .added(_, _, let slot, _), .existing(_, _, let slot, _): slot
+        case .failed: nil
+        }
+    }
+
+    var isAdded: Bool {
+        if case .added = outcome { return true }
+        return false
+    }
+
+    var isExisting: Bool {
+        if case .existing = outcome { return true }
+        return false
+    }
+
+    var failureReason: String? {
+        if case .failed(let reason) = outcome { return reason }
+        return nil
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.fileName == rhs.fileName && lhs.outcome == rhs.outcome
+    }
+}
+
+/// Batch summary and target selection for one or more imported theme files.
+struct ThemeImportBatch: Equatable, Sendable {
+    let items: [ThemeImportItem]
+
+    var added: [ThemeImportItem] { items.filter(\.isAdded) }
+    var existing: [ThemeImportItem] { items.filter(\.isExisting) }
+    var failed: [ThemeImportItem] { items.filter { $0.failureReason != nil } }
+
+    /// Headline for multi-file batches, e.g. "1 theme added · 1 file couldn't be imported".
+    var batchHeadline: String? {
+        guard items.count > 1 else { return nil }
+        var parts: [String] = []
+        if !added.isEmpty { parts.append("\(added.count) \(added.count == 1 ? "theme" : "themes") added") }
+        if !existing.isEmpty { parts.append("\(existing.count) already imported") }
+        if !failed.isEmpty { parts.append("\(failed.count) \(failed.count == 1 ? "file" : "files") couldn't be imported") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// One clear theme to select and preview after the import (prefers a newly added theme that fits `slot`).
+    func preferredThemeID(for slot: ColorScheme) -> String? {
+        if let match = added.first(where: { $0.appearance?.fits(slot) == true })?.themeID { return match }
+        if let match = existing.first(where: { $0.appearance?.fits(slot) == true })?.themeID { return match }
+        if let match = added.first?.themeID { return match }
+        return existing.first?.themeID
+    }
+}
+
+/// Plain-language summary for a theme's contrast warnings, with exact lines kept for disclosure.
+enum ThemeWarningSummary {
+    static func lines(for text: String) -> [String] {
+        text.split(separator: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "- ")) }.filter { !$0.isEmpty }
+    }
+
+    static func headline(for text: String) -> String {
+        let entries = lines(for: text)
+        var accentNames: Set<String> = []
+        var hasText = false
+        var hasHub = false
+        var hasTranslucent = false
+        for line in entries {
+            if line.contains(": translucent") {
+                hasTranslucent = true
+            } else if line.hasPrefix("accents.") {
+                let name = String(line.dropFirst("accents.".count).prefix { $0 != " " && $0 != ":" })
+                if !name.isEmpty { accentNames.insert(name) }
+            } else if line.hasPrefix("groove.onFace") {
+                hasHub = true
+            } else {
+                hasText = true
+            }
+        }
+        let kinds = [(!accentNames.isEmpty), hasText, hasHub, hasTranslucent].filter { $0 }.count
+        if kinds > 1 { return "Some text and colours may be hard to read" }
+        if !accentNames.isEmpty {
+            switch accentNames.count {
+            case 1: return "One ring colour may be hard to see"
+            case 2: return "Two ring colours may be hard to see"
+            default: return "\(accentNames.count) ring colours may be hard to see"
+            }
+        }
+        if hasHub { return "Some hub marks may be hard to see" }
+        if hasTranslucent { return "Some translucent colours may be hard to read" }
+        return "Some text may be hard to read"
+    }
 }
 
 extension PulseThemeFile {
@@ -129,41 +259,53 @@ extension PulseThemeFile {
     /// Writes the examples and the guide in the background (`ThemeFolder.writeExamples`). Returns the job's number:
     /// `finished` reaches it once done.
     @discardableResult func writeExamples() -> Int {
-        run { folder, cache in cache.kept = ThemeFolder.writeExamples(folder); return nil }
+        run { folder, cache in cache.kept = ThemeFolder.writeExamples(folder); return (nil, ()) }
     }
 
     /// Reads every theme file again in the background; what changed is published on the main actor, nothing else.
     @discardableResult func reload() -> Int {
-        run { folder, cache in ThemeFolder.scan(folder, cache: cache) }
+        run { folder, cache in (ThemeFolder.scan(folder, cache: cache), ()) }
     }
 
-    /// A theme file from anywhere (Settings' Import…, or one dropped on Settings), checked as the folder's own are and
-    /// copied in under a free name, then the folder read again. `done` gets what to tell the person, on the main actor.
-    @discardableResult func importTheme(_ source: URL, done: @escaping @MainActor (String) -> Void = { _ in }) -> Int {
-        let number = run { folder, cache in
-            let result = ThemeFolder.importTheme(source, into: folder)
-            let message: String
-            switch result {
-            case .success(let added):
-                message = "Imported \(added.name) as \(added.id).json." + (added.hardToRead ? " Some of its text or colours are hard to read; Settings says which." : "")
-            case .failure(let problem): message = "\(source.lastPathComponent) wasn't imported:\n\(problem.text)"
-            }
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(message) } }
-            return ThemeFolder.scan(folder, cache: cache)
-        }
-        return number
+    /// Imports one or more theme files in one pass, rescans and publishes the new list, then calls `done` on the main
+    /// actor with each file's outcome.
+    @discardableResult func importThemes(_ sources: [URL], done: @escaping @MainActor ([ThemeImportItem]) -> Void = { _ in }) -> Int {
+        run({ folder, cache in
+            let items = sources.map { ThemeFolder.importTheme($0, into: folder) }
+            return (ThemeFolder.scan(folder, cache: cache), items)
+        }, after: done)
     }
 
-    private func run(_ job: @escaping @Sendable (URL, ThemeFolder.Cache) -> ThemeFolder.Scan?) -> Int {
+    /// Moves an imported theme file to Trash, rescans and publishes the updated list, then calls `done`.
+    @discardableResult func trashTheme(id: String,
+                                       trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+                                       done: @escaping @MainActor (Result<Void, Problem>) -> Void = { _ in }) -> Int {
+        run({ folder, cache in
+            let result = ThemeFolder.trashTheme(id: id, in: folder, trash: trash)
+            return (ThemeFolder.scan(folder, cache: cache), result)
+        }, after: done)
+    }
+
+    /// The built-in theme that takes over if `id` is removed while in use.
+    func replacementAfterRemoving(_ id: String, in choice: ThemeChoice) -> PulseTheme {
+        themes.first { $0.id == choice.classic && $0.id != id } ?? themes.first { $0.id == "classic-solid" }!
+    }
+
+    private func run<T: Sendable>(_ job: @escaping @Sendable (URL, ThemeFolder.Cache) -> (ThemeFolder.Scan?, T),
+                                  after: @escaping @MainActor (T) -> Void = { _ in }) -> Int {
         asked += 1
         let number = asked, folder = folder, cache = cache
         io.async { [weak self] in
-            let scan = job(folder, cache)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.publish(scan, number) } }
+            let (scan, value) = job(folder, cache)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.publish(scan, number)
+                    after(value)
+                }
+            }
         }
         return number
     }
-
     private func publish(_ scan: ThemeFolder.Scan?, _ number: Int) {
         if let scan {
             let all = PulseThemeFile.builtIn.map { PulseTheme(id: $0.id, file: $0.file, builtIn: true) } + scan.found
@@ -499,7 +641,7 @@ extension PulseSkin {
         }
         // the agents ring's "+3", on its own disc; left out, the two are Pulse's light grey on the face lifted 9% toward
         // white (blended here in sRGB, close to the perceptual mix that draws it)
-        let disc = g.bubble ?? (g.face.alpha == 1 ? (try! SkinColor("#FFFFFF")).over(g.face, opacity: 0.09) : g.face)
+        let disc = g.bubble ?? (g.face.alpha == 1 ? SkinColor("#FFFFFF").over(g.face, opacity: 0.09) : g.face)
         floor(g.bubbleInk == nil ? "groove.bubbleInk (left out: light grey)" : "groove.bubbleInk", g.bubbleInk ?? "srgb:0.87,0.87,0.87",
               on: g.bubble == nil ? "groove.bubble (left out: the face lifted)" : "groove.bubble", disc, 4.5, "text")
 

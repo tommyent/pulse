@@ -50,10 +50,9 @@ struct AppearanceSettings: View {
     var railSize: () -> CGSize = { .zero }
     @Environment(\.colorScheme) private var windowScheme
     @State private var crop: CropSelection?
-    @ObservedObject private var results = SettingsResults.shared
     @State private var editing: ColorScheme?
     @State private var browsesThemes = false
-    @State private var managesThemes = false
+    @State private var pendingImport: ThemeImportBatch?
     @State private var pictureError: String?
     @State private var isDropTarget = false
 
@@ -105,18 +104,13 @@ struct AppearanceSettings: View {
                     HStack {
                         Text("Theme")
                         Spacer()
-                        Button {
+                        Button("\(theme.file.name) · Browse and Import…") {
+                            pendingImport = nil
                             browsesThemes = true
-                        } label: {
-                            HStack(spacing: 6) {
-                                Circle().fill(theme.file.look.accent(.codex)).frame(width: 10, height: 10)
-                                Text(theme.file.name)
-                                Image(systemName: "chevron.right").font(.caption2)
-                            }
                         }
-                        .accessibilityLabel("Preview " + name.lowercased() + " themes")
+                        .accessibilityLabel("Choose or import \(name.lowercased()) themes")
                         .accessibilityValue(theme.file.name)
-                        .help("Browse and preview themes")
+                        .help("Browse, import and remove themes")
                     }
                     .padding(.vertical, 10)
                     Divider()
@@ -150,39 +144,28 @@ struct AppearanceSettings: View {
                 .padding(.horizontal, 14)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
                 if let pictureError { Text(pictureError).foregroundStyle(.red) }
-                HStack {
-                    Button("Manage Themes…") { managesThemes = true }
-                    Spacer()
-                }
-                if let message = results.themeImport { Text(message).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
-                if !themes.problems.isEmpty || !themes.warnings.isEmpty || themes.notice != nil {
-                    Label("Some themes need attention in Manage Themes.", systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
         }
         .overlay { if isDropTarget { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
         .dropDestination(for: URL.self) { urls, _ in
-            for url in urls { themes.importTheme(url) { results.themeImport = $0 } }
-            return !urls.isEmpty
+            guard !urls.isEmpty else { return false }
+            themes.importThemes(urls) { items in
+                pendingImport = ThemeImportBatch(items: items)
+                browsesThemes = true
+            }
+            return true
         } isTargeted: { isDropTarget = $0 }
-        .sheet(isPresented: $browsesThemes) {
-            ThemeBrowser(slot: slot, current: theme.id, saved: saved, themes: themes, apply: selectTheme)
+        .sheet(isPresented: $browsesThemes, onDismiss: { pendingImport = nil }) {
+            ThemeBrowser(slot: slot, saved: $saved, themes: themes, initialImport: pendingImport)
         }
-        .sheet(isPresented: $managesThemes) { ThemeManagement(choice: saved.themeChoice, themes: themes) }
         .sheet(item: $crop) { selection in
             WallpaperCropEditor(selection: selection) { saved.setRailCrop($0, light: selection.setting.light) }
         }
         .onChange(of: saved.themeChoice.mode) { editing = nil }
         .onChange(of: active) { editing = nil }
         .onChange(of: slot) { pictureError = nil; browsesThemes = false }
-    }
-
-    private func selectTheme(_ id: String) {
-        if light { saved.themeChoice.light = id } else { saved.themeChoice.dark = id }
-        if ThemeStore.classicIDs.contains(id) { saved.themeChoice.classic = id }
     }
 
     private func wallpaperRow(_ setting: GlassSetting) -> some View {
@@ -246,65 +229,526 @@ struct AppearanceSettings: View {
     }
 }
 
-private struct ThemeBrowser: View {
+struct ThemeTrash: Sendable {
+    let move: @Sendable (URL) throws -> Void
+    static let system = ThemeTrash { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+}
+
+struct ThemeBrowser: View {
     let slot: ColorScheme
-    let current: String
-    let saved: AppState.Persisted
+    @Binding var saved: AppState.Persisted
     @ObservedObject var themes: ThemeStore
-    let apply: (String) -> Void
+    let trash: ThemeTrash
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selection = ""
+    @Environment(\.pulseSkin) private var skin
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var selection: String
+    @State private var importBatch: ThemeImportBatch?
+    @State private var actionMessage: String?
+    @State private var warningExpanded: Bool
+    @State private var showsCreate = false
+    @State private var pendingRemoval: PulseTheme?
+    @State private var isDropTarget = false
+    @FocusState private var listFocused: Bool
+
+    init(slot: ColorScheme, saved: Binding<AppState.Persisted>, themes: ThemeStore,
+         initialImport: ThemeImportBatch? = nil, initialSelection: String? = nil,
+         initialWarningExpanded: Bool = false, initialRemovalTarget: PulseTheme? = nil,
+         trash: ThemeTrash = .system) {
+        self.slot = slot
+        self._saved = saved
+        self.themes = themes
+        self.trash = trash
+        let preferred = initialSelection
+            ?? initialImport?.preferredThemeID(for: slot)
+            ?? themes.theme(for: slot, in: saved.wrappedValue.themeChoice).id
+        _selection = State(initialValue: preferred)
+        _importBatch = State(initialValue: initialImport)
+        _warningExpanded = State(initialValue: initialWarningExpanded)
+        _pendingRemoval = State(initialValue: initialRemovalTarget)
+    }
+
+    static func showsFilename(for item: PulseTheme, in choices: [PulseTheme]) -> Bool {
+        !item.builtIn && choices.filter { $0.file.name == item.file.name }.count > 1
+    }
+
+    static func rowAccessibilityLabel(for item: PulseTheme, in choices: [PulseTheme], current: String, hasWarning: Bool) -> String {
+        let duplicate = choices.filter { $0.file.name == item.file.name }.count > 1
+        var parts = [item.file.name]
+        if duplicate {
+            parts.append(item.builtIn ? "built into Pulse" : "\(item.id).json")
+        }
+        if !item.builtIn { parts.append("imported") }
+        if item.id == current { parts.append("in use") }
+        if hasWarning { parts.append("contrast warning") }
+        return parts.joined(separator: ", ")
+    }
+
+    static func otherLookExplanation(theme: PulseTheme, mode: AppearanceMode) -> String {
+        let targetName = theme.file.appearance == .light ? "Light" : "Dark"
+        let when = mode == .auto
+            ? "It will show whenever macOS uses \(targetName) appearance."
+            : "It will show if you switch Mode to \(targetName) or Auto."
+        return "\(theme.file.name) is for \(targetName) look only. \(when)"
+    }
 
     var body: some View {
         let choices = themes.choices(for: slot)
+        let imported = choices.filter { !$0.builtIn }
+        let builtIn = choices.filter(\.builtIn)
+        let ordered = imported + builtIn
+        let current = themes.theme(for: slot, in: saved.themeChoice).id
         let candidate = choices.first { $0.id == selection }
-        VStack(alignment: .leading, spacing: 14) {
-            Text(slot == .light ? "Preview light themes" : "Preview dark themes").font(.title2.bold())
-            HStack(spacing: 12) {
+            ?? themes.themes.first { $0.id == selection }
+            ?? themes.theme(for: slot, in: saved.themeChoice)
+        let fitsSlot = candidate.file.appearance.fits(slot)
+        let targetSlot: ColorScheme = fitsSlot ? slot : (candidate.file.appearance == .light ? .light : .dark)
+        let targetLookName = targetSlot == .light ? "Light" : "Dark"
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(slot == .light ? "Themes for Light look" : "Themes for Dark look").font(.title2.bold())
+                Spacer()
+                Button("Import…", action: importPanel)
+                    .accessibilityLabel("Import theme files")
+                Menu("More") {
+                    Button("Export \(candidate.file.name)…") { export(candidate) }
+                    if !candidate.builtIn {
+                        Button("Show \(candidate.id).json in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([themes.folder.appending(path: "\(candidate.id).json")])
+                        }
+                    } else {
+                        Button("Open Themes Folder") { NSWorkspace.shared.open(themes.folder) }
+                    }
+                    Button("Create a Theme…") { showsCreate = true }
+                    Button("Browse the Theme Collection") {
+                        NSWorkspace.shared.open(URL(string: "https://github.com/tommyent/pulse/tree/main/themes")!)
+                    }
+                    Divider()
+                    Button("Move to Trash…", role: .destructive) { beginRemove(candidate) }
+                        .disabled(candidate.builtIn)
+                }
+                .fixedSize()
+                .accessibilityLabel("More theme actions")
+            }
+
+            Divider()
+
+            HStack(alignment: .top, spacing: 16) {
                 ScrollViewReader { reader in
                     ScrollView {
-                        SettingsChoiceList(items: choices, selection: $selection, title: { item in
-                            item.file.name + (item.id == current ? ", current theme" : "")
-                                + (themes.problems[item.id] != nil || themes.warnings[item.id] != nil ? ", theme warning" : "")
-                        }) { item in
-                            HStack(spacing: 6) {
-                                Circle().fill(item.file.look.accent(.codex)).frame(width: 9, height: 9)
-                                Text(item.file.name)
-                                if item.id == current {
-                                    Image(systemName: "checkmark").font(.caption)
-                                }
-                                if themes.problems[item.id] != nil || themes.warnings[item.id] != nil {
-                                    Image(systemName: "exclamationmark.triangle")
+                        VStack(alignment: .leading, spacing: 2) {
+                            if !imported.isEmpty {
+                                Text("Imported")
+                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 7).padding(.top, 2).padding(.bottom, 2)
+                                    .accessibilityAddTraits(.isHeader)
+                                ForEach(imported) { item in
+                                    themeRow(item, in: choices, current: current)
                                 }
                             }
+                            Text("Built into Pulse")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 7).padding(.top, imported.isEmpty ? 2 : 8).padding(.bottom, 2)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(builtIn) { item in
+                                themeRow(item, in: choices, current: current)
+                            }
                         }
-                        .padding(.vertical, 4).accessibilityLabel("Themes")
+                        .padding(.vertical, 2)
                     }
-                    .onChange(of: selection) { _, id in reader.scrollTo(id) }
+                    .focusable()
+                    .focused($listFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                        selection = ordered.moved(from: selection, by: press.key == .upArrow ? -1 : 1)
+                        return .handled
+                    }
+                    .onAppear { reader.scrollTo(selection, anchor: .center) }
+                    .onChange(of: selection) { _, id in
+                        warningExpanded = false
+                        reader.scrollTo(id)
+                    }
                 }
-                .frame(width: 174)
-                if let candidate {
-                    LookPreview(theme: candidate, slot: slot, saved: saved)
-                } else {
-                    Text("Select a theme to preview").foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                .frame(width: 168)
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(candidate.file.name).font(.headline)
+                    Text(candidate.builtIn ? "Built into Pulse" : "\(candidate.id).json")
+                        .font(.caption).foregroundStyle(.secondary)
+                    LookPreview(theme: candidate, slot: targetSlot, saved: saved)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(height: 178)
+
+            feedbackSection(candidate: candidate, fitsSlot: fitsSlot)
+
+            Divider()
+
             HStack {
+                Text("Drop theme files here").font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Apply") {
-                    if let candidate { apply(candidate.id); dismiss() }
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Use for \(targetLookName) Look") {
+                    applyTheme(candidate, to: targetSlot)
                 }
-                .keyboardShortcut(.defaultAction).disabled(candidate == nil)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityLabel("Use \(candidate.file.name) for \(targetLookName) Look")
             }
         }
-        .padding(20).frame(width: 630, height: 320)
-        .onAppear { selection = current }
+        .padding(16)
+        .frame(width: 618)
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !urls.isEmpty else { return false }
+            handleImport(urls)
+            return true
+        } isTargeted: { isDropTarget = $0 }
+        .sheet(isPresented: $showsCreate) {
+            CreateThemeSheet(folder: themes.folder)
+        }
+        .sheet(item: $pendingRemoval) { theme in
+            let replacement = themes.replacementAfterRemoving(theme.id, in: saved.themeChoice)
+            RemoveThemeConfirmation(theme: theme, choice: saved.themeChoice, replacement: replacement) {
+                confirmRemove(theme, replacement: replacement)
+            }
+        }
+        .onExitCommand { dismiss() }
+    }
+
+    private func themeRow(_ item: PulseTheme, in choices: [PulseTheme], current: String) -> some View {
+        let chosen = item.id == selection
+        let hasWarning = themes.warnings[item.id] != nil || themes.problems[item.id] != nil
+        let showFile = Self.showsFilename(for: item, in: choices)
+        return Button {
+            selection = item.id
+            listFocused = true
+        } label: {
+            HStack(spacing: 6) {
+                if !item.builtIn {
+                    Image(systemName: "doc").font(.caption).foregroundStyle(chosen ? .primary : .secondary)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.file.name).lineLimit(1)
+                    if showFile {
+                        Text("\(item.id).json").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if item.id == current {
+                    Image(systemName: "checkmark").font(.caption).accessibilityLabel("In use")
+                }
+                if hasWarning {
+                    Image(systemName: "exclamationmark.triangle").font(.caption)
+                        .foregroundStyle(ThemeFileWarning.mark(on: skin).color)
+                        .accessibilityLabel("Contrast warning")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 7)
+            .padding(.vertical, showFile ? 4 : 5)
+            .background {
+                if chosen {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.accentColor.opacity(contrast == .increased ? 0.45 : 0.33))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .id(item.id)
+        .accessibilityLabel(Self.rowAccessibilityLabel(for: item, in: choices, current: current, hasWarning: hasWarning))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func feedbackSection(candidate: PulseTheme, fitsSlot: Bool) -> some View {
+        let warningText = themes.warnings[candidate.id]
+        let problemText = themes.problems[candidate.id]
+        let hasFeedback = !fitsSlot || warningText != nil || problemText != nil || importBatch != nil || actionMessage != nil
+        if hasFeedback {
+            let content = VStack(alignment: .leading, spacing: 6) {
+                if !fitsSlot {
+                    Text(Self.otherLookExplanation(theme: candidate, mode: saved.themeChoice.mode))
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let warningText {
+                    let headline = ThemeWarningSummary.headline(for: warningText)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button {
+                            warningExpanded.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: warningExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.caption.bold()).frame(width: 10).accessibilityHidden(true)
+                                Text(headline).font(.callout)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Show contrast details: \(headline)")
+                        .accessibilityValue(warningExpanded ? "Expanded" : "Collapsed")
+                        if warningExpanded {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(ThemeWarningSummary.lines(for: warningText), id: \.self) { line in
+                                    Text(line).font(.caption).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 15)
+                        }
+                    }
+                }
+                if let problemText {
+                    let first = ThemeWarningSummary.lines(for: problemText).first ?? problemText
+                    ThemeFileWarning(text: "\(candidate.id).json couldn't be reloaded: \(first)")
+                        .font(.caption)
+                }
+                if let batch = importBatch {
+                    importBanner(batch)
+                }
+                if let actionMessage {
+                    Text(actionMessage).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ViewThatFits(in: .vertical) {
+                content
+                ScrollView { content }
+            }
+            .frame(maxHeight: 74)
+        }
+    }
+
+    @ViewBuilder
+    private func importBanner(_ batch: ThemeImportBatch) -> some View {
+        if let headline = batch.batchHeadline {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(headline).font(.callout.weight(.medium))
+                    Spacer()
+                    if !batch.failed.isEmpty {
+                        Button("Choose Another…", action: importPanel).controlSize(.small)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(batch.items) { item in
+                        Text(Self.itemLine(item)).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else if let only = batch.items.first {
+            switch only.outcome {
+            case .added:
+                EmptyView()
+            case .existing(let id, _, _, _):
+                Text("Already in your Themes folder — selected \(id).json.")
+                    .font(.callout).foregroundStyle(.secondary)
+            case .failed(let reason):
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(only.fileName) couldn't be imported").font(.callout.weight(.medium))
+                        Text(ThemeWarningSummary.lines(for: reason).first ?? reason)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("Choose Another…", action: importPanel).controlSize(.small)
+                }
+            }
+        }
+    }
+
+    static func itemLine(_ item: ThemeImportItem) -> String {
+        switch item.outcome {
+        case .added(let id, let name, _, _):
+            return "\(item.fileName): added \(name) as \(id).json"
+        case .existing(let id, let name, _, _):
+            return "\(item.fileName): already imported (\(name), \(id).json)"
+        case .failed(let reason):
+            let first = ThemeWarningSummary.lines(for: reason).first ?? reason
+            return "\(item.fileName): couldn't be imported — \(first)"
+        }
+    }
+
+    private func importPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose theme files to copy into Pulse's Themes folder"
+        panel.begin { response in
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            MainActor.assumeIsolated { handleImport(panel.urls) }
+        }
+    }
+
+    private func handleImport(_ urls: [URL]) {
+        actionMessage = nil
+        themes.importThemes(urls) { items in
+            let batch = ThemeImportBatch(items: items)
+            importBatch = batch
+            if let target = batch.preferredThemeID(for: slot) {
+                selection = target
+            }
+        }
+    }
+
+    private func applyTheme(_ theme: PulseTheme, to targetSlot: ColorScheme) {
+        if targetSlot == .light { saved.themeChoice.light = theme.id } else { saved.themeChoice.dark = theme.id }
+        if ThemeStore.classicIDs.contains(theme.id) { saved.themeChoice.classic = theme.id }
+        dismiss()
+    }
+
+    private func export(_ theme: PulseTheme) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(theme.id).json"
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            let data = ThemeStore.file(theme.file), name = theme.file.name
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result: String
+                do {
+                    try data.write(to: url, options: .atomic)
+                    result = "Exported \(name) to \(url.lastPathComponent)."
+                } catch {
+                    result = "\(name) wasn't exported: \(error.localizedDescription)"
+                }
+                DispatchQueue.main.async { MainActor.assumeIsolated { actionMessage = result } }
+            }
+        }
+    }
+
+    private func beginRemove(_ theme: PulseTheme) {
+        guard !theme.builtIn else { return }
+        let inUse = saved.themeChoice.light == theme.id || saved.themeChoice.dark == theme.id
+        if inUse {
+            pendingRemoval = theme
+        } else {
+            let fallback = themes.theme(for: slot, in: saved.themeChoice).id
+            themes.trashTheme(id: theme.id, trash: trash.move) { result in
+                switch result {
+                case .success:
+                    importBatch = nil
+                    selection = fallback
+                    actionMessage = "Moved \(theme.id).json to Trash."
+                case .failure(let problem):
+                    actionMessage = "Couldn't move \(theme.id).json to Trash: \(problem.text)"
+                }
+            }
+        }
+    }
+
+    private func confirmRemove(_ theme: PulseTheme, replacement: PulseTheme) {
+        saved.themeChoice.replaceRemovedTheme(theme.id, with: replacement.id)
+        pendingRemoval = nil
+        themes.trashTheme(id: theme.id, trash: trash.move) { result in
+            switch result {
+            case .success:
+                importBatch = nil
+                selection = replacement.id
+                actionMessage = "Moved \(theme.id).json to Trash. Now using \(replacement.file.name)."
+            case .failure(let problem):
+                actionMessage = "Couldn't move \(theme.id).json to Trash: \(problem.text)"
+            }
+        }
     }
 }
 
-private struct LookPreview: View {
+struct RemoveThemeConfirmation: View {
+    let theme: PulseTheme
+    let choice: ThemeChoice
+    let replacement: PulseTheme
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var usedLooks: String {
+        let inLight = choice.light == theme.id, inDark = choice.dark == theme.id
+        if inLight && inDark { return "Light and Dark looks" }
+        return inLight ? "Light look" : "Dark look"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Move “\(theme.file.name)” to Trash?").font(.headline)
+            Text("“\(theme.file.name)” (\(theme.id).json) is currently used for your \(usedLooks). \(replacement.file.name) will take its place. You can restore the file from the Trash.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Move to Trash", role: .destructive) {
+                    confirm()
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityLabel("Move \(theme.file.name) to Trash")
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+    }
+}
+
+struct CreateThemeSheet: View {
+    let folder: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var agentName = ""
+    @State private var promptCopied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Create a theme").font(.headline)
+            Text("The prompt directs your coding agent to the format guide in the Themes folder.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                TextField("Theme name", text: $agentName, prompt: Text("Theme name (optional)"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.leading)
+                    .frame(width: 170)
+                    .accessibilityLabel("Name for the agent's theme")
+                    .onChange(of: agentName) { promptCopied = false }
+                CopyPromptButton {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(ThemeStore.agentPrompt(folder: folder, name: agentName), forType: .string)
+                    promptCopied = true
+                }
+                .help("Copies a line for a coding agent: read the guide in the Themes folder and save a theme there")
+            }
+            if promptCopied {
+                Text("Paste the prompt into your coding agent.").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 4)
+        }
+        .padding(20)
+        .frame(width: 390)
+    }
+}
+
+struct LookPreview: View {
     let theme: PulseTheme
     let slot: ColorScheme
     let saved: AppState.Persisted
@@ -334,117 +778,5 @@ private struct LookPreview: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Rail and usage card preview")
         .accessibilityValue("Theme \(theme.file.name), Finish \(saved.glass(for: theme, slot: slot)?.level.name ?? "theme default")")
-    }
-}
-
-private struct ThemeManagement: View {
-    let choice: ThemeChoice
-    @ObservedObject var themes: ThemeStore
-    @ObservedObject private var results = SettingsResults.shared
-    @Environment(\.dismiss) private var dismiss
-    @State private var agentName = ""
-    @State private var promptCopied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Manage Themes").font(.title2.bold())
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
-            .padding(20)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Button("Import Theme…", action: importPanel)
-                        Menu("Export Theme…") {
-                            ForEach([ColorScheme.light, .dark], id: \.self) { slot in
-                                let theme = themes.theme(for: slot, in: choice)
-                                Button("\(slot == .light ? "Light" : "Dark") · \(theme.file.name)…") { export(theme) }
-                            }
-                        }
-                        .fixedSize()
-                        Spacer()
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([themes.folder]) }
-                    }
-                    Text("Import a theme file or drop it here.").foregroundStyle(.secondary)
-                    if let message = results.themeImport { Text(message) }
-                    let ids = themes.problems.keys.sorted()
-                    ForEach(ids.prefix(5), id: \.self) { id in
-                        let first = themes.problems[id]?.split(separator: "\n").first.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "- ")) } ?? ""
-                        ThemeFileWarning(text: "\(id).json can't be used: \(first) (more in \(id).error)")
-                            .help(themes.problems[id] ?? "")
-                    }
-                    if ids.count > 5 { ThemeFileWarning(text: "and \(ids.count - 5) more theme files that can't be used") }
-                    let hard = themes.warnings.keys.sorted()
-                    ForEach(hard.prefix(max(0, 5 - ids.count)), id: \.self) { id in
-                        let first = themes.warnings[id]?.split(separator: "\n").first.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "- ")) } ?? ""
-                        ThemeFileWarning(text: "\(id).json is hard to read in places: \(first)")
-                            .help(themes.warnings[id] ?? "")
-                    }
-                    if hard.count > max(0, 5 - ids.count) { ThemeFileWarning(text: "and \(hard.count - max(0, 5 - ids.count)) more themes that are hard to read in places") }
-                    if let notice = themes.notice { ThemeFileWarning(text: notice) }
-                    Link("Browse the theme collection", destination: URL(string: "https://github.com/tommyent/pulse/tree/main/themes")!)
-                    Divider().padding(.vertical, 4)
-                    Text("Create a theme").font(.headline)
-                    Text("The prompt directs your agent to the format guide in the Themes folder.")
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        TextField("Theme name", text: $agentName, prompt: Text("Theme name"))
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)   // a grouped form's plain field reads as a label
-                            .multilineTextAlignment(.leading)
-                            .frame(width: 140)
-                            .accessibilityLabel("Name for the agent's theme")
-                            .onChange(of: agentName) { promptCopied = false }
-                        CopyPromptButton {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(ThemeStore.agentPrompt(folder: themes.folder, name: agentName), forType: .string)
-                            promptCopied = true
-                        }
-                        .help("Copies a line for a coding agent: read the guide in the Themes folder and save a theme there")
-                    }
-                    if promptCopied { Text("Paste the prompt into your coding agent.").font(.caption).foregroundStyle(.secondary) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
-            }
-        }
-        .frame(width: 500, height: 360)
-        .dropDestination(for: URL.self) { urls, _ in
-            for url in urls { themes.importTheme(url) { results.themeImport = $0 } }
-            return !urls.isEmpty
-        }
-        .onExitCommand { dismiss() }
-    }
-
-    private func importPanel() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        panel.allowsMultipleSelection = true
-        panel.message = "Choose theme files to copy into Pulse's Themes folder"
-        panel.begin { response in
-            guard response == .OK else { return }
-            MainActor.assumeIsolated { for url in panel.urls { themes.importTheme(url) { results.themeImport = $0 } } }
-        }
-    }
-
-    /// The theme as one self-contained file, wherever the person puts it.
-    private func export(_ theme: PulseTheme) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "\(theme.id).json"
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            let data = ThemeStore.file(theme.file), name = theme.file.name
-            DispatchQueue.global(qos: .userInitiated).async {
-                let result: String
-                do { try data.write(to: url, options: .atomic); result = "Exported \(name) to \(url.lastPathComponent)." } catch {
-                    result = "\(name) wasn't exported: \(error.localizedDescription)"
-                }
-                DispatchQueue.main.async { results.themeImport = result }
-            }
-        }
     }
 }
