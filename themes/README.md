@@ -5,8 +5,10 @@ Colour themes for Pulse's rail, usage cards and menu. Each theme is one JSON fil
 ## Install a theme
 
 1. Download the theme's `.json` file.
-2. In Pulse, open Settings › Appearance and click **Import…**, or drop the file onto that pane. You can also put the file straight into Pulse's Themes folder (**Show in Finder** on the same pane opens it): Pulse picks it up by itself.
-3. Choose it in the **Light theme** or **Dark theme** menu. A light theme is listed under Light theme, a dark one under Dark theme, and one marked "any" under both.
+2. In Pulse, open **Settings › Appearance** and drop the file onto the pane — or click the current theme button (**Browse and Import…**) and click **Import…** (or drop the file onto the theme list). Pulse copies the file into its Themes folder, selects it under **Imported**, and shows a preview.
+3. Click **Use for Dark Look** or **Use for Light Look** to switch to it, or **Done** to keep it in your list for later. You can also put files straight into Pulse's Themes folder (**More › Open Themes Folder** in the theme list opens it): Pulse picks them up by itself.
+
+A light theme fits Light look, a dark theme fits Dark look, and one marked `"any"` fits both. If you import a theme that only fits the other look, Pulse saves it for that look and tells you when it will show without changing your Mode.
 
 ## Built into Pulse
 
@@ -56,4 +58,4 @@ These ten come with Pulse (the releases after 0.5.0), so there's nothing to inst
 
 ## Make your own
 
-Pulse's Themes folder holds a guide, `AGENTS.md`, that describes every key in a theme file. To have a coding agent make a theme for you, use **Make one with an agent** in Settings › Appearance: it copies one line telling the agent where the folder and its guide are.
+Pulse's Themes folder holds a guide, `AGENTS.md`, that describes every key in a theme file. To have a coding agent make a theme for you, open the theme list in **Settings › Appearance**, choose **More › Create a Theme…**, and click **Copy Agent Prompt**: it copies one line telling the agent where the folder and its guide are.

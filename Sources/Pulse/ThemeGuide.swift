@@ -30,17 +30,19 @@ write a file here. Start from the closest example and change values.
 ## Settings › Appearance
 
 ```
-Mode         ( Auto | Light | Dark )
-Light theme  [ Groove White      ▾ ]
-Dark theme   [ Groove            ▾ ]
+Mode   ( Auto | Light | Dark )
+Theme  [ Gloss · Browse and Import… ]
 ```
 
 **Mode** Auto follows the Mac's appearance as it changes; Light and Dark keep
-Pulse in one. Pulse draws the **light theme** in light and the **dark theme**
-in dark. Each theme says which menu it belongs in (`appearance`, below).
-**Import…** copies a theme file into this folder after the same checks as
-every file here (a file dropped on Settings does the same); **Export…** saves
-the light or the dark theme as one file to share.
+Pulse in one. Pulse draws the **light look** in light and the **dark look**
+in dark (in Auto, **Edit light look** / **Edit dark look** switches which look
+you are editing). Each theme says which look it belongs in (`appearance`, below).
+Click the current theme button to open the theme list: **Import…** copies a
+theme file into this folder after the same checks as every file here (a file
+dropped on Appearance or on the theme list does the same); **More › Export…**
+saves the selected theme as one file to share; **More › Move to Trash…**
+removes an imported theme.
 
 ## The files
 
