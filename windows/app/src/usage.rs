@@ -1,4 +1,8 @@
-use crate::{dock::Edge, ring};
+use crate::{
+    dock::Edge,
+    palette::{CLEAR, Palette},
+    ring,
+};
 use eframe::egui::{self, Pos2, Rect, Vec2, pos2, vec2};
 use pulse_core::{Provider, ProviderId, UsageReport, WindowKind};
 
@@ -25,8 +29,11 @@ fn detail_text(ui: &egui::Ui, text: impl Into<egui::RichText>) -> egui::RichText
     text
 }
 
-fn reading_and_reset(ui: &mut egui::Ui, reading: &str, reset: Option<&str>) {
-    let reading = detail_text(ui, reading);
+fn reading_and_reset(ui: &mut egui::Ui, reading: &str, reset: Option<&str>, near_limit: bool) {
+    let mut reading = detail_text(ui, reading);
+    if near_limit {
+        reading = reading.color(ui.visuals().error_fg_color);
+    }
     let Some(reset) = reset else {
         ui.label(reading);
         return;
@@ -55,15 +62,16 @@ fn reading_and_reset(ui: &mut egui::Ui, reading: &str, reset: Option<&str>) {
     }
 }
 
-fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool) {
+fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool, palette: Palette) {
     if let Some(message) = &p.health_message {
-        ui.label(message);
+        ui.weak(message);
     }
     let mut shares = false;
+    let mut first_bar = true;
     for w in p.windows.iter().filter(|w| pool.is_none_or(|pool| &w.pool == pool)) {
         if w.kind == WindowKind::Share && !shares {
             shares = true;
-            ui.strong("Usage by product");
+            crate::semibold(ui, egui::RichText::new("Usage by product"), egui::Sense::hover());
         }
         ui.add_space(4.0);
         ui.label(&w.label);
@@ -72,7 +80,15 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
         } else if let (Some(shown), Some(whole)) = (w.percent_shown(remaining), w.whole_percent(remaining)) {
             // The tray includes windows even when their ring is hidden. Keep their original pool color.
             let index = usize::from(p.windows.first().is_some_and(|first| first.pool != w.pool));
-            let fill = if w.near_limit { ui.visuals().error_fg_color } else { ring::accent(p.id, index) };
+            let accent = palette.accent(p.id, index);
+            let fill = if w.near_limit {
+                palette.alert
+            } else if first_bar {
+                accent
+            } else {
+                accent.gamma_multiply(0.5)
+            };
+            first_bar = false;
             let bar = ui.add(egui::ProgressBar::new((shown / 100.0) as f32).desired_height(6.0).fill(fill));
             let value = format!("{whole}% {}", if remaining { "left" } else { "used" });
             ui.ctx().accesskit_node_builder(bar.id, |n| {
@@ -86,7 +102,7 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
         } else {
             "Unavailable".to_owned()
         };
-        reading_and_reset(ui, &reading, w.reset_label.as_deref());
+        reading_and_reset(ui, &reading, w.reset_label.as_deref(), w.near_limit);
         if let Some(forecast) = &w.forecast_label {
             ui.label(detail_text(ui, forecast));
         }
@@ -124,6 +140,7 @@ impl Browser {
         report: &UsageReport,
         remaining: bool,
         marks: &ring::Marks,
+        palette: Palette,
     ) -> Option<bool> {
         let (id, pool) = self.selected.as_ref()?;
         let provider = report.providers.iter().find(|p| p.id == *id);
@@ -133,7 +150,7 @@ impl Browser {
         };
         let reading = ring::Reading { provider: p, ring: r, remaining };
         let (close, refresh, _) =
-            card_contents(ui, &reading, marks, report.refreshing, std::mem::take(&mut self.focus_close));
+            card_contents(ui, &reading, marks, report.refreshing, std::mem::take(&mut self.focus_close), palette);
         if close || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.return_to = self.selected.take();
             ui.ctx().request_repaint();
@@ -141,7 +158,14 @@ impl Browser {
         Some(refresh)
     }
 
-    pub fn overview(&mut self, ui: &mut egui::Ui, report: &UsageReport, remaining: bool, marks: &ring::Marks) {
+    pub fn overview(
+        &mut self,
+        ui: &mut egui::Ui,
+        report: &UsageReport,
+        remaining: bool,
+        marks: &ring::Marks,
+        palette: Palette,
+    ) {
         let restore = self.return_to.take();
         if let Some(notice) = &report.notice {
             ui.label(notice);
@@ -172,9 +196,8 @@ impl Browser {
                     marks.paint(ui.painter(), p.id, None, icon.center(), 16.0, ui.visuals().text_color());
                     let target = p.rings.iter().find(|r| r.pool.is_none());
                     let sense = if target.is_some() { egui::Sense::click() } else { egui::Sense::hover() };
-                    let text = egui::RichText::new(&title).size(16.0).strong();
-                    let heading =
-                        ui.push_id(p.id, |ui| ui.add(egui::Label::new(text).sense(sense).selectable(false))).inner;
+                    let text = egui::RichText::new(&title).size(16.0);
+                    let heading = ui.push_id(p.id, |ui| crate::semibold(ui, text, sense)).inner;
                     ui.ctx().accesskit_node_builder(heading.id, |n| {
                         n.set_role(egui::Role::Heading);
                         n.set_level(2);
@@ -195,7 +218,8 @@ impl Browser {
                     ui.horizontal_wrapped(|ui| {
                         for r in &p.rings {
                             if let Some(pool) = &r.pool {
-                                let button = ui.push_id((p.id, pool), |ui| ui.link(pool)).inner;
+                                let button =
+                                    ui.push_id((p.id, pool), |ui| ui.link(egui::RichText::new(pool).underline())).inner;
                                 ui.ctx()
                                     .accesskit_node_builder(button.id, |n| n.set_label(format!("{title} · {pool}")));
                                 card_action(button, r);
@@ -203,7 +227,7 @@ impl Browser {
                         }
                     });
                 }
-                rows(ui, p, None, remaining);
+                rows(ui, p, None, remaining, palette);
             }
             crate::scroll_to_keyboard_focus(ui);
         });
@@ -277,13 +301,17 @@ pub fn card(
     let id = egui::ViewportId::from_hash_of("usage card");
     let rail_scale = ui.ctx().pixels_per_point();
     let available = placement.area_px.size() / rail_scale;
-    let classic = dock.look == crate::dock::Look::Classic;
+    let palette = Palette::of(dock.look, ui.visuals().dark_mode);
+    let classic = palette.gloss;
     let tail = if classic { crate::classic::tail_margin(placement.edge) } else { egui::Margin::ZERO };
     let width = available.x.min(332.0 + tail.sum().x);
     let mut frame =
         egui::Frame::central_panel(ui.style()).corner_radius(18).inner_margin(egui::Margin::same(12) + tail);
     if classic {
-        frame.fill = egui::Color32::TRANSPARENT;
+        frame.fill = CLEAR;
+    } else {
+        frame.fill = palette.surface;
+        frame.stroke = egui::Stroke::new(1.0, palette.border);
     }
     let opening = ui.input(|i| !i.raw.viewports.contains_key(&id));
     let mut builder = crate::overlay("Pulse usage card");
@@ -297,7 +325,7 @@ pub fn card(
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         measure.ctx().accesskit_node_builder(measure.unique_id(), |node| node.set_hidden());
-        let (_, _, height) = card_contents(&mut measure, &reading, marks, busy, false);
+        let (_, _, height) = card_contents(&mut measure, &reading, marks, busy, false, palette);
         let size = vec2(width, (height + f32::from(tail.bottom)).min(available.y));
         builder = builder.with_inner_size(size).with_position(placement.origin(size, rail_scale, rail_scale));
         // Win32 can show a window before applying its initial position. Reveal it after the first paint.
@@ -310,6 +338,7 @@ pub fn card(
         builder = builder.with_always_on_top();
     }
     ui.ctx().show_viewport_immediate(id, builder, |ui, _| {
+        palette.apply(ui);
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse usage card");
         let card_scale = ui.ctx().pixels_per_point();
@@ -335,7 +364,7 @@ pub fn card(
             crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor)));
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false);
+            let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false, palette);
             close |= dismissed;
             refresh = refreshed;
             let height = (height + f32::from(tail.bottom)).min(available.y);
@@ -363,6 +392,7 @@ fn card_contents(
     marks: &ring::Marks,
     busy: bool,
     focus_close: bool,
+    palette: Palette,
 ) -> (bool, bool, f32) {
     let p = reading.provider;
     let pool = &reading.ring.pool;
@@ -402,7 +432,7 @@ fn card_contents(
         })
         .inner;
     let scroll = egui::ScrollArea::vertical().show(ui, |ui| {
-        rows(ui, p, Some(pool), reading.remaining);
+        rows(ui, p, Some(pool), reading.remaining, palette);
         if !ui.is_visible() {
             return;
         }
@@ -423,6 +453,7 @@ mod tests {
     use crate::tests::{focused, key};
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
+    const TEST_PALETTE: Palette = Palette::of(crate::dock::Look::Windows, true);
 
     #[test]
     fn usage_overview_fits_the_minimum_client_width() {
@@ -435,7 +466,7 @@ mod tests {
             egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(
                 ui,
                 |ui| {
-                    Browser::default().overview(ui, &report, false, &marks);
+                    Browser::default().overview(ui, &report, false, &marks, TEST_PALETTE);
                 },
             );
         });
@@ -468,7 +499,7 @@ mod tests {
                 ctx.enable_accesskit();
                 let frame = Rect::from_min_size(Pos2::ZERO, vec2(width, 300.0));
                 let input = egui::RawInput { screen_rect: Some(frame), ..Default::default() };
-                let mut out = ctx.run_ui(input, |ui| rows(ui, provider, None, remaining));
+                let mut out = ctx.run_ui(input, |ui| rows(ui, provider, None, remaining, TEST_PALETTE));
                 out.textures_delta.clear();
                 let rect = |text: &str| {
                     out.shapes
@@ -580,7 +611,7 @@ mod tests {
             };
             let mut actions = (false, false);
             let mut out = ctx.run_ui(input, |ui| {
-                let (close, refresh, _) = card_contents(ui, &reading, &marks, busy, false);
+                let (close, refresh, _) = card_contents(ui, &reading, &marks, busy, false, TEST_PALETTE);
                 actions = (close, refresh);
             });
             out.textures_delta.clear();
@@ -648,7 +679,7 @@ mod tests {
         browser.focus_overview();
         let marks = ring::Marks::load(&ctx);
         let mut render = |input| {
-            let mut out = ctx.run_ui(input, |ui| browser.overview(ui, &report, true, &marks));
+            let mut out = ctx.run_ui(input, |ui| browser.overview(ui, &report, true, &marks, TEST_PALETTE));
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
@@ -670,8 +701,8 @@ mod tests {
         let mut browser = Browser::default();
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                if browser.selected_card(ui, &report, true, &marks).is_none() {
-                    browser.overview(ui, &report, true, &marks);
+                if browser.selected_card(ui, &report, true, &marks, TEST_PALETTE).is_none() {
+                    browser.overview(ui, &report, true, &marks, TEST_PALETTE);
                 }
             });
             out.textures_delta.clear();
@@ -785,9 +816,9 @@ mod tests {
             let marks = ring::Marks::load(&ctx);
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 if scoped {
-                    rows(ui, p, Some(&p.rings[0].pool), false);
+                    rows(ui, p, Some(&p.rings[0].pool), false, TEST_PALETTE);
                 } else {
-                    Browser::default().overview(ui, &report, false, &marks);
+                    Browser::default().overview(ui, &report, false, &marks, TEST_PALETTE);
                 }
             });
             output.textures_delta.clear();

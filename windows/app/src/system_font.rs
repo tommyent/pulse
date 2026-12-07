@@ -2,7 +2,7 @@ use crate::dock::Look;
 use eframe::egui::{Context, FontData, FontFamily};
 use std::{path::Path, sync::Arc};
 
-const NAME: &str = "Segoe UI Variable";
+pub const NAME: &str = "Segoe UI Variable";
 
 pub struct SystemFont {
     face: Arc<FontData>,
@@ -63,7 +63,11 @@ mod tests {
         let measure = |ctx: &Context| {
             ctx.fonts_mut(|fonts| {
                 fonts
-                    .layout_no_wrap("Current session".into(), egui::FontId::proportional(16.0), egui::Color32::WHITE)
+                    .layout_no_wrap(
+                        "Current session".into(),
+                        egui::FontId::proportional(16.0),
+                        crate::palette::TEXTURE_TINT,
+                    )
                     .size()
                     .x
             })

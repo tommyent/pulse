@@ -5,6 +5,7 @@ mod accessibility;
 mod alert;
 mod classic;
 mod dock;
+mod palette;
 mod platform;
 mod preview;
 mod rail;
@@ -15,6 +16,7 @@ mod system_font;
 mod usage;
 
 use eframe::egui::{self, Rect, ViewportCommand as Cmd, ViewportId as Id, pos2, vec2};
+use palette::Palette;
 use pulse_core::{Event, Scenario, StubService, UsageService};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
@@ -78,8 +80,34 @@ fn scroll_to_keyboard_focus(ui: &egui::Ui) {
     }
 }
 
+fn semibold(ui: &mut egui::Ui, text: egui::RichText, sense: egui::Sense) -> egui::Response {
+    #[cfg(windows)]
+    let variable = ui.fonts(|fonts| {
+        fonts.definitions().families[&egui::FontFamily::Proportional]
+            .first()
+            .is_some_and(|name| name == system_font::NAME)
+    });
+    #[cfg(not(windows))]
+    let variable = false;
+    let label = egui::Label::new(text.variation(b"wght", 600.0)).sense(sense).selectable(false);
+    if variable {
+        return ui.add(label);
+    }
+    let (pos, galley, response) = label.layout_in_ui(ui);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), galley.text()));
+    if ui.is_rect_visible(response.rect) {
+        let ink = ui.visuals().text_color();
+        let underline = if response.has_focus() { egui::Stroke::new(1.0, ink) } else { egui::Stroke::NONE };
+        // The bundled Ubuntu face is static. A second, faint pass adds weight without changing layout.
+        let offset = vec2(1.0 / ui.ctx().pixels_per_point(), 0.0);
+        ui.painter().galley(pos + offset, galley.clone(), ink.gamma_multiply(0.45));
+        ui.painter().add(egui::epaint::TextShape::new(pos, galley, ink).with_underline(underline));
+    }
+    response
+}
+
 fn heading(ui: &mut egui::Ui, text: &str) -> egui::Id {
-    let title = ui.heading(text);
+    let title = semibold(ui, egui::RichText::new(text).heading(), egui::Sense::hover());
     ui.ctx().accesskit_node_builder(title.id, |node| {
         node.set_role(egui::accesskit::Role::Heading);
         node.set_label(text);
@@ -351,22 +379,16 @@ fn command_icon() -> egui::Button<'static> {
     egui::Button::new("").min_size(vec2(32.0, 32.0)).corner_radius(6).frame_when_inactive(false)
 }
 
-fn about_panel(ui: &mut egui::Ui, look: dock::Look, open: &mut bool, more: &egui::Response, selected: bool) {
+fn about_panel(ui: &mut egui::Ui, open: &mut bool, more: &egui::Response, selected: bool) {
     *open |= selected;
     if !*open {
         return;
     }
-    let mut frame = egui::Frame::group(ui.style());
-    if look == dock::Look::Classic {
-        frame = frame.fill(classic::SURFACE);
-    }
+    let frame = egui::Frame::group(ui.style()).fill(ui.visuals().faint_bg_color);
     let dismissed = frame
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            if look == dock::Look::Classic {
-                classic::palette(ui);
-            }
-            ui.strong("About Pulse");
+            semibold(ui, egui::RichText::new("About Pulse"), egui::Sense::hover());
             ui.horizontal(|ui| {
                 ui.label(concat!("Pulse ", env!("CARGO_PKG_VERSION")));
                 let close = ui.button("Close");
@@ -452,7 +474,7 @@ fn set_reduced_motion(ctx: &egui::Context, reduced: bool) {
 
 impl eframe::App for Pulse {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        [0.0; 4]
+        palette::CLEAR.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, #[cfg(not(windows))] _gl: Option<&eframe::glow::Context>) {
@@ -592,7 +614,9 @@ impl eframe::App for Pulse {
         if let Some(font) = &mut self.system_font {
             font.apply(&ctx, rail.dock.look);
         }
-        if rail.dock.look == dock::Look::Classic {
+        let palette = Palette::of(rail.dock.look, ui.visuals().dark_mode);
+        palette.apply(ui);
+        if palette.gloss {
             classic::panel(ui, 0.0, &rail.marks.gloss, false, None);
         }
         egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(ui, |ui| {
@@ -602,7 +626,7 @@ impl eframe::App for Pulse {
                 alert.route_announcement(rail.dock.remaining, platform::usage_foreground);
                 alert.usage_live_region(ui, rail.dock.remaining);
             }
-            if let Some(refresh) = self.browser.selected_card(ui, &report, rail.dock.remaining, &rail.marks) {
+            if let Some(refresh) = self.browser.selected_card(ui, &report, rail.dock.remaining, &rail.marks, palette) {
                 if refresh {
                     self.service.refresh();
                 }
@@ -628,12 +652,12 @@ impl eframe::App for Pulse {
                     more_menu(ui, &mut rail.dock, &self.dispatch)
                 })
                 .inner;
-            about_panel(ui, rail.dock.look, &mut self.about, &more, selected_about);
+            about_panel(ui, &mut self.about, &more, selected_about);
             if let Some(error) = &rail.save_error {
                 ui.label(error);
             }
             self.alert.lock().unwrap().tray_dismiss(ui);
-            self.browser.overview(ui, &report, rail.dock.remaining, &rail.marks);
+            self.browser.overview(ui, &report, rail.dock.remaining, &rail.marks, palette);
         });
         if rail.dock != before {
             rail.save();
@@ -730,7 +754,9 @@ impl eframe::App for Pulse {
             let rail = self.rail.clone();
             ctx.show_viewport_deferred(Id::from_hash_of("limit alert"), builder, move |ui, _| {
                 let rail = rail.lock().unwrap();
-                if rail.dock.look == dock::Look::Classic {
+                let palette = Palette::of(rail.dock.look, ui.visuals().dark_mode);
+                palette.apply(ui);
+                if palette.gloss {
                     classic::panel(ui, 26.0, &rail.marks.gloss, true, None);
                 }
                 alert.lock().unwrap().draw(ui, rail.dock.remaining);
@@ -788,15 +814,14 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_theme(egui::Theme::Dark);
         for (i, look) in [dock::Look::Windows, dock::Look::Classic, dock::Look::Windows].into_iter().enumerate() {
+            let palette = Palette::of(look, true);
             let render = |time| {
                 let input = egui::RawInput { time: Some(time), ..Default::default() };
                 ctx.run_ui(input, |ui| {
-                    if look == dock::Look::Classic {
-                        classic::palette(ui);
-                    }
+                    palette.apply(ui);
                     let toolbar = ui.button("Settings…");
                     let mut open = true;
-                    about_panel(ui, look, &mut open, &toolbar, false);
+                    about_panel(ui, &mut open, &toolbar, false);
                     ui.label("Provider readings");
                 })
             };
@@ -813,7 +838,6 @@ mod tests {
                     _ => None,
                 })
                 .unwrap();
-            let classic = look == dock::Look::Classic;
             let text_bounds = |label| {
                 out.shapes
                     .iter()
@@ -825,18 +849,15 @@ mod tests {
             };
             assert!(text_bounds("Settings…").bottom() < text_bounds("About Pulse").top());
             assert!(text_bounds("Close").bottom() < text_bounds("Provider readings").top());
-            assert_eq!(version.fallback_color == egui::Color32::from_gray(246), classic);
+            assert_eq!(version.fallback_color, palette.primary);
             let is_surface = |s: &egui::Shape| {
                 matches!(s, egui::Shape::Rect(r)
-                if r.fill == classic::SURFACE && r.rect.contains_rect(version.visual_bounding_rect()))
+                if r.fill == palette.group && r.rect.contains_rect(version.visual_bounding_rect()))
             };
-            assert_eq!(
-                out.shapes.iter().any(|s| match &s.shape {
-                    egui::Shape::Vec(group) => group.iter().any(is_surface),
-                    shape => is_surface(shape),
-                }),
-                classic
-            );
+            assert!(out.shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Vec(group) => group.iter().any(is_surface),
+                shape => is_surface(shape),
+            }));
         }
     }
 
@@ -945,7 +966,7 @@ mod tests {
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
                 let (more, selected) = more_menu(ui, &mut dock, &dispatch);
-                about_panel(ui, dock.look, &mut about, &more, selected);
+                about_panel(ui, &mut about, &more, selected);
             });
             out.textures_delta.clear();
             (out.platform_output.accesskit_update.unwrap(), about)
@@ -1140,7 +1161,7 @@ mod tests {
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let report = service.report(SystemTime::now());
                 usage::refresh_button(ui, report.refreshing, command_icon());
-                usage::Browser::default().overview(ui, &report, false, &marks);
+                usage::Browser::default().overview(ui, &report, false, &marks, Palette::of(dock::Look::Windows, true));
             });
             output.textures_delta.clear(); // The headless renderer only inspects the accessibility tree.
             let tree = output.platform_output.accesskit_update.unwrap();

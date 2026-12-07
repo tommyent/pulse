@@ -1,13 +1,14 @@
 use crate::dock::{self, Dock, monitor_at};
+use crate::palette::Palette;
 use crate::ring::{Marks, Reading};
 use eframe::egui::{
-    self, Align2, Color32, FontId, Pos2, Rect, Role, Sense, Stroke, Ui, Vec2, ViewportCommand, ViewportId, pos2, vec2,
+    self, Align2, FontId, Pos2, Rect, Role, Sense, Stroke, Ui, Vec2, ViewportCommand, ViewportId, pos2, vec2,
 };
 use pulse_core::{ProviderId, UsageReport};
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::classic::{self, SURFACE};
+use crate::classic;
 
 fn caption_font(ctx: &egui::Context) -> FontId {
     #[cfg(windows)]
@@ -322,6 +323,9 @@ impl Rail {
     pub fn show(&mut self, ui: &mut Ui, report: &UsageReport, screens: &[Rect]) -> Option<Action> {
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse rings");
+        let before = self.dock;
+        let palette = Palette::of(self.dock.look, ui.visuals().dark_mode);
+        palette.apply(ui);
         let ctx = ui.ctx().clone();
         let scale = ctx.pixels_per_point();
         let (frame, pointer, pressed, down, released, time) = ctx.input(|i| {
@@ -389,7 +393,6 @@ impl Rail {
                 let target = monitor_at(screens, press.last).unwrap_or(home);
                 let point = pos2(press.last.x / scale, press.last.y / scale);
                 let velocity = press.velocity(time, scale);
-                let before = self.dock;
                 self.dock.drop_at(
                     dock::logical_rect(target, scale),
                     point,
@@ -398,7 +401,6 @@ impl Rail {
                     target == home,
                 );
                 self.dock.monitor = Some(target.center());
-                self.drop_pending |= self.dock != before;
                 if self.dock.tucked {
                     self.hover_since = None;
                     ctx.request_repaint();
@@ -421,6 +423,7 @@ impl Rail {
         let count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
         if count == 0 {
             self.selected = None;
+            self.drop_pending |= self.dock != before;
             return None;
         }
         let duration = ui.style().animation_time;
@@ -521,7 +524,8 @@ impl Rail {
             }
         }
         self.last_frame = Some(desired);
-        ui.painter().rect_filled(surface, surface.size().min_elem() / 2.0, SURFACE);
+        let radius = surface.size().min_elem() / 2.0;
+        ui.painter().rect_filled(surface, radius, palette.surface);
         let mut index = 0;
         let mut card = None;
         let mut open_card = None;
@@ -560,15 +564,15 @@ impl Rail {
                     let axis = if vertical { Vec2::Y } else { Vec2::X };
                     let half = (2.0 + 8.0 * n / 100.0).min(stride / 2.0);
                     let tick = axis * half;
-                    let color = if ring.longest_limit_spent { Color32::RED } else { reading.color() };
+                    let color = if ring.longest_limit_spent { palette.alert } else { reading.color(palette) };
                     let mut painter = ui.painter().clone();
                     if provider.stale {
-                        painter.set_opacity(0.55);
+                        painter.set_opacity(palette.stale);
                     }
                     painter.multiply_opacity(1.0 - faces);
                     painter.line_segment([center - tick, center + tick], Stroke::new(3.0, color));
                     if reading.near_limit() && !ring.longest_limit_spent {
-                        painter.circle_filled(center - tick - axis * 4.0, 2.0, Color32::RED);
+                        painter.circle_filled(center - tick - axis * 4.0, 2.0, palette.alert);
                     }
                 }
                 if faces > 0.0 {
@@ -586,18 +590,22 @@ impl Rail {
                     let mut painter = ui.painter().clone();
                     painter.multiply_opacity(faces);
                     let ring_center = center + offset * expansion;
-                    if self.dock.look == dock::Look::Classic {
+                    if palette.gloss {
                         anchor = ring_center;
                     }
                     let diameter = diameter.min(stride).min(cross);
-                    reading.paint(&painter, &self.marks, ring_center, diameter);
+                    reading.paint(&painter, &self.marks, ring_center, diameter, palette);
                     if caption_fits && caption_opacity > 0.0 {
                         let (offset, align) = if stacked {
                             (vec2(0.0, if vertical { 29.0 } else { 19.0 }), Align2::CENTER_CENTER)
                         } else {
                             (vec2(13.5, 0.0), Align2::LEFT_CENTER)
                         };
-                        let color = Color32::from_white_alpha(if provider.stale { 109 } else { 217 });
+                        let color = if provider.stale {
+                            palette.primary.gamma_multiply(palette.stale)
+                        } else {
+                            palette.primary
+                        };
                         let label = painter.layout_no_wrap(reading.caption(), self.caption_font.clone(), color);
                         let pos = align.anchor_size(center + offset, label.size()).min;
                         let ink = label.mesh_bounds.translate(pos.to_vec2());
@@ -636,7 +644,12 @@ impl Rail {
                 index += 1;
             }
         }
-        classic::finish(ui, surface, surface.size().min_elem() / 2.0, &self.marks.gloss, true, None);
+        if palette.gloss {
+            classic::finish(ui, surface, radius, &self.marks.gloss, true, None);
+        } else {
+            ui.painter().rect_stroke(surface, radius, Stroke::new(1.0, palette.border), egui::StrokeKind::Inside);
+        }
+        self.drop_pending |= self.dock != before;
         ctx.request_repaint_after(Duration::from_secs(60));
         if open_card.is_some() {
             return open_card;
@@ -869,7 +882,11 @@ mod tests {
                         .shapes
                         .iter()
                         .find_map(|s| match &s.shape {
-                            egui::Shape::Rect(r) if r.fill == SURFACE => Some(r.rect),
+                            egui::Shape::Rect(r)
+                                if r.fill == Palette::of(rail.dock.look, ctx.theme() == egui::Theme::Dark).surface =>
+                            {
+                                Some(r.rect)
+                            }
                             _ => None,
                         })
                         .unwrap();
@@ -970,13 +987,14 @@ mod tests {
                 });
                 out.textures_delta.clear();
                 let frame = rail.last_frame.unwrap();
+                let palette = Palette::of(rail.dock.look, ctx.theme() == egui::Theme::Dark);
                 let tracks: Vec<_> = out
                     .shapes
                     .iter()
                     .filter_map(|s| match &s.shape {
                         egui::Shape::Path(p)
                             if p.closed
-                                && matches!(p.stroke.color, egui::epaint::ColorMode::Solid(crate::ring::TRACK)) =>
+                                && matches!(p.stroke.color, egui::epaint::ColorMode::Solid(color) if color == palette.track) =>
                         {
                             Some(p.visual_bounding_rect())
                         }
@@ -1010,7 +1028,7 @@ mod tests {
                         .shapes
                         .iter()
                         .find_map(|s| match &s.shape {
-                            egui::Shape::Rect(rect) if rect.fill == SURFACE => {
+                            egui::Shape::Rect(rect) if rect.fill == palette.surface => {
                                 Some(rect.rect.translate(host.min.to_vec2()))
                             }
                             _ => None,

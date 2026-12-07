@@ -1,8 +1,8 @@
 use crate::dock::Edge;
-use eframe::egui::{self, Color32, Pos2, Rect, Ui, vec2};
+use crate::palette::{self, CLEAR, Palette, TEXTURE_TINT};
+use eframe::egui::{self, Pos2, Rect, Ui, vec2};
 use egui::epaint::{PathStroke, RectShape, RoundedRect, tessellator::path};
 
-pub const SURFACE: Color32 = Color32::from_rgb(6, 6, 8);
 pub const TAIL: i8 = 13;
 
 pub fn gloss(ctx: &egui::Context) -> egui::TextureHandle {
@@ -18,17 +18,10 @@ pub fn gloss(ctx: &egui::Context) -> egui::TextureHandle {
             } else {
                 0.08 * (1.0 - egui::remap_clamp(t, 0.26..=0.6, 0.0..=1.0))
             };
-            pixels.push(Color32::from_white_alpha((255.0 * alpha).round() as u8));
+            pixels.push(palette::gloss_highlight(alpha));
         }
     }
     ctx.load_texture("Classic highlight", egui::ColorImage::new([side, side], pixels), egui::TextureOptions::LINEAR)
-}
-
-pub fn palette(ui: &mut Ui) {
-    let v = ui.visuals_mut();
-    v.widgets.noninteractive.fg_stroke.color = Color32::from_gray(246);
-    v.weak_text_color = Some(Color32::from_gray(200));
-    v.extreme_bg_color = crate::ring::TRACK;
 }
 
 pub fn tail_margin(edge: Edge) -> egui::Margin {
@@ -57,10 +50,11 @@ fn triangle(body: Rect, edge: Edge, anchor: Pos2) -> [Pos2; 3] {
 
 // The rail already paints its base below the rings. The other surfaces paint this finish below their controls.
 pub fn finish(ui: &Ui, rect: Rect, radius: f32, gloss: &egui::TextureHandle, rim: bool, tail: Option<(Edge, Pos2)>) {
+    let palette = Palette::of(crate::dock::Look::Classic, true);
     let body = tail.map_or(rect, |(edge, _)| rect - tail_margin(edge));
     let uv = |p: Pos2| ((p - rect.min) / rect.size()).to_pos2();
     let bounds = Rect::from_min_max(uv(body.min), uv(body.max));
-    ui.painter().add(RectShape::filled(body, radius, Color32::WHITE).with_texture(gloss.id(), bounds));
+    ui.painter().add(RectShape::filled(body, radius, TEXTURE_TINT).with_texture(gloss.id(), bounds));
     if !rim {
         return;
     }
@@ -75,10 +69,10 @@ pub fn finish(ui: &Ui, rect: Rect, radius: f32, gloss: &egui::TextureHandle, rim
                 && (along(outline[(i + 1) % outline.len()]) - along(points[0])).abs() < 0.01
         }) {
             outline.splice(i + 1..i + 1, points);
-            ui.painter().add(egui::Shape::convex_polygon(points.to_vec(), SURFACE, egui::Stroke::NONE));
+            ui.painter().add(egui::Shape::convex_polygon(points.to_vec(), palette.surface, egui::Stroke::NONE));
             let mut mesh = egui::Mesh::with_texture(gloss.id());
             for p in points {
-                mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv(p), color: Color32::WHITE });
+                mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv(p), color: TEXTURE_TINT });
             }
             mesh.add_triangle(0, 1, 2);
             ui.painter().add(mesh);
@@ -87,23 +81,18 @@ pub fn finish(ui: &Ui, rect: Rect, radius: f32, gloss: &egui::TextureHandle, rim
     let rim = PathStroke::new_uv(1.0, move |_, p| {
         let diagonal = rect.size();
         let t = ((p - rect.min).dot(diagonal) / diagonal.length_sq()).clamp(0.0, 1.0);
-        if t < 0.5 {
-            Color32::from_white_alpha(107).lerp_to_gamma(crate::ring::TRACK, t * 2.0)
-        } else {
-            crate::ring::TRACK.lerp_to_gamma(Color32::from_gray(28), t * 2.0 - 1.0)
-        }
+        palette::gloss_rim(t)
     })
     .inside();
     ui.painter().add(egui::Shape::closed_line(outline, rim));
 }
 
 pub fn panel(ui: &mut Ui, radius: f32, gloss: &egui::TextureHandle, rim: bool, tail: Option<(Edge, Pos2)>) {
-    palette(ui);
     let rect = ui.max_rect();
     let body = tail.map_or(rect, |(edge, _)| rect - tail_margin(edge));
-    ui.painter().rect_filled(body, radius, SURFACE);
+    ui.painter().rect_filled(body, radius, ui.visuals().panel_fill);
     finish(ui, rect, radius, gloss, rim, tail);
-    ui.visuals_mut().panel_fill = Color32::TRANSPARENT;
+    ui.visuals_mut().panel_fill = CLEAR;
 }
 
 #[cfg(test)]

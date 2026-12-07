@@ -1,11 +1,10 @@
 use crate::{
     dock::{Dock, Look},
+    palette::{CLEAR, Palette},
     platform,
     ring::Marks,
 };
-use eframe::egui::{
-    self, Align, Color32, Frame, Layout, Margin, RichText, Role, Stroke, ThemePreference, Ui, pos2, vec2,
-};
+use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Role, Stroke, ThemePreference, Ui, pos2, vec2};
 use pulse_core::{ProviderId, UsageService};
 use std::time::SystemTime;
 
@@ -26,9 +25,9 @@ pub struct Settings {
     version_copied_until: f64,
 }
 
-fn section(ui: &mut Ui, group_fill: Color32, title: &str, contents: impl FnOnce(&mut Ui)) {
+fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
     ui.add_space(8.0);
-    let header = ui.label(RichText::new(title).size(14.0).strong());
+    let header = crate::semibold(ui, RichText::new(title).size(14.0), egui::Sense::hover());
     ui.ctx().accesskit_node_builder(header.id, |n| {
         n.set_role(Role::Heading);
         n.set_level(2);
@@ -36,12 +35,11 @@ fn section(ui: &mut Ui, group_fill: Color32, title: &str, contents: impl FnOnce(
         n.clear_value();
     });
     ui.add_space(4.0);
-    let dark = ui.visuals().dark_mode;
     Frame::new()
         .inner_margin(Margin::symmetric(12, 4))
         .corner_radius(8)
-        .fill(group_fill)
-        .stroke(Stroke::new(1.0, Color32::from_gray(if dark { 65 } else { 218 })))
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().window_stroke)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             contents(ui);
@@ -105,8 +103,7 @@ fn divider(ui: &mut Ui) {
 }
 
 fn caption(ui: &Ui, text: &str) -> RichText {
-    let ink = Color32::from_gray(if ui.visuals().dark_mode { 188 } else { 96 });
-    RichText::new(text).size(12.0).color(ink)
+    RichText::new(text).size(12.0).color(ui.visuals().weak_text_color())
 }
 
 fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked: bool) -> bool {
@@ -117,18 +114,13 @@ fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked:
         response.mark_changed();
     }
     response.widget_info(|| egui::WidgetInfo::selected(Role::Switch, ui.is_enabled(), *value, label));
-    let dark = ui.visuals().dark_mode;
-    let (accent, knob) = match (look, dark) {
-        (Look::Classic, _) => (Color32::from_rgb(0, 122, 255), Color32::WHITE),
-        (Look::Windows, true) => (Color32::from_rgb(107, 196, 243), Color32::from_gray(26)),
-        (Look::Windows, false) => (Color32::from_rgb(0, 95, 184), Color32::WHITE),
-    };
-    let ink = if dark { Color32::from_gray(210) } else { Color32::from_gray(93) };
+    let palette = Palette::of(look, ui.visuals().dark_mode);
+    let (accent, knob, ink) = (palette.toggle_on, palette.toggle_knob, palette.secondary);
     let track = egui::Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(40.0, 20.0));
     ui.painter().rect(
         track,
         10,
-        if *value { accent } else { Color32::TRANSPARENT },
+        if *value { accent } else { CLEAR },
         Stroke::new(1.0, if *value { accent } else { ink }),
         egui::StrokeKind::Inside,
     );
@@ -139,12 +131,7 @@ fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked:
         if *value || look == Look::Classic { knob } else { ink },
     );
     if response.has_focus() {
-        ui.painter().rect_stroke(
-            track.expand(3.0),
-            12,
-            Stroke::new(2.0, ui.visuals().strong_text_color()),
-            egui::StrokeKind::Outside,
-        );
+        ui.painter().rect_stroke(track.expand(3.0), 12, Stroke::new(2.0, palette.primary), egui::StrokeKind::Outside);
     }
     ui.painter().text(
         pos2(track.left() - 8.0, rect.center().y),
@@ -241,12 +228,9 @@ impl Settings {
     ) {
         #[cfg(any(windows, test))]
         crate::enforce_window_minimum(ui.ctx(), MINIMUM, &mut self.minimum_scale);
-        let bg = if ui.visuals().dark_mode { Color32::from_gray(32) } else { Color32::from_rgb(245, 245, 245) };
-        let classic = dock.look == Look::Classic;
-        if classic {
-            crate::classic::palette(ui);
-        }
-        let panel = Frame::new().inner_margin(12).fill(if classic { crate::classic::SURFACE } else { bg });
+        let palette = Palette::of(dock.look, ui.visuals().dark_mode);
+        palette.apply(ui);
+        let panel = Frame::new().inner_margin(12).fill(palette.surface);
         egui::CentralPanel::default().frame(panel).show(ui, |ui| {
             ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
@@ -255,14 +239,6 @@ impl Settings {
             scroll.floating_width = 4.0;
             scroll.dormant_handle_opacity = scroll.active_handle_opacity;
             let gutter = Margin { right: (scroll.bar_width + scroll.bar_inner_margin).ceil() as i8, ..Margin::ZERO };
-            if ui.visuals().dark_mode {
-                let visuals = ui.visuals_mut();
-                visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(236);
-                visuals.widgets.inactive.weak_bg_fill = Color32::from_gray(71);
-                visuals.widgets.inactive.bg_fill = Color32::from_gray(71);
-                visuals.widgets.hovered.weak_bg_fill = Color32::from_gray(84);
-                visuals.widgets.hovered.bg_fill = Color32::from_gray(84);
-            }
             let content =
                 egui::ScrollArea::vertical().content_margin(gutter).auto_shrink([false, true]).show(ui, |ui| {
                     self.controls(ui, service, dock, marks);
@@ -295,7 +271,7 @@ impl Settings {
     }
 
     fn controls(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &mut Dock, marks: &Marks) {
-        let title = ui.label(RichText::new("Settings").size(28.0).strong());
+        let title = crate::semibold(ui, RichText::new("Settings").size(28.0), egui::Sense::hover());
         ui.ctx().accesskit_node_builder(title.id, |n| {
             n.set_role(Role::Heading);
             n.set_level(1);
@@ -305,12 +281,7 @@ impl Settings {
         let mut prefs = service.prefs();
         let before = prefs.clone();
         let report = service.report_all(SystemTime::now());
-        let group = match (dock.look, ui.visuals().dark_mode) {
-            (Look::Classic, _) => Color32::from_rgb(24, 24, 27),
-            (_, true) => Color32::from_gray(48),
-            (_, false) => Color32::WHITE,
-        };
-        section(ui, group, "Accounts", |ui| {
+        section(ui, "Accounts", |ui| {
             for (i, id) in before.order.iter().copied().enumerate() {
                 ui.push_id(id, |ui| {
                     if i > 0 {
@@ -371,7 +342,7 @@ impl Settings {
             service.set_prefs(prefs);
             crate::wake_root(ui.ctx());
         }
-        section(ui, group, "Desktop rings", |ui| {
+        section(ui, "Desktop rings", |ui| {
             toggle_row(ui, dock.look, "Show desktop rings", "", &mut dock.show);
             divider(ui);
             toggle_row(ui, dock.look, "Always on top", "", &mut dock.topmost);
@@ -392,7 +363,7 @@ impl Settings {
                 &mut dock.peek,
             );
         });
-        section(ui, group, "Appearance", |ui| {
+        section(ui, "Appearance", |ui| {
             let previous = (dock.look, dock.theme);
             choice(ui, "Look", "look", &mut dock.look, &[(Look::Windows, "Windows"), (Look::Classic, "Pulse Classic")]);
             if dock.look == Look::Windows {
@@ -414,7 +385,7 @@ impl Settings {
             }
         });
         #[cfg(windows)]
-        section(ui, group, "Startup", |ui| {
+        section(ui, "Startup", |ui| {
             if toggle_row(ui, dock.look, "Launch at login", "", &mut self.login)
                 && crate::preview::Preview::requested().is_none()
             {
@@ -424,7 +395,7 @@ impl Settings {
                 self.login = platform::launch_enabled();
             }
         });
-        section(ui, group, "Usage command", |ui| {
+        section(ui, "Usage command", |ui| {
             ui.label(caption(
                 ui,
                 "Let your coding agents check plan usage. Add this to their instructions (CLAUDE.md, AGENTS.md):",
@@ -453,7 +424,7 @@ impl Settings {
                 }
             }
         });
-        section(ui, group, "About", |ui| {
+        section(ui, "About", |ui| {
             if let Some(result) = version_row(ui, &mut self.version_copied_until, platform::copy_text) {
                 self.message = result.err().map_or_else(String::new, |e| format!("Copy failed: {e}"));
             }
@@ -520,7 +491,7 @@ fn instructions_box(
     copied_until: &mut f64,
     copy_text: impl FnOnce(&str) -> std::io::Result<()>,
 ) -> Option<std::io::Result<()>> {
-    let fill = if ui.visuals().dark_mode { Color32::from_gray(38) } else { Color32::from_gray(246) };
+    let fill = ui.visuals().faint_bg_color;
     Frame::new().fill(fill).inner_margin(10).corner_radius(8).show(ui, |ui| {
         let width = ui.available_width();
         let galley = instruction_layout(ui, instructions, width);
@@ -928,10 +899,8 @@ mod tests {
 
     #[test]
     fn classic_switch_changes_its_paint_and_keeps_keyboard_activation() {
-        for (look, accent, knob) in [
-            (Look::Classic, Color32::from_rgb(0, 122, 255), Color32::WHITE),
-            (Look::Windows, Color32::from_rgb(107, 196, 243), Color32::from_gray(26)),
-        ] {
+        for look in [Look::Classic, Look::Windows] {
+            let Palette { toggle_on: accent, toggle_knob: knob, .. } = Palette::of(look, true);
             let ctx = egui::Context::default();
             ctx.set_theme(egui::Theme::Dark);
             ctx.enable_accesskit();
@@ -1061,7 +1030,7 @@ mod tests {
                     assert!(
                         !(bounds.width() > WIDTH / 2.0
                             && bounds.top() == 12.0
-                            && mesh.vertices.iter().any(|v| v.color == Color32::TRANSPARENT)),
+                            && mesh.vertices.iter().any(|v| v.color == CLEAR)),
                         "gradient over the first visible Settings row"
                     );
                 }

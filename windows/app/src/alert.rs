@@ -30,21 +30,28 @@ impl Alert {
         !self.entries.is_empty()
     }
 
-    fn lines(&self, remaining: bool) -> impl Iterator<Item = egui::RichText> {
-        self.entries.iter().flat_map(move |((id, _), window)| {
+    fn lines(&self, remaining: bool) -> impl Iterator<Item = (String, String, Option<&str>)> {
+        self.entries.iter().map(move |((id, _), window)| {
             let percent = window.whole_percent(remaining).unwrap_or_default();
             let unit = if remaining { "left" } else { "used" };
-            let line = format!("{} · {} · {percent}% {unit}", id.display_name(), window.label);
-            std::iter::once(egui::RichText::new(line).strong())
-                .chain(window.reset_label.as_deref().map(egui::RichText::new))
+            (
+                format!("{} · {} · ", id.display_name(), window.label),
+                format!("{percent}% {unit}"),
+                window.reset_label.as_deref(),
+            )
         })
     }
 
     fn announcement(&self, remaining: bool) -> String {
         let mut text = String::from("Usage limit alert");
-        for line in self.lines(remaining) {
+        for (label, reading, reset) in self.lines(remaining) {
             text.push_str(". ");
-            text.push_str(line.text());
+            text.push_str(&label);
+            text.push_str(&reading);
+            if let Some(reset) = reset {
+                text.push_str(". ");
+                text.push_str(reset);
+            }
         }
         text
     }
@@ -74,16 +81,21 @@ impl Alert {
         let measure = |text: egui::RichText, style| {
             egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), wrap_width, style).size()
         };
-        let heading = measure(egui::RichText::new("Usage limit alert").heading(), egui::TextStyle::Heading);
+        let heading = measure(
+            egui::RichText::new("Usage limit alert").heading().variation(b"wght", 600.0),
+            egui::TextStyle::Heading,
+        );
         let spacing = ui.spacing();
         let button = (measure("Dismiss".into(), egui::TextStyle::Button) + 2.0 * spacing.button_padding)
             .max(spacing.interact_size);
         let mut width = heading.x.max(button.x);
         let mut height = heading.y + 2.0 * spacing.item_spacing.y + 8.0 + button.y;
-        for line in self.lines(remaining) {
-            let size = measure(line, egui::TextStyle::Body);
-            width = width.max(size.x);
-            height += spacing.item_spacing.y + size.y;
+        for (label, reading, reset) in self.lines(remaining) {
+            for line in std::iter::once(label + &reading).chain(reset.map(str::to_owned)) {
+                let size = measure(line.into(), egui::TextStyle::Body);
+                width = width.max(size.x);
+                height += spacing.item_spacing.y + size.y;
+            }
         }
         (egui::vec2(width.ceil(), height.ceil()) + margin).min(available)
     }
@@ -137,8 +149,15 @@ impl Alert {
                 .min_scrolled_height(0.0)
                 .max_height((ui.available_height() - footer).max(1.0))
                 .show(ui, |ui| {
-                    for line in self.lines(remaining) {
+                    for (label, reading, reset) in self.lines(remaining) {
+                        let mut line = egui::text::LayoutJob::default();
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        line.append(&label, 0.0, egui::TextFormat::simple(font.clone(), ui.visuals().text_color()));
+                        line.append(&reading, 0.0, egui::TextFormat::simple(font, ui.visuals().error_fg_color));
                         ui.label(line);
+                        if let Some(reset) = reset {
+                            ui.weak(reset);
+                        }
                     }
                     ui.ctx().accesskit_node_builder(heading, |node| {
                         if !self.announce_in_usage {

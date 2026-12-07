@@ -1,8 +1,7 @@
+use crate::palette::{self, Palette, TEXTURE_TINT};
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, Vec2};
 use pulse_core::{Provider, ProviderId, Ring};
 use std::f32::consts::{FRAC_PI_2, TAU};
-
-pub const TRACK: Color32 = Color32::from_rgb(0x30, 0x30, 0x33);
 
 // Classic's Circle.stroke is centered. epaint's circle_stroke draws outside its radius.
 fn arc(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke, percent: f32) {
@@ -24,17 +23,6 @@ fn arc(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke, percent: f3
     }
 }
 
-pub fn accent(id: ProviderId, pool: usize) -> Color32 {
-    // Classic's Display P3 accents converted to the renderer's sRGB gamut.
-    match (id, pool) {
-        (ProviderId::Claude, _) => Color32::from_rgb(255, 87, 0),
-        (ProviderId::Codex, _) => Color32::from_rgb(0, 83, 255),
-        (ProviderId::Grok, _) => Color32::from_rgb(255, 180, 0),
-        (ProviderId::Antigravity, 0) => Color32::from_rgb(128, 33, 255),
-        (ProviderId::Antigravity, _) => Color32::from_rgb(0, 208, 247),
-    }
-}
-
 pub struct Marks {
     pub gloss: TextureHandle,
     claude: TextureHandle,
@@ -43,7 +31,7 @@ pub struct Marks {
     antigravity: TextureHandle,
     openai: TextureHandle,
     cap_level: TextureHandle,
-    cap_glint: TextureHandle,
+    cap_glint: [TextureHandle; 2],
 }
 
 impl Marks {
@@ -54,25 +42,24 @@ impl Marks {
                 egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
             ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
         };
-        let glint = (0..64 * 64)
-            .map(|i| {
-                let uv = (egui::vec2((i % 64) as f32, (i / 64) as f32) + Vec2::splat(0.5)) / 64.0;
-                let light = (1.0 - (uv - egui::vec2(0.31, 0.25)).length() / 0.21).max(0.0);
-                Color32::from_white_alpha((255.0 * 0.22 * light).round() as u8)
-            })
-            .collect();
+        let cap_glint = [false, true].map(|light| {
+            let pixels = (0..64 * 64)
+                .map(|i| {
+                    let uv = (egui::vec2((i % 64) as f32, (i / 64) as f32) + Vec2::splat(0.5)) / 64.0;
+                    let intensity = (1.0 - (uv - egui::vec2(0.31, 0.25)).length() / 0.21).max(0.0);
+                    palette::cap_glint(intensity, light)
+                })
+                .collect();
+            ctx.load_texture("Cap glint", egui::ColorImage::new([64, 64], pixels), egui::TextureOptions::LINEAR)
+        });
         Self {
             gloss: crate::classic::gloss(ctx),
             cap_level: ctx.load_texture(
                 "Cap level",
-                egui::ColorImage::new([1, 2], vec![Color32::from_white_alpha(107), Color32::from_white_alpha(51)]),
+                egui::ColorImage::new([1, 2], palette::cap_level().into()),
                 egui::TextureOptions::LINEAR,
             ),
-            cap_glint: ctx.load_texture(
-                "Cap glint",
-                egui::ColorImage::new([64, 64], glint),
-                egui::TextureOptions::LINEAR,
-            ),
+            cap_glint,
             claude: load("Claude", include_bytes!("../assets/claude.png")),
             codex: load("Codex", include_bytes!("../assets/codex.png")),
             grok: load("Grok", include_bytes!("../assets/grok.png")),
@@ -86,7 +73,7 @@ impl Marks {
             let aspect = texture.aspect_ratio();
             let bounds = Rect::from_center_size(center, egui::vec2(size * aspect.min(1.0), size / aspect.max(1.0)));
             let tint =
-                if texture.id() == self.grok.id() || texture.id() == self.openai.id() { ink } else { Color32::WHITE };
+                if texture.id() == self.grok.id() || texture.id() == self.openai.id() { ink } else { TEXTURE_TINT };
             painter.image(texture.id(), bounds, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), tint);
         };
         let paired =
@@ -129,8 +116,8 @@ impl Reading<'_> {
         self.ring.near_limit
     }
 
-    pub fn color(&self) -> Color32 {
-        accent(self.provider.id, self.ring.color_index)
+    pub fn color(&self, palette: Palette) -> Color32 {
+        palette.accent(self.provider.id, self.ring.color_index)
     }
 
     pub fn name(&self) -> String {
@@ -157,17 +144,17 @@ impl Reading<'_> {
         text
     }
 
-    pub fn paint(&self, painter: &Painter, marks: &Marks, center: Pos2, size: f32) {
+    pub fn paint(&self, painter: &Painter, marks: &Marks, center: Pos2, size: f32, palette: Palette) {
         let mut face = painter.clone();
         if self.provider.stale {
-            face.multiply_opacity(0.5);
+            face.multiply_opacity(palette.stale);
         }
         if self.ring.disc.is_some() {
             let radius = size * 0.305;
-            face.circle_filled(center, radius, Color32::from_white_alpha(36));
+            face.circle_filled(center, radius, palette.cap_well());
             let level = self.percent(self.ring.disc).unwrap_or_default() / 100.0;
             let rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
-            let disc = egui::epaint::RectShape::filled(rect, radius, Color32::WHITE);
+            let disc = egui::epaint::RectShape::filled(rect, radius, TEXTURE_TINT);
             if level > 0.0 {
                 let mut clip = rect;
                 clip.min.y = clip.max.y - clip.height() * level;
@@ -175,17 +162,18 @@ impl Reading<'_> {
                 let uv = Rect::from_min_max(egui::pos2(0.0, 0.75 - 0.5 / level), egui::pos2(1.0, 0.75));
                 face.with_clip_rect(clip).add(disc.clone().with_texture(marks.cap_level.id(), uv));
             }
-            face.add(disc.with_texture(marks.cap_glint.id(), Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0))));
+            let glint = marks.cap_glint[usize::from(palette.light())].id();
+            face.add(disc.with_texture(glint, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0))));
             let rim = (2.0 * radius * 0.03).max(0.5);
-            arc(&face, center, radius - rim / 2.0, Stroke::new(rim, Color32::from_white_alpha(41)), 100.0);
+            arc(&face, center, radius - rim / 2.0, Stroke::new(rim, palette.cap_edge()), 100.0);
         }
         let outer = self.percent(self.ring.outer).unwrap_or_default();
         if outer < 100.0 {
-            arc(&face, center, size * 0.5, Stroke::new(size * 0.12, TRACK), 100.0);
+            arc(&face, center, size * 0.5, Stroke::new(size * 0.12, palette.track), 100.0);
         }
-        arc(&face, center, size * 0.5, Stroke::new(size * 0.12, self.color()), outer);
+        arc(&face, center, size * 0.5, Stroke::new(size * 0.12, self.color(palette)), outer);
         if let Some(inner) = self.percent(self.ring.inner) {
-            arc(&face, center, size * 0.34, Stroke::new(size * 0.07, self.color()), inner);
+            arc(&face, center, size * 0.34, Stroke::new(size * 0.07, self.color(palette)), inner);
         }
         marks.paint(
             &face,
@@ -193,13 +181,13 @@ impl Reading<'_> {
             self.ring.pool.as_deref(),
             center,
             size * 0.4,
-            Color32::from_white_alpha(217),
+            if self.ring.disc.is_some() { palette.cap_ink() } else { palette.primary },
         );
         if self.near_limit() {
             let badge = center + Vec2::splat(size * 0.34);
             let radius = (size * 0.14).max(5.0);
-            painter.circle_filled(badge, radius, Color32::from_rgb(200, 40, 54));
-            painter.text(badge, Align2::CENTER_CENTER, "!", FontId::proportional(radius * 1.7), Color32::WHITE);
+            painter.circle_filled(badge, radius, palette.alert);
+            painter.text(badge, Align2::CENTER_CENTER, "!", FontId::proportional(radius * 1.7), TEXTURE_TINT);
         }
     }
 }
@@ -218,6 +206,7 @@ mod tests {
         for theme in [egui::ThemePreference::Light, egui::ThemePreference::Dark] {
             let ctx = egui::Context::default();
             ctx.set_theme(theme);
+            let palette = Palette::of(crate::dock::Look::Windows, theme == egui::ThemePreference::Dark);
             // Get the actual cap vertices rather than an atlas quad with transparent corners.
             ctx.tessellation_options_mut(|o| o.prerasterized_discs = false);
             let marks = Marks::load(&ctx);
@@ -225,14 +214,20 @@ mod tests {
                 report.providers.iter_mut().filter(|p| matches!(p.id, ProviderId::Claude | ProviderId::Grok))
             {
                 let r = &provider.rings[0];
-                let color = accent(provider.id, r.color_index);
+                let color = palette.accent(provider.id, r.color_index);
                 for size in [28.0, 52.0] {
                     for value in [0.0, 2.0, 50.0, 100.0] {
                         for w in &mut provider.windows {
                             w.percent_used = Some(value);
                         }
                         let mut out = ctx.run_ui(Default::default(), |ui| {
-                            Reading { provider, ring: r, remaining: false }.paint(ui.painter(), &marks, center, size);
+                            Reading { provider, ring: r, remaining: false }.paint(
+                                ui.painter(),
+                                &marks,
+                                center,
+                                size,
+                                palette,
+                            );
                         });
                         out.textures_delta.clear();
                         let mut outer = false;
@@ -241,13 +236,13 @@ mod tests {
                         for item in ctx.tessellate(out.shapes, out.pixels_per_point) {
                             let Primitive::Mesh(mesh) = item.primitive else { continue };
                             for v in mesh.vertices {
-                                if v.color != color && v.color != TRACK {
+                                if v.color != color && v.color != palette.track {
                                     continue;
                                 }
                                 let radius = v.pos.distance(center);
                                 let in_outer = (radius - size * 0.5).abs() <= size * 0.06 + 0.1;
                                 let in_inner = (radius - size * 0.34).abs() <= size * 0.035 + 0.1;
-                                if v.color == TRACK {
+                                if v.color == palette.track {
                                     assert!(in_outer, "track at {radius} for size {size}");
                                     track = true;
                                 } else {
@@ -292,8 +287,15 @@ mod tests {
         }
         for (i, ring) in provider.rings.iter().enumerate() {
             let reading = Reading { provider, ring, remaining: false };
-            let mut output =
-                ctx.run_ui(Default::default(), |ui| reading.paint(ui.painter(), &marks, egui::pos2(40.0, 40.0), 52.0));
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                reading.paint(
+                    ui.painter(),
+                    &marks,
+                    egui::pos2(40.0, 40.0),
+                    52.0,
+                    Palette::of(crate::dock::Look::Classic, true),
+                )
+            });
             output.textures_delta.clear();
             let meshes = ctx.tessellate(output.shapes, output.pixels_per_point);
             let textures: Vec<_> = meshes
