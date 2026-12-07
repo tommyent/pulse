@@ -81,7 +81,8 @@ extension EnvironmentValues {
 
     /// Copies a picked picture into Pulse's folder under a new name (so nothing cached shows the old one), removes the
     /// mode's previous copy, and returns the new file's name.
-    static func copyIn(_ url: URL, light: Bool, into directory: URL = folder, appSupport: URL? = nil) throws -> String {
+    static func copyIn(_ url: URL, light: Bool, into directory: URL? = nil, appSupport: URL? = nil) throws -> String {
+        let directory = directory ?? folder
         guard PulseFlavor.current.isRealApp || !PulseStorage.isInRealFolder(directory, appSupport: appSupport) else {
             throw CocoaError(.fileWriteNoPermission, userInfo: [NSLocalizedDescriptionKey: "Wallpapers folder can't be modified outside Pulse."])
         }
