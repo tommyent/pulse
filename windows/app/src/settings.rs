@@ -11,11 +11,14 @@ use std::time::SystemTime;
 const WIDTH: f32 = 480.0;
 const MINIMUM: egui::Vec2 = vec2(380.0, 240.0);
 const SWITCH_WIDTH: f32 = 76.0;
+const TITLE: &str = "Pulse Settings";
 
 pub struct Settings {
     pub preview_look: bool,
     #[cfg(windows)]
     login: bool,
+    #[cfg(windows)]
+    pub opening: bool,
     message: String,
     fitted_content: Option<f32>,
     #[cfg(any(windows, test))]
@@ -190,6 +193,8 @@ impl Settings {
             preview_look: false,
             #[cfg(windows)]
             login: crate::preview::Preview::requested().is_none() && platform::launch_enabled(),
+            #[cfg(windows)]
+            opening: true,
             message: String::new(),
             fitted_content: None,
             #[cfg(any(windows, test))]
@@ -205,9 +210,13 @@ impl Settings {
         self.initial_viewport
             .get_or_init(|| {
                 let mut builder = egui::ViewportBuilder::default()
-                    .with_title("Pulse Settings")
+                    .with_title(TITLE)
                     .with_inner_size([WIDTH, 680.0])
                     .with_min_inner_size(MINIMUM);
+                #[cfg(windows)]
+                {
+                    builder.visible = Some(false);
+                }
                 let scale = ctx.pixels_per_point();
                 let center = ctx.input(|i| i.viewport().outer_rect.map_or(egui::Pos2::ZERO, |r| r.center()));
                 if let Some(area) = crate::dock::monitor_at(screens, center * scale) {
@@ -219,6 +228,15 @@ impl Settings {
                 builder
             })
             .clone()
+    }
+
+    #[cfg(windows)]
+    pub fn show_with_title_bar(&mut self, ctx: &egui::Context, dock: Dock) {
+        platform::sync_title_bar(ctx, TITLE, dock);
+        if std::mem::take(&mut self.opening) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 
     pub fn draw(
@@ -752,6 +770,8 @@ mod tests {
             preview_look: false,
             #[cfg(windows)]
             login: false,
+            #[cfg(windows)]
+            opening: false,
             message: String::new(),
             fitted_content: None,
             minimum_scale: None,
@@ -1208,6 +1228,8 @@ mod tests {
             preview_look: false,
             #[cfg(windows)]
             login: false,
+            #[cfg(windows)]
+            opening: false,
             message: String::new(),
             fitted_content: None,
             minimum_scale: None,

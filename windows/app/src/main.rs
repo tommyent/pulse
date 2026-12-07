@@ -26,6 +26,7 @@ use tray_icon::{
 };
 
 const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
+const USAGE_TITLE: &str = "Pulse usage";
 const USAGE_MINIMUM: egui::Vec2 = vec2(280.0, 220.0);
 
 #[cfg(any(windows, test))]
@@ -64,11 +65,16 @@ fn wake_root(ctx: &egui::Context) {
 }
 
 #[cfg(any(windows, test))]
-fn prepare_hidden_rail(ctx: &egui::Context, builder: egui::ViewportBuilder, initial: Rect) -> egui::ViewportBuilder {
-    ctx.send_viewport_cmd_to(rail::id(), Cmd::RequestPaintWhileHidden);
+fn request_hidden_child_paint(ctx: &egui::Context, child: Id) {
+    ctx.send_viewport_cmd_to(child, Cmd::RequestPaintWhileHidden);
     // The new child has no HWND yet. A full root pass delivers its buffered paint request after creation.
     ctx.send_viewport_cmd_to(Id::ROOT, Cmd::RequestPaintWhileHidden);
     ctx.request_repaint_after(Duration::from_millis(30));
+}
+
+#[cfg(any(windows, test))]
+fn prepare_hidden_rail(ctx: &egui::Context, builder: egui::ViewportBuilder, initial: Rect) -> egui::ViewportBuilder {
+    request_hidden_child_paint(ctx, rail::id());
     builder.with_visible(false).with_inner_size(initial.size()).with_position(initial.min)
 }
 
@@ -194,7 +200,7 @@ fn main() -> eframe::Result {
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Pulse usage")
+            .with_title(USAGE_TITLE)
             .with_transparent(true)
             .with_taskbar(false)
             .with_inner_size([380.0, 520.0])
@@ -273,6 +279,8 @@ fn main() -> eframe::Result {
             };
             cc.egui_ctx.set_theme(dock.effective_theme());
             Palette::install(&cc.egui_ctx, dock.look);
+            #[cfg(windows)]
+            platform::sync_title_bar(&cc.egui_ctx, USAGE_TITLE, dock);
             let monitor = cc.winit_window().and_then(|w| w.current_monitor()).map(|m| {
                 pos2(
                     m.position().x as f32 + m.size().width as f32 / 2.0,
@@ -595,6 +603,8 @@ impl eframe::App for Pulse {
                 }
             }
         }
+        #[cfg(windows)]
+        platform::sync_title_bar(ctx, USAGE_TITLE, self.rail.lock().unwrap().dock);
         if !self.quitting && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(Cmd::CancelClose);
             ctx.send_viewport_cmd(Cmd::Visible(false));
@@ -731,8 +741,18 @@ impl eframe::App for Pulse {
             let rail = self.rail.clone();
             let d = self.dispatch.clone();
             let areas = screens.clone();
-            let builder = settings.lock().unwrap().viewport(&ctx, &areas);
-            ctx.show_viewport_deferred(Id::from_hash_of("settings"), builder, move |ui, _| {
+            let id = Id::from_hash_of("settings");
+            let state = settings.lock().unwrap();
+            let builder = state.viewport(&ctx, &areas);
+            #[cfg(windows)]
+            let focus_settings = if state.opening {
+                request_hidden_child_paint(&ctx, id);
+                false
+            } else {
+                focus_settings
+            };
+            drop(state);
+            ctx.show_viewport_deferred(id, builder, move |ui, _| {
                 if ui.ctx().input(|i| i.viewport().close_requested()) {
                     d.send(Action::CloseSettings);
                     return;
@@ -740,16 +760,19 @@ impl eframe::App for Pulse {
                 let mut rail = rail.lock().unwrap();
                 let before = rail.dock;
                 let rail::Rail { dock, marks, .. } = &mut *rail;
-                settings.lock().unwrap().draw(ui, service.as_ref(), dock, marks, &areas);
+                let mut settings = settings.lock().unwrap();
+                settings.draw(ui, service.as_ref(), dock, marks, &areas);
+                #[cfg(windows)]
+                settings.show_with_title_bar(ui.ctx(), *dock);
                 if before != rail.dock {
                     rail.save();
                     wake_root(ui.ctx());
                 }
             });
             if focus_settings {
-                ctx.send_viewport_cmd_to(Id::from_hash_of("settings"), Cmd::Focus);
+                ctx.send_viewport_cmd_to(id, Cmd::Focus);
             } else if repaint_children {
-                ctx.request_repaint_of(Id::from_hash_of("settings"));
+                ctx.request_repaint_of(id);
             }
         }
         let alert = self.alert.lock().unwrap();

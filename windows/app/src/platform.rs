@@ -1,6 +1,48 @@
 use std::{io, process::Command};
 
 #[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TitleBarAppearance {
+    theme: eframe::egui::SystemTheme,
+    colors: [u32; 2],
+}
+
+#[cfg(any(windows, test))]
+impl From<crate::dock::Dock> for TitleBarAppearance {
+    fn from(dock: crate::dock::Dock) -> Self {
+        use eframe::egui::{Color32, SystemTheme, ThemePreference};
+        match dock.effective_theme() {
+            ThemePreference::System => Self { theme: SystemTheme::SystemDefault, colors: [u32::MAX; 2] },
+            theme => {
+                let dark = theme == ThemePreference::Dark;
+                let palette = crate::palette::Palette::of(dock.look, dark);
+                let colorref = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
+                Self {
+                    theme: if dark { SystemTheme::Dark } else { SystemTheme::Light },
+                    colors: [colorref(palette.surface), colorref(palette.primary)],
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn title_bar_uses_the_app_theme_and_restores_windows_defaults_for_auto() {
+    use crate::dock::{Dock, Look};
+    use eframe::egui::{SystemTheme, ThemePreference};
+    for (look, preference, theme, colors) in [
+        (Look::Windows, ThemePreference::Light, SystemTheme::Light, [0xf3f3f3, 0x1a1a1a]),
+        (Look::Windows, ThemePreference::Dark, SystemTheme::Dark, [0x202020, 0xffffff]),
+        (Look::Windows, ThemePreference::System, SystemTheme::SystemDefault, [u32::MAX; 2]),
+        (Look::Classic, ThemePreference::System, SystemTheme::Dark, [0x080606, 0xdadada]),
+        (Look::Classic, ThemePreference::Light, SystemTheme::Dark, [0x080606, 0xdadada]),
+    ] {
+        let caption = TitleBarAppearance::from(Dock { look, theme: preference, ..Default::default() });
+        assert_eq!((caption.theme, caption.colors), (theme, colors), "{look:?} {preference:?}");
+    }
+}
+
+#[cfg(any(windows, test))]
 fn clipboard_input(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
@@ -134,6 +176,7 @@ pub use win::*;
 mod win {
     mod accessibility;
     mod clipboard;
+    mod title_bar;
     use super::*;
     pub use accessibility::WindowAccessibility;
     pub use clipboard::copy_text;
@@ -142,6 +185,7 @@ mod win {
         os::windows::{ffi::OsStrExt, process::CommandExt},
         ptr,
     };
+    pub use title_bar::sync_title_bar;
     type Hwnd = *mut c_void;
     type Subclass = unsafe extern "system" fn(Hwnd, u32, usize, isize, usize, usize) -> isize;
     #[link(name = "comctl32")]
