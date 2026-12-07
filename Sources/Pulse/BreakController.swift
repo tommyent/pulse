@@ -97,7 +97,9 @@ final class BreakController: ObservableObject {
 
     func attach(_ state: AppState) {
         self.state = state
-        _ = MicrophoneWatch.shared   // start timing input before the first break is due
+        if !PulseStorage.isPreview {
+            _ = MicrophoneWatch.shared   // start timing input before the first break is due
+        }
         let now = Date()
         var loaded = BreakHistory(jsonLines: (try? Data(contentsOf: Self.historyURL)) ?? Data())
         if loaded.prune(now: now) { try? loaded.jsonLines.write(to: Self.historyURL, options: .atomic) }

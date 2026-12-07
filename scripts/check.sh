@@ -25,13 +25,13 @@ swiftc Sources/PulseCore/*.swift Sources/PulseCLI/main.swift -o "$OUT/pulse"
 [[ "$("$OUT/pulse" usage --help)" == *"Usage: pulse usage"* ]]
 [[ "$("$OUT/pulse" --version)" == pulse\ * ]]
 if "$OUT/pulse" bogus >/dev/null 2>&1; then echo "pulse should reject unknown subcommands"; exit 1; fi
-swiftc Sources/Pulse/Battery.swift Checks/BatteryChecks.swift -o "$OUT/battery"
+swiftc Sources/PulseCore/Models.swift Sources/Pulse/Battery.swift Checks/BatteryChecks.swift -o "$OUT/battery"
 "$OUT/battery"
 swiftc Sources/Pulse/CodexPetSprite.swift Checks/CodexPetChecks.swift -o "$OUT/pet"
 "$OUT/pet"
-swiftc Sources/Pulse/Breaks.swift Sources/Pulse/BreakTricks.swift Sources/Pulse/RexAgents.swift Checks/BreakChecks.swift -o "$OUT/break"
+swiftc Sources/PulseCore/Models.swift Sources/Pulse/Breaks.swift Sources/Pulse/BreakTricks.swift Sources/Pulse/RexAgents.swift Checks/BreakChecks.swift -o "$OUT/break"
 "$OUT/break"
-swiftc Sources/Pulse/Breaks.swift Sources/Pulse/RexAgents.swift Sources/Pulse/Agents.swift Sources/Pulse/AgentContext.swift Sources/Pulse/MicrophoneWatch.swift Checks/AgentChecks.swift -o "$OUT/agents"
+swiftc Sources/PulseCore/Models.swift Sources/Pulse/Breaks.swift Sources/Pulse/RexAgents.swift Sources/Pulse/Agents.swift Sources/Pulse/AgentContext.swift Sources/Pulse/MicrophoneWatch.swift Checks/AgentChecks.swift -o "$OUT/agents"
 "$OUT/agents"
 swiftc Sources/Pulse/BreakHats.swift Sources/Pulse/BreakTricks.swift Sources/Pulse/CodexPetSprite.swift Checks/BreakHatChecks.swift -o "$OUT/hats"
 "$OUT/hats"
@@ -41,7 +41,7 @@ swiftc -F "$SPARKLE" -Xlinker -rpath -Xlinker "$SPARKLE" \
     Sources/PulseCore/*.swift $(find Sources/Pulse -name "*.swift" ! -name PulseApp.swift) Checks/SettingsStateChecks.swift Checks/ThemeChecks.swift -o "$OUT/state"
 "$OUT/state"
 ./Checks/ClassicRenderChecks.sh   # Glass and Gloss draw byte for byte as before skins
-swiftc Sources/Pulse/HotKey.swift Checks/VoiceShortcutChecks.swift -o "$OUT/voice-shortcut"
+swiftc Sources/PulseCore/Models.swift Sources/Pulse/HotKey.swift Checks/VoiceShortcutChecks.swift -o "$OUT/voice-shortcut"
 "$OUT/voice-shortcut"
 swiftc Sources/PulseCore/Models.swift Sources/Pulse/Skin.swift Sources/Pulse/Adapters.swift Sources/Pulse/GrokLogin.swift Sources/Pulse/HotKey.swift Checks/SecurityChecks.swift -o "$OUT/security"
 "$OUT/security"
@@ -52,5 +52,5 @@ swiftc Sources/PulseCore/Models.swift Sources/Pulse/Skin.swift Sources/Pulse/Ada
 swiftc Sources/PulseCore/Models.swift Sources/Pulse/Skin.swift Sources/Pulse/Adapters.swift Sources/Pulse/GrokLogin.swift Sources/Pulse/HotKey.swift Checks/UsageParserChecks.swift -o "$OUT/usage-parsers"
 "$OUT/usage-parsers"
 ./scripts/grok-check.sh --offline
-swiftc Sources/Pulse/CodexChat.swift Sources/Pulse/VoiceBridge.swift Sources/Pulse/PetApprovals.swift Checks/CodexSessionChecks.swift -o "$OUT/codex-session"
+swiftc Sources/PulseCore/Models.swift Sources/Pulse/CodexChat.swift Sources/Pulse/VoiceBridge.swift Sources/Pulse/PetApprovals.swift Checks/CodexSessionChecks.swift -o "$OUT/codex-session"
 "$OUT/codex-session"

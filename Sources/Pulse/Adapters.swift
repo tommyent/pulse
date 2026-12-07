@@ -1038,11 +1038,74 @@ enum AntigravityAdapter {
     }
 }
 
-func fetchSnapshot(_ id: AccountID) async -> AccountSnapshot {
+/// Made-up typical usage data for Pulse Preview: all four providers healthy, realistic percentages well below 98%.
+enum PreviewFixtures {
+    static func snapshot(for id: AccountID, now: Date = .now) -> AccountSnapshot {
+        switch id {
+        case .claude:
+            return AccountSnapshot(
+                id: .claude, displayName: "Claude", planLabel: "Max (Sample)", health: .ok,
+                windows: [
+                    UsageWindow(id: "session_5h", label: "5-hour session", percentUsed: 42,
+                                resetsAt: now.addingTimeInterval(2 * 3600 + 15 * 60)),
+                    UsageWindow(id: "weekly_all", label: "Weekly", percentUsed: 61,
+                                resetsAt: now.addingTimeInterval(3 * 86400 + 4 * 3600)),
+                    UsageWindow(id: "weekly_model_sonnet", label: "Weekly (Sonnet)", percentUsed: 34,
+                                resetsAt: now.addingTimeInterval(3 * 86400 + 4 * 3600)),
+                ],
+                fetchedAt: now, source: .mock)
+        case .codex:
+            return AccountSnapshot(
+                id: .codex, displayName: "Codex", planLabel: "Pro (Sample)", health: .ok,
+                windows: [
+                    UsageWindow(id: "session_5h", label: "5-hour session", percentUsed: 28,
+                                resetsAt: now.addingTimeInterval(3 * 3600 + 40 * 60)),
+                    UsageWindow(id: "weekly_all", label: "Weekly", percentUsed: 53,
+                                resetsAt: now.addingTimeInterval(4 * 86400 + 6 * 3600)),
+                ],
+                fetchedAt: now, source: .mock)
+        case .grok:
+            return AccountSnapshot(
+                id: .grok, displayName: "Grok", planLabel: "SuperGrok (Sample)", health: .ok,
+                windows: [
+                    UsageWindow(id: "period_all", label: "Credits (weekly)", percentUsed: 46,
+                                resetsAt: now.addingTimeInterval(2 * 86400 + 18 * 3600), creditPeriod: .weekly),
+                    UsageWindow(id: "period_grok3", label: "Grok 3", percentUsed: 28,
+                                resetsAt: now.addingTimeInterval(2 * 86400 + 18 * 3600), creditPeriod: .weekly),
+                    UsageWindow(id: "period_grok4", label: "Grok 4", percentUsed: 18,
+                                resetsAt: now.addingTimeInterval(2 * 86400 + 18 * 3600), creditPeriod: .weekly),
+                ],
+                fetchedAt: now, source: .mock)
+        case .antigravity:
+            return AccountSnapshot(
+                id: .antigravity, displayName: "Antigravity", planLabel: "Ultra (Sample)", health: .ok,
+                windows: [
+                    UsageWindow(id: "session_5h", label: "5-hour", percentUsed: 35,
+                                resetsAt: now.addingTimeInterval(1 * 3600 + 50 * 60), pool: "Gemini"),
+                    UsageWindow(id: "weekly_all", label: "Weekly", percentUsed: 48,
+                                resetsAt: now.addingTimeInterval(5 * 86400), pool: "Gemini"),
+                    UsageWindow(id: "cg_5h", label: "5-hour", percentUsed: 19,
+                                resetsAt: now.addingTimeInterval(2 * 3600 + 30 * 60), pool: "Claude & GPT"),
+                    UsageWindow(id: "cg_weekly", label: "Weekly", percentUsed: 27,
+                                resetsAt: now.addingTimeInterval(5 * 86400), pool: "Claude & GPT"),
+                ],
+                fetchedAt: now, source: .mock)
+        }
+    }
+}
+
+func fetchLiveSnapshot(_ id: AccountID) async -> AccountSnapshot {
     switch id {
     case .claude: await ClaudeAdapter.fetch()
     case .codex: await CodexAdapter.fetch()
     case .grok: await GrokAdapter.fetch()
     case .antigravity: await AntigravityAdapter.fetch()
     }
+}
+
+func fetchSnapshot(_ id: AccountID,
+                   preview: Bool = PulseStorage.isPreview,
+                   live: (AccountID) async -> AccountSnapshot = fetchLiveSnapshot) async -> AccountSnapshot {
+    if preview { return PreviewFixtures.snapshot(for: id) }
+    return await live(id)
 }

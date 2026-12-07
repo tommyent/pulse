@@ -1,5 +1,8 @@
 import AppKit
 import Carbon
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 /// A tap toggles the microphone; a hold listens until release. A quick second tap, released as a tap, ends the call.
 struct VoiceShortcutGesture {
@@ -80,7 +83,8 @@ final class HotKey {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
 
-    init?(_ combo: HotKeyCombo) {
+    init?(_ combo: HotKeyCombo, preview: Bool = PulseStorage.isPreview) {
+        guard !preview else { return nil }
         guard Self.installHandler() else { return nil }
         id = Self.nextID; Self.nextID += 1
         let hotKeyID = EventHotKeyID(signature: OSType(0x504C5345 /* PLSE */), id: id)

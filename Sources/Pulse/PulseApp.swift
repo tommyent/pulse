@@ -2,7 +2,9 @@ import SwiftUI
 import Carbon.HIToolbox
 import Combine
 import os
-
+#if canImport(PulseCore)
+import PulseCore
+#endif
 /// One line per drop and per landing: how a drag went, read with
 /// `/usr/bin/log show --last 5m --predicate 'subsystem == "io.github.tommyent.pulse" AND category == "rail"'`.
 private let railLog = Logger(subsystem: "io.github.tommyent.pulse", category: "rail")
@@ -71,7 +73,7 @@ struct PulseApp: App {
         batteryAlerts = BatteryAlerts(state: state)
         BreakController.shared.attach(state)
         AgentsMonitor.shared.attach(state)
-        _ = Updates.shared.controller   // starts Sparkle's scheduled checks
+        Updates.shared.startIfAllowed()
         NSApplication.shared.setActivationPolicy(.accessory)   // no Dock icon
     }
 
@@ -195,6 +197,7 @@ final class OverlayController {
     /// the ring and its card work without it.
     private func bindAgentsKey(_ combo: HotKeyCombo?, note: String?) {
         agentsKey = nil   // unregister before registering its replacement
+        guard !PulseStorage.isPreview else { AgentsMonitor.shared.shortcutNote = nil; return }
         AgentsMonitor.shared.shortcutNote = note
         guard let combo else { return }
         agentsKey = HotKey(combo)
@@ -263,6 +266,7 @@ final class OverlayController {
     private func bindVoiceKey(_ combo: HotKeyCombo?) {
         cancelVoiceKey()
         voiceKey = nil   // unregister before registering its replacement
+        guard !PulseStorage.isPreview else { state.petVisible = false; return }
         // Hidden, the pet's call ends, the shortcut is free for other apps and running work finishes without new work.
         CodexPetSession.shared.hidden = combo == nil
         guard let combo else {

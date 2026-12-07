@@ -63,7 +63,8 @@ final class BatteryAlerts {
     }
 
     /// nil when Pushover took it; otherwise why not. Never includes the keys.
-    static func push(title: String, message: String) async -> String? {
+    static func push(title: String, message: String, preview: Bool = PulseStorage.isPreview) async -> String? {
+        guard !preview else { return "Pushover is off in Pulse Preview" }
         guard let text = try? String(contentsOf: Pushover.envFile, encoding: .utf8),
               let req = Pushover.request(title: title, message: message, keys: Pushover.keys(from: text))
         else { return "No PUSHOVER_USER and PUSHOVER_TOKEN in ~/.config/pushover.env" }

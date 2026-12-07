@@ -2,7 +2,9 @@ import AppKit
 import Combine
 import SwiftUI
 import os
-
+#if canImport(PulseCore)
+import PulseCore
+#endif
 private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "agents")
 
 /// The agents ring's state: Rex's agents while the switch is on, the failures cleared with their ×, the quiet rule in
@@ -85,7 +87,9 @@ final class AgentsMonitor: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.holdMayHaveChanged() }
             .store(in: &cancellables)
-        MicrophoneWatch.shared.changed = { [weak self] in self?.holdMayHaveChanged() }
+        if !PulseStorage.isPreview {
+            MicrophoneWatch.shared.changed = { [weak self] in self?.holdMayHaveChanged() }
+        }
         // a card closing shows the pop-up again: its reads and announcements start then, not at the next tick
         state.$cardVisible.combineLatest(state.$petVisible).dropFirst()
             .receive(on: RunLoop.main)
@@ -97,7 +101,7 @@ final class AgentsMonitor: ObservableObject {
 
     /// Looks for Rex again: at launch, and when Settings opens, where a Rex installed since should show.
     func findRex() {
-        let found = RexAgents.executable() != nil || UserDefaults.standard.simulatedAgents != nil
+        let found = PulseStorage.isPreview || RexAgents.executable() != nil || UserDefaults.standard.simulatedAgents != nil
         guard found != rexFound else { return }
         rexFound = found
         apply(settings)
@@ -147,6 +151,7 @@ final class AgentsMonitor: ObservableObject {
     }
 
     private func play(_ name: String) {
+        guard !PulseStorage.isPreview else { return }
         sound?.stop()
         sound = BatterySounds.sound(name)   // played at the system output volume
         sound?.play()
@@ -159,6 +164,7 @@ final class AgentsMonitor: ObservableObject {
     /// it's open (`AgentAlert`) it drops clicked waits, follows new waits and updates (`AlertRefresh`), never plays a
     /// second sound, and closes once nobody is left on it or nobody needs you.
     private func updateAlert(fire: Bool, after: AgentHold?, quiet: Bool) {
+        guard !PulseStorage.isPreview else { return }
         guard let state else { return }
         switch alertState.update(board, fire: fire, after: after) {
         case .none:
@@ -217,10 +223,10 @@ final class AgentsMonitor: ObservableObject {
     /// Reads what the waiting Codex agents the pop-up shows ask, from their session files, off the main thread
     /// (`AgentPopup.codexReads`). A result counts only for the wait it was read for, if that is still the agent's.
     private func readCodexAsks(_ now: Date, visible: Bool) {
+        guard !PulseStorage.isPreview else { return }
         guard !readingAsks else { return }
         let wanted = popupState.codexReads(popup, visible: visible, now: now)
         guard !wanted.isEmpty else { return }
-        readingAsks = true
         Task.detached(priority: .utility) {
             let read = wanted.map { ($0, AgentContext.codexAsks($0)) }
             await MainActor.run {
@@ -236,10 +242,10 @@ final class AgentsMonitor: ObservableObject {
     /// The open card asks for this every half minute. Each idle agent on this Mac is looked up once for its idle
     /// spell, found or not (`AgentContext.Reads`). Off the main thread, since it opens the agents' session files.
     func readContexts() {
+        guard !PulseStorage.isPreview else { return }
         guard !readingContexts else { return }
         let wanted = contextReads.wanted(among: board.rows.filter { $0.state == .idle }.map(\.agent))
         let current = contexts.filter { contextReads.covers($0.key) }
-        if current != contexts { contexts = current }   // an agent that ran again has a new context to read
         guard !wanted.isEmpty else { return }
         readingContexts = true
         Task.detached(priority: .utility) {
@@ -290,8 +296,8 @@ final class AgentsMonitor: ObservableObject {
         alertState.click(agent)     // leaves the open alert's list; closes it if nobody is left
         popupState.close([agent])   // seen: the pop-up doesn't list this wait again
         update()
+        guard !PulseStorage.isPreview else { return }
         let rex = RexAgents.executable(), click = clicks.next(), earlier = showing
-        // Only the latest click counts. An earlier one sends nothing more, and this one waits for whatever request
         // that one had under way, so the pane Rex ends on is the one clicked last.
         showing = Task { @MainActor [clicks] in
             await earlier?.value

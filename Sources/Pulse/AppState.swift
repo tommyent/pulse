@@ -136,7 +136,8 @@ final class AppState: ObservableObject {
 
         /// The shortcut to hold for the agents card and, when the chosen one can't be used, why. None is held while
         /// the agents ring isn't on the rail, so the combination stays free for other apps, or once it was cleared.
-        func agentsShortcut(rexFound: Bool) -> (combo: HotKeyCombo?, note: String?) {
+        func agentsShortcut(rexFound: Bool, preview: Bool = PulseStorage.isPreview) -> (combo: HotKeyCombo?, note: String?) {
+            guard !preview else { return (nil, nil) }
             let combo = agentsHotKey ?? .agentsDefault
             guard showOverlay, agents.onRail(rexFound: rexFound), combo != .none else { return (nil, nil) }
             if showPet != false, combo == voiceHotKey ?? .voiceDefault {
@@ -167,9 +168,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    var showsPet: Bool { persisted.showPet ?? true }
+    var showsPet: Bool { !PulseStorage.isPreview && (persisted.showPet ?? true) }
     var showPetBinding: Binding<Bool> {
-        Binding(get: { self.showsPet }, set: { self.persisted.showPet = $0 })
+        Binding(get: { self.showsPet }, set: { if !PulseStorage.isPreview { self.persisted.showPet = $0 } })
     }
 
     var voiceHotKey: HotKeyCombo { persisted.voiceHotKey ?? .voiceDefault }
@@ -232,6 +233,7 @@ final class AppState: ObservableObject {
     private static let snapshotsURL = PulseStorage.snapshotsURL
 
     init() {
+        let hadStateFile = FileManager.default.fileExists(atPath: Self.stateURL.path)
         let loaded = Persisted.load(from: Self.stateURL)
         var saved = loaded.settings
         canSave = loaded.canReplace
@@ -240,8 +242,18 @@ final class AppState: ObservableObject {
             saved.order.append(id)
             saved.enabled.insert(id)
         }
+        if PulseStorage.isPreview && !hadStateFile {
+            saved.breaks.enabled = false
+            saved.battery.alerts = false
+            saved.dock = .left
+        }
         persisted = saved
         defer { Self.shared = self }
+        if PulseStorage.isPreview {
+            snapshots = Dictionary(uniqueKeysWithValues: AccountID.allCases.map { ($0, PreviewFixtures.snapshot(for: $0)) })
+            if let first = enabledAccounts.first { selected = first }
+            return
+        }
         // last run's snapshots, shown as stale until the first live fetch lands
         var cached = (try? JSONDecoder().decode([AccountID: AccountSnapshot].self,
                                                 from: Data(contentsOf: Self.snapshotsURL))) ?? [:]
@@ -298,6 +310,11 @@ final class AppState: ObservableObject {
     }
 
     func refreshAll(manual: Bool = false) async {
+        if PulseStorage.isPreview {
+            for id in enabledAccounts { snapshots[id] = PreviewFixtures.snapshot(for: id) }
+            saveSnapshots()
+            return
+        }
         if manual { agy.manualRefresh(whileRefreshing: refreshing) }
         guard !refreshing else { refreshRequested = true; return }
         refreshing = true
@@ -333,6 +350,7 @@ final class AppState: ObservableObject {
 
     /// The windows that just crossed 98% go to Pulse's own alert, which stays on screen until dismissed.
     private func announceNearLimit(_ snap: AccountSnapshot) {
+        guard !PulseStorage.isPreview else { return }
         let before = persisted.limitAlerts ?? [:]
         var alerted = before
         let crossed = snap.newlyNearLimit(alerted: &alerted)

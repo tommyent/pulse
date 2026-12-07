@@ -54,6 +54,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
     /// Connect/Reconnect: an expired-but-refreshable CLI session is renewed silently; the web
     /// sign-in window opens only when there is no recoverable CLI auth.
     static func presentGrok(onDone: @escaping () -> Void) {
+        guard !PulseStorage.isPreview else { return }
         Task { @MainActor in
             do { _ = try await GrokAdapter.fetchCLI(); onDone() }          // renewed and billing accepts it
             catch let e as GrokError where e.health == .needsAuth { presentGrokWeb(onDone: onDone) }
@@ -63,6 +64,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
 
     /// Drop the web session only: saved cookie header + grok.com data in the shared WK store (claude.ai untouched).
     static func disconnectGrok() async {
+        guard !PulseStorage.isPreview else { return }
         Keychain.delete("grok-cookies")
         let store = WKWebsiteDataStore.default()
         let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
@@ -71,6 +73,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
     }
 
     private static func presentGrokWeb(onDone: @escaping () -> Void) {
+        guard !PulseStorage.isPreview else { return }
         present(title: "Connect Grok", url: "https://grok.com", onDone: onDone) { web in
             let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
             // guests get grok.com cookies too; only a signed-in session (sso cookie + real quota) counts
@@ -81,6 +84,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
     }
 
     static func presentClaude(onDone: @escaping () -> Void) {
+        guard !PulseStorage.isPreview else { return }
         present(title: "Connect Claude", url: "https://claude.ai/login", onDone: onDone) { _ in
             // login shares the default WKWebsiteDataStore with the hidden fetcher
             guard await ClaudeWeb.shared.fetchUsage().usage != nil else { return false }
@@ -92,7 +96,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
     private static func present(title: String, url: String,
                                 onDone: @escaping () -> Void,
                                 check: @escaping (WKWebView) async -> Bool) {
-        // a stale window for another provider (or a dead load) must not be reused as-is
+        guard !PulseStorage.isPreview else { return }
         if let cur = current, cur.window.title != title { cur.window.close() }   // windowWillClose clears current
         let login = current ?? WebLogin(title: title, url: url, check: check, onDone: onDone)
         current = login

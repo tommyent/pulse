@@ -1,6 +1,9 @@
 import Foundation
 import IOKit
 import IOKit.ps
+#if canImport(PulseCore)
+import PulseCore
+#endif
 import SwiftUI
 
 /// The internal battery right now.
@@ -284,7 +287,10 @@ enum Pushover {
         return req
     }
 
-    static var configured: Bool {
-        request(title: "", message: "", keys: keys(from: (try? String(contentsOf: envFile, encoding: .utf8)) ?? "")) != nil
+    static func configured(preview: Bool = PulseStorage.isPreview) -> Bool {
+        guard !preview else { return false }
+        return request(title: "", message: "", keys: keys(from: (try? String(contentsOf: envFile, encoding: .utf8)) ?? "")) != nil
     }
+
+    static var configured: Bool { configured(preview: PulseStorage.isPreview) }
 }

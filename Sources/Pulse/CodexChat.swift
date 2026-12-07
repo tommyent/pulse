@@ -1,6 +1,9 @@
 import Foundation
 import AppKit
 import AVFoundation
+#if canImport(PulseCore)
+import PulseCore
+#endif
 import Combine
 import os
 import UniformTypeIdentifiers
@@ -866,8 +869,8 @@ final class CodexPetSession: ObservableObject {
 
     /// `retryOnAudioGlitch` is false only for the one automatic retry below, so it can never loop.
     func startVoice(retryOnAudioGlitch: Bool = true) {
+        guard !PulseStorage.isPreview else { return }
         guard voiceState == .off else { return }
-        idleSince = nil   // the rail's waveform starts a call with the card closed: the quiet starts over
         voiceMayRetry = retryOnAudioGlitch
         callNumber += 1; voiceInputs = [:]; delegations = [:]; heard = [:]; pairedBy = [:]; repeatOf = [:]; answeredInputs = []
         forgetAsks(); answered = []; assembling = []; heardOut = []

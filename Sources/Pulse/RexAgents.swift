@@ -1,5 +1,7 @@
 import Foundation
-
+#if canImport(PulseCore)
+import PulseCore
+#endif
 /// An agent another app runs, as Rex reports it: working, blocked (waiting for you), failed, or idle (idle or done).
 struct BreakAgent: Equatable, Identifiable {
     enum App: String, CaseIterable {
@@ -142,6 +144,9 @@ private final class Unread: @unchecked Sendable { var data = Data() }
 /// that's off doesn't hold up or reset the others.
 @MainActor
 final class RexAgents: ObservableObject {
+    /// Stand-in agents used by Pulse Preview (never calls Rex, no waiting/failed agents that would alert).
+    static let previewDefaultSimulation = "claude-code working, codex working, claude-code idle"
+
     /// Where a pane is: its label, its session and its tab, from the snapshot.
     struct Place: Equatable { var label = "", session = "", window = "" }
 
@@ -167,10 +172,14 @@ final class RexAgents: ObservableObject {
     private var placeRefreshes: [String: [String: Task<Void, Never>]] = [:]   // server → session → single in-flight refresh
     private var dirtyPlaces: [String: Set<String>] = [:]                      // sessions needing one trailing refresh
     private var simulation: NSKeyValueObservation?
+    private let preview: Bool
     private let find: () -> URL?
 
     /// `find`: where the `rex` command is. Pulse looks in the usual places; a test can hand in its own.
-    init(find: @escaping () -> URL? = { RexAgents.executable() }) { self.find = find }
+    init(preview: Bool = PulseStorage.isPreview, find: @escaping () -> URL? = { RexAgents.executable() }) {
+        self.preview = preview
+        self.find = find
+    }
 
     /// Reads while anyone wants it, and stops with the last one.
     func want(_ on: Bool, for user: String) {
@@ -188,6 +197,10 @@ final class RexAgents: ObservableObject {
                     if let self, !self.users.isEmpty { self.start() }
                 }
             }
+        }
+        if preview {
+            agents = Self.simulated(UserDefaults.standard.simulatedAgents ?? Self.previewDefaultSimulation)
+            return
         }
         if let simulated = UserDefaults.standard.simulatedAgents {
             agents = Self.simulated(simulated)

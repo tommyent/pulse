@@ -496,6 +496,7 @@ struct AgentSettingsSection: View {
     var shortcut: Binding<HotKeyCombo> = .constant(.agentsDefault)
     var shortcutNote: String? = nil   // why the chosen shortcut isn't working
     var cliPath: String = UsageCommand.bundledPath()
+    var preview: Bool = PulseStorage.isPreview
     @State private var sounds: [String] = []
 
     private var onRail: Binding<Bool> {
@@ -514,7 +515,9 @@ struct AgentSettingsSection: View {
                     .disabled(!rexFound)
             } label: {
                 Text("Show agents on the rail")
-                if rexFound {
+                if preview {
+                    Text("Preview uses stand-in agents (not Rex). Shortcuts, sounds and alerts are off in Pulse Preview.")
+                } else if rexFound {
                     Text("Shows agents from Rex on this Mac and its connected Macs.")
                 } else {
                     Text("Needs Rex, which Pulse didn't find on this Mac. [Get Rex…](https://www.superlogical.com/rex)")
@@ -524,13 +527,16 @@ struct AgentSettingsSection: View {
                 HotKeyRecorder(combo: shortcut, name: "agents card shortcut", fallback: .agentsDefault, clearable: true)
             } label: {
                 Text("Shortcut for the agents card")
-                if let shortcutNote {
+                if preview {
+                    Text("Global shortcuts are off in Pulse Preview.")
+                } else if let shortcutNote {
                     Text(shortcutNote).foregroundStyle(Color.orange)
                 } else {
                     Text("Opens or closes the card from any app.")
                 }
             }
-            .disabled(!settings.onRail(rexFound: rexFound))
+            .disabled(preview || !settings.onRail(rexFound: rexFound))
+            .opacity(preview || !settings.onRail(rexFound: rexFound) ? 0.45 : 1)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Pulse reads agent status. Messages stay private and status is kept in memory.")
                     .font(.callout).foregroundStyle(.pulseSecondary)
@@ -591,8 +597,11 @@ struct AgentSettingsSection: View {
                     .font(.caption).foregroundStyle(.pulseSecondary)
             }
         }
-        .disabled(!rexFound)
-        UsageCLISettingsSection(commandPath: cliPath)
+        .disabled(preview || !rexFound)
+        .opacity(preview || !rexFound ? 0.45 : 1)
+        if !preview {
+            UsageCLISettingsSection(commandPath: cliPath)
+        }
     }
 }
 

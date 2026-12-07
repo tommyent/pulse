@@ -1363,7 +1363,9 @@ struct MenuBarPopover: View {
                                     Text(msg).font(.caption).foregroundStyle(.pulseSecondary)
                                         .fixedSize(horizontal: false, vertical: true)   // wraps: a failure's reason is the part you need
                                 }
-                                ConnectButton(snapshot: snap)
+                                if !PulseStorage.isPreview {
+                                    ConnectButton(snapshot: snap)
+                                }
                             }
                         }
                     }
@@ -1411,14 +1413,14 @@ struct MenuBarPopover: View {
                     Toggle("Minimize rings to edge", isOn: state.tuckedBinding)
                         .disabled(!state.persisted.showOverlay)
                     Divider()
-                    Button("About Pulse") {
+                    Button("About \(PulseStorage.appName)") {
                         AboutPulse.show()
                         dismiss()
                     }
-                    Button("Check for Updates…", action: Updates.shared.checkForUpdates)
+                    Button("Check for Updates…") { Updates.shared.checkForUpdates() }
                         .disabled(!canCheckForUpdates)
                     Divider()
-                    Button("Quit Pulse") { NSApp.terminate(nil) }
+                    Button("Quit \(PulseStorage.appName)") { NSApp.terminate(nil) }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle").frame(width: 28, height: 26)
                 }
@@ -1435,7 +1437,7 @@ struct MenuBarPopover: View {
         .frame(width: 300)
         .pulseSurface(in: Rectangle(), bordered: false)   // the native menu window already supplies its rim
         .ignoresSafeArea()   // the window reserves vertical insets even though the popover draws its own surface
-        .onReceive(Updates.shared.controller.updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
+        .onReceive(Updates.shared.canCheckForUpdatesPublisher) { canCheckForUpdates = $0 }
         .environment(\.showsRemaining, state.showsRemaining)
     }
 }
@@ -1559,25 +1561,27 @@ struct CopyPromptButton: View {
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var agents = AgentsMonitor.shared
+    let preview: Bool
     // owned by macOS, not state.json, so a change in System Settings → Login Items shows here too
     @StateObject private var loginItem: LoginItemController
     @State private var canCheckForUpdates = false
 
-    init(state: AppState, loginItem: LoginItemController? = nil) {
+    init(state: AppState, preview: Bool = PulseStorage.isPreview, loginItem: LoginItemController? = nil) {
         self.state = state
-        _loginItem = StateObject(wrappedValue: loginItem ?? LoginItemController())
+        self.preview = preview
+        _loginItem = StateObject(wrappedValue: loginItem ?? LoginItemController(preview: preview))
     }
 
     /// A sidebar of panes with Launch at login under it, the chosen pane beside it. Only the layout is grouped: every
     /// value is saved where it always was.
     var body: some View {
         SettingsLayout(selection: $state.settingsTab, footer: AnyView(LaunchAtLoginRow(controller: loginItem)),
-                       versionFooter: AnyView(SettingsVersionFooter(canCheckForUpdates: canCheckForUpdates))) {
+                       versionFooter: AnyView(SettingsVersionFooter(canCheckForUpdates: preview ? false : canCheckForUpdates, preview: preview))) {
             pane(state.settingsTab)
         }
         .background(SettingsWindowReader())
-        .navigationTitle(state.settingsTab.title)
-        .onReceive(Updates.shared.controller.updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
+        .navigationTitle(preview ? "Pulse Preview · \(state.settingsTab.title)" : state.settingsTab.title)
+        .onReceive(Updates.shared.canCheckForUpdatesPublisher) { canCheckForUpdates = preview ? false : $0 }
         .onAppear {
             loginItem.refresh()
             agents.findRex()   // a Rex installed since launch
@@ -1594,7 +1598,7 @@ struct SettingsView: View {
                     ForEach(AccountID.allCases) { id in
                         let enabled = state.persisted.enabled.contains(id)
                         let snap = state.snapshots[id]
-                        let control = Self.accountControl(for: id, enabled: enabled, snapshot: snap)
+                        let control = Self.accountControl(for: id, enabled: enabled, snapshot: snap, preview: preview)
                         VStack(alignment: .leading, spacing: 9) {
                             LabeledContent {
                                 switch control {
@@ -1650,7 +1654,8 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    Text("Subscription accounts only. API keys are not supported.")
+                    Text(preview ? "Preview uses sample usage data. Sign-ins and live accounts are off in Pulse Preview."
+                         : "Subscription accounts only. API keys are not supported.")
                         .font(.caption).foregroundStyle(.pulseSecondary)
                 }
             }
@@ -1660,24 +1665,32 @@ struct SettingsView: View {
             }
         case .battery:
             form {
-                Section { BatterySettingsSection(settings: $state.persisted.battery) }
+                Section { BatterySettingsSection(settings: $state.persisted.battery, preview: preview) }
             }
         case .codexPet:
             form {
                 Section {
-                    Toggle("Show the Codex pet", isOn: state.showPetBinding)
+                    Toggle("Show the Codex pet", isOn: preview ? .constant(false) : state.showPetBinding)
                         .accessibilityLabel("Show the Codex pet")
                         .help("Chat and live voice with Codex, separate from the Codex usage ring. Off hides the pet, ends a call, frees the shortcut and starts nothing new; work already running finishes, then Codex stops.")
-                    LabeledContent("Shortcut") { HotKeyRecorder(combo: state.voiceHotKeyBinding) }.disabled(!state.showsPet)
-                    Text("Tap to start hands-free voice; tap again to pause or resume the microphone. Hold to talk; letting go pauses the microphone while replies keep playing. Double-tap to end the call; Escape also ends it and closes the card.")
+                        .disabled(preview)
+                        .opacity(preview ? 0.45 : 1)
+                    LabeledContent("Shortcut") { HotKeyRecorder(combo: state.voiceHotKeyBinding) }
+                        .disabled(preview || !state.showsPet)
+                        .opacity(preview || !state.showsPet ? 0.45 : 1)
+                    Text(preview ? "Codex pet, live voice and global shortcuts are off in Pulse Preview."
+                         : "Tap to start hands-free voice; tap again to pause or resume the microphone. Hold to talk; letting go pauses the microphone while replies keep playing. Double-tap to end the call; Escape also ends it and closes the card.")
                         .font(.caption).foregroundStyle(.pulseSecondary)
                     PetApprovalsResetRow()
+                        .disabled(preview)
+                        .opacity(preview ? 0.45 : 1)
                 }
             }
         case .agents:
             form {
-                AgentSettingsSection(settings: $state.persisted.agents, rexFound: agents.rexFound,
-                                     shortcut: state.agentsHotKeyBinding, shortcutNote: agents.shortcutNote)
+                AgentSettingsSection(settings: $state.persisted.agents, rexFound: preview ? true : agents.rexFound,
+                                     shortcut: state.agentsHotKeyBinding, shortcutNote: preview ? nil : agents.shortcutNote,
+                                     preview: preview)
             }
         case .breaks:
             form {
@@ -1700,7 +1713,8 @@ struct SettingsView: View {
         case none
     }
 
-    static func accountControl(for id: AccountID, enabled: Bool, snapshot: AccountSnapshot?) -> AccountControl {
+    static func accountControl(for id: AccountID, enabled: Bool, snapshot: AccountSnapshot?, preview: Bool = PulseStorage.isPreview) -> AccountControl {
+        if preview { return .label("Sample data") }
         switch id {
         case .claude:
             // a stale row is still signed in the same way: only a refresh failed, and the caption says so
@@ -1882,27 +1896,32 @@ struct ResetApprovalsConfirmation: View {
 @MainActor final class LoginItemController: ObservableObject {
     @Published private(set) var status: SMAppService.Status
     @Published private(set) var errorMessage: String?
+    let isPreview: Bool
 
     private let readStatus: () -> SMAppService.Status
     private let setRegistered: (Bool) throws -> Void
 
-    init(readStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
+    init(preview: Bool = PulseStorage.isPreview,
+         readStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
          setRegistered: @escaping (Bool) throws -> Void = { on in
              try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
          },
          initialError: String? = nil) {
+        self.isPreview = preview
         self.readStatus = readStatus
         self.setRegistered = setRegistered
-        self.status = readStatus()
+        self.status = preview ? .notRegistered : readStatus()
         self.errorMessage = initialError
     }
 
     func refresh() {
+        guard !isPreview else { status = .notRegistered; errorMessage = nil; return }
         status = readStatus()
         if status == .enabled { errorMessage = nil }
     }
 
     func setEnabled(_ on: Bool) {
+        guard !isPreview else { status = .notRegistered; return }
         do {
             try setRegistered(on)
             errorMessage = nil
@@ -1921,11 +1940,17 @@ struct LaunchAtLoginRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle("Launch at login", isOn: Binding(
-                get: { controller.status == .enabled },
+                get: { !controller.isPreview && controller.status == .enabled },
                 set: { controller.setEnabled($0) }))
                 .toggleStyle(.checkbox)
                 .accessibilityLabel("Launch at login")
-            if controller.status == .requiresApproval {
+                .disabled(controller.isPreview)
+                .opacity(controller.isPreview ? 0.45 : 1)
+            if controller.isPreview {
+                Text("Off in Pulse Preview")
+                    .font(.caption2)
+                    .foregroundStyle(.pulseSecondary)
+            } else if controller.status == .requiresApproval {
                 Button("Allow Pulse in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
                     .controlSize(.small)
             }
@@ -1986,12 +2011,13 @@ struct SettingsLayout<Pane: View>: View {
 struct SettingsVersionFooter: View {
     var info = Bundle.main.infoDictionary ?? [:]
     let canCheckForUpdates: Bool
+    var preview: Bool = PulseStorage.isPreview
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(AboutPulse.line(info, includeBuild: false)).font(.caption)
+                    Text(AboutPulse.line(info, includeBuild: false, preview: preview)).font(.caption)
                     if let commit = info["PulseCommit"] as? String {
                         Text(commit).font(.caption2).monospaced()
                     }
@@ -2000,16 +2026,21 @@ struct SettingsVersionFooter: View {
                 .textSelection(.enabled)
                 CopyPromptButton(name: "Copy version for a bug report", icon: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(AboutPulse.bugReport(info), forType: .string)
+                    NSPasteboard.general.setString(AboutPulse.bugReport(info, preview: preview), forType: .string)
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
                 .help("Copy version for a bug report")
             }
-            Button("Check for Updates…", action: Updates.shared.checkForUpdates)
+            Button("Check for Updates…") { Updates.shared.checkForUpdates(preview: preview) }
                 .controlSize(.small)
                 .accessibilityLabel("Check for Updates…")
-                .disabled(!canCheckForUpdates)
+                .disabled(preview || !canCheckForUpdates)
+            if preview {
+                Text("Updates off in Preview")
+                    .font(.caption2)
+                    .foregroundStyle(.pulseSecondary)
+            }
         }
         .padding(.horizontal, 14).padding(.bottom, 12)
         .frame(width: SettingsPane.sidebarWidth, alignment: .leading)
@@ -2137,11 +2168,11 @@ extension Array where Element: Identifiable {
 /// Settings → Battery. A binding, not AppState, so it can be rendered on its own.
 struct BatterySettingsSection: View {
     @Binding var settings: BatterySettings
+    var preview: Bool = PulseStorage.isPreview
     @ObservedObject private var battery = BatteryMonitor.shared
     @State private var sounds: [String] = []
     @ObservedObject private var results = SettingsResults.shared
     @State private var pushoverReady = false
-
     var body: some View {
         if battery.reading == nil {
             Text("This Mac has no battery.").foregroundStyle(.pulseSecondary)
@@ -2156,7 +2187,7 @@ struct BatterySettingsSection: View {
             .accessibilityLabel("Show the battery in the rail")
             .onAppear {
                 sounds = BatterySounds.all().map(\.name)
-                pushoverReady = Pushover.configured
+                pushoverReady = preview ? false : Pushover.configured(preview: preview)
             }
         Toggle("Alert when the battery is low", isOn: $settings.alerts)
             .accessibilityLabel("Alert when the battery is low")
@@ -2198,15 +2229,16 @@ struct BatterySettingsSection: View {
             Text("Your own sounds")
             Text(results.soundImport.isEmpty ? "Any audio file macOS plays. Copied into Pulse's folder." : results.soundImport)
         }
-        Toggle(isOn: Binding(get: { pushoverReady && b.pushover }, set: { settings.pushover = $0 })) {
+        Toggle(isOn: Binding(get: { !preview && pushoverReady && b.pushover }, set: { if !preview { settings.pushover = $0 } })) {
             Text("Push to your phone when critical")
-            Text(pushoverReady ? "Through Pushover, with the keys in ~/.config/pushover.env"
-                 : "Needs Pushover's PUSHOVER_USER and PUSHOVER_TOKEN in ~/.config/pushover.env")
+            Text(preview ? "Off in Pulse Preview (never reads pushover.env)"
+                 : (pushoverReady ? "Through Pushover, with the keys in ~/.config/pushover.env"
+                    : "Needs Pushover's PUSHOVER_USER and PUSHOVER_TOKEN in ~/.config/pushover.env"))
         }
         .accessibilityLabel("Push to your phone when critical")
-        .disabled(!Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady))
-        .opacity(Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady) ? 1 : 0.45)
-        if pushoverReady {
+        .disabled(preview || !Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady))
+        .opacity((!preview && Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady)) ? 1 : 0.45)
+        if !preview && pushoverReady {
             LabeledContent(results.testPush) {
                 Button("Send Test Push") {
                     results.testPush = "Sending…"
