@@ -264,7 +264,7 @@ final class BreakController: ObservableObject {
         // ~2 ms a read, so only when a call would change something: a break due or counting down, or time away
         let call = !voice && enabled && schedule.settings.waitForCalls
             && (due || previous.isCountdown || idle >= BreakSchedule.idleAway)
-            && (ending ? MicrophoneWatch.shared.appRecording() : MicrophoneWatch.shared.callActive())
+            && (ending ? MicrophoneWatch.isAppRecording() : MicrophoneWatch.isCallActive())
         if voice || call { lastCall = now }
         idle = min(idle, now.timeIntervalSince(lastCall))
         let waiting = enabled && previous == .working && due

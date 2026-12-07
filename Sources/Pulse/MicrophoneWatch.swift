@@ -1,5 +1,8 @@
 import CoreAudio
 import Foundation
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 /// Tracks continuous microphone use per audio process, including before a break or agent needs the call rule.
 /// A list change retries missing process listeners, and an input change retries the list listener.
@@ -9,7 +12,26 @@ import Foundation
 final class MicrophoneWatch {
     static let shared = MicrophoneWatch()
     static let minimumDuration: TimeInterval = 10
-    /// Lists audio processes, checks whether each is an app recording input, and manages property listeners.
+
+    /// True only in the real app process when an app has been using the microphone continuously.
+    /// Checks `flavor` before touching `shared` so preview/inert processes never start CoreAudio listeners.
+    static func isCallActive(
+        flavor: PulseFlavor = .current,
+        check: () -> Bool = { MicrophoneWatch.shared.callActive() }
+    ) -> Bool {
+        guard flavor.isRealApp else { return false }
+        return check()
+    }
+
+    /// True only in the real app process when an app is recording input right now.
+    /// Checks `flavor` before touching `shared` so preview/inert processes never start CoreAudio listeners.
+    static func isAppRecording(
+        flavor: PulseFlavor = .current,
+        check: () -> Bool = { MicrophoneWatch.shared.appRecording() }
+    ) -> Bool {
+        guard flavor.isRealApp else { return false }
+        return check()
+    }
     /// `listen` gives back what `stop` needs, or nil when the listener couldn't be added.
     struct Audio {
         var processes: () -> [AudioObjectID]

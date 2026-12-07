@@ -151,7 +151,7 @@ final class AgentsMonitor: ObservableObject {
         return AgentHold.current(settings, now: now, locked: breaks.away,
                                  onBreak: AgentHold.breakHolds(onScreen: breaks.onScreen, ended: breaks.breakEnded, now: now),
                                  voiceCall: CodexPetSession.shared.voiceState != .off, pausedUntil: breaks.pausedUntil,
-                                 microphone: MicrophoneWatch.shared.callActive)
+                                 microphone: { MicrophoneWatch.isCallActive() })
     }
 
     private func play(_ name: String) {
