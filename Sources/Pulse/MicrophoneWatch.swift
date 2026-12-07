@@ -17,20 +17,20 @@ final class MicrophoneWatch {
     /// Checks `flavor` before touching `shared` so preview/inert processes never start CoreAudio listeners.
     static func isCallActive(
         flavor: PulseFlavor = .current,
-        check: () -> Bool = { MicrophoneWatch.shared.callActive() }
+        check: (() -> Bool)? = nil
     ) -> Bool {
         guard flavor.isRealApp else { return false }
-        return check()
+        return check?() ?? MicrophoneWatch.shared.callActive()
     }
 
     /// True only in the real app process when an app is recording input right now.
     /// Checks `flavor` before touching `shared` so preview/inert processes never start CoreAudio listeners.
     static func isAppRecording(
         flavor: PulseFlavor = .current,
-        check: () -> Bool = { MicrophoneWatch.shared.appRecording() }
+        check: (() -> Bool)? = nil
     ) -> Bool {
         guard flavor.isRealApp else { return false }
-        return check()
+        return check?() ?? MicrophoneWatch.shared.appRecording()
     }
     /// `listen` gives back what `stop` needs, or nil when the listener couldn't be added.
     struct Audio {
