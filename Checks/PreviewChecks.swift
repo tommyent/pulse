@@ -121,14 +121,11 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         assert(HotKey(.voiceDefault) == nil, "HotKey must return nil in an unbundled binary")
         assert(Updates.allowsUpdater() == false, "Updates.allowsUpdater must be false in an unbundled binary")
         assert(Pushover.configured == false, "Pushover.configured must be false in an unbundled binary")
-        var loginRead = false
-        var loginSet = false
-        let inertLogin = LoginItemController(readStatus: { loginRead = true; return .enabled },
-                                             setRegistered: { _ in loginSet = true })
+        let inertLogin = LoginItemController()
         inertLogin.refresh()
         inertLogin.setEnabled(true)
-        assert(!loginRead && !loginSet && inertLogin.status == .notRegistered,
-               "LoginItemController must never call SMAppService in an unbundled binary")
+        assert(inertLogin.flavor == .inert && inertLogin.status == .notRegistered && inertLogin.errorMessage == nil,
+               "default LoginItemController must stay inert and never touch SMAppService in an unbundled binary")
     }
 
     // Inert bare-binary provider fetch check: AppState.refreshAll and fetchSnapshot never invoke live fetch.
@@ -201,7 +198,7 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         assert(HotKey(.agentsDefault, flavor: .preview) == nil, "agents HotKey must never be created in preview")
         var persisted = AppState.Persisted()
         persisted.agents.showOnRail = true
-        let shortcut = persisted.agentsShortcut(rexFound: true, flavor: .preview)
+        let shortcut = persisted.agentsShortcut(rexFound: true, preview: true)
         assert(shortcut.combo == nil && shortcut.note == nil,
                "agents shortcut must be nil in preview: \(shortcut)")
     }

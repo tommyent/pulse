@@ -136,8 +136,8 @@ final class AppState: ObservableObject {
 
         /// The shortcut to hold for the agents card and, when the chosen one can't be used, why. None is held while
         /// the agents ring isn't on the rail, so the combination stays free for other apps, or once it was cleared.
-        func agentsShortcut(rexFound: Bool, flavor: PulseFlavor = .current) -> (combo: HotKeyCombo?, note: String?) {
-            guard flavor.isRealApp else { return (nil, nil) }
+        func agentsShortcut(rexFound: Bool, preview: Bool = PulseStorage.isPreview) -> (combo: HotKeyCombo?, note: String?) {
+            guard !preview else { return (nil, nil) }
             let combo = agentsHotKey ?? .agentsDefault
             guard showOverlay, agents.onRail(rexFound: rexFound), combo != .none else { return (nil, nil) }
             if showPet != false, combo == voiceHotKey ?? .voiceDefault {

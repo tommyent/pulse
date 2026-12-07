@@ -1933,31 +1933,35 @@ struct ResetApprovalsConfirmation: View {
     @Published private(set) var errorMessage: String?
     let flavor: PulseFlavor
     var isPreview: Bool { flavor.isPreview }
+    private let liveAllowed: Bool
 
     private let readStatus: () -> SMAppService.Status
     private let setRegistered: (Bool) throws -> Void
 
     init(flavor: PulseFlavor = .current,
-         readStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
-         setRegistered: @escaping (Bool) throws -> Void = { on in
-             try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
-         },
+         readStatus: (() -> SMAppService.Status)? = nil,
+         setRegistered: ((Bool) throws -> Void)? = nil,
          initialError: String? = nil) {
         self.flavor = flavor
-        self.readStatus = readStatus
-        self.setRegistered = setRegistered
-        self.status = flavor.isRealApp ? readStatus() : .notRegistered
+        let usesSystem = readStatus == nil && setRegistered == nil
+        // Never touch SMAppService.mainApp outside the real app bundle; injected test closures still run when not preview.
+        self.liveAllowed = usesSystem ? flavor.isRealApp : !flavor.isPreview
+        self.readStatus = readStatus ?? { SMAppService.mainApp.status }
+        self.setRegistered = setRegistered ?? { on in
+            try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+        }
+        self.status = liveAllowed ? self.readStatus() : .notRegistered
         self.errorMessage = initialError
     }
 
     func refresh() {
-        guard flavor.isRealApp else { status = .notRegistered; errorMessage = nil; return }
+        guard liveAllowed else { status = .notRegistered; errorMessage = nil; return }
         status = readStatus()
         if status == .enabled { errorMessage = nil }
     }
 
     func setEnabled(_ on: Bool) {
-        guard flavor.isRealApp else { status = .notRegistered; return }
+        guard liveAllowed else { status = .notRegistered; return }
         do {
             try setRegistered(on)
             errorMessage = nil
