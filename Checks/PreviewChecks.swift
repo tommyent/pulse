@@ -529,7 +529,7 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             assertionFailure("unexpected CodexAppServer.start error: \(error)")
         }
         do {
-            _ = try CodexPetSession.petHome()
+            _ = try await MainActor.run { try CodexPetSession.petHome() }
             assertionFailure("CodexPetSession.petHome() must refuse outside real app")
         } catch CodexAppServer.Failure.notRunning {
             // expected
@@ -549,7 +549,7 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
             pet.send("hello")
             assert(pet.messages.isEmpty && !pet.thinking, "CodexPetSession(workspace:) without locateCodex must not send")
             pet.loadWorkModels()
-            assert(pet.catalog.isEmpty, "CodexPetSession(workspace:) without locateCodex must not load models")
+            assert(pet.workModels.isEmpty, "CodexPetSession(workspace:) without locateCodex must not load models")
         }
         do {
             _ = try await VoiceBridge.shared.createOffer(muted: true)
