@@ -1972,9 +1972,9 @@ struct BatterySettingsSection: View {
                     panel.begin { response in
                         guard response == .OK else { return }
                         MainActor.assumeIsolated {
-                            let rejected = BatterySounds.importFiles(panel.urls)
+                            let imported = BatterySounds.importFiles(panel.urls)
                             sounds = BatterySounds.all().map(\.name)
-                            results.soundImport = rejected.isEmpty ? "" : "Couldn't import \(rejected.joined(separator: ", "))"
+                            results.soundImport = imported.message
                         }
                     }
                 }

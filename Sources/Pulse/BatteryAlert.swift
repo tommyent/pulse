@@ -100,18 +100,49 @@ enum BatterySounds {
         return url.flatMap { NSSound(contentsOf: $0, byReference: true) }
     }
 
-    /// Copies the chosen files in; returns the ones macOS can't play.
-    static func importFiles(_ urls: [URL]) -> [String] {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    struct ImportResult: Equatable {
+        var added: [String] = []
+        var replaced: [String] = []
         var rejected: [String] = []
-        for url in urls {
-            let target = folder.appending(path: url.lastPathComponent)
-            if url.standardizedFileURL == target.standardizedFileURL { continue }   // already in the folder
-            guard NSSound(contentsOf: url, byReference: true) != nil else { rejected.append(url.lastPathComponent); continue }
-            try? FileManager.default.removeItem(at: target)   // re-importing a name replaces the old copy
-            if (try? FileManager.default.copyItem(at: url, to: target)) == nil { rejected.append(url.lastPathComponent) }
+
+        var message: String {
+            var parts: [String] = []
+            if !added.isEmpty { parts.append("Added \(added.joined(separator: ", "))") }
+            if !replaced.isEmpty { parts.append("Replaced \(replaced.joined(separator: ", "))") }
+            var text = parts.isEmpty ? "" : parts.joined(separator: "; ") + ". Choose under Low sound or Critical sound."
+            if !rejected.isEmpty {
+                let bad = "Couldn't import \(rejected.joined(separator: ", "))."
+                text = text.isEmpty ? bad : "\(text) \(bad)"
+            }
+            return text
         }
-        return rejected
+    }
+
+    /// Copies the chosen files in; reports added, replaced, and unplayable files.
+    static func importFiles(_ urls: [URL], into directory: URL = folder) -> ImportResult {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        var result = ImportResult()
+        for url in urls {
+            let target = directory.appending(path: url.lastPathComponent)
+            let soundName = target.deletingPathExtension().lastPathComponent
+            if url.standardizedFileURL == target.standardizedFileURL {
+                result.replaced.append(soundName)
+                continue
+            }
+            guard NSSound(contentsOf: url, byReference: true) != nil else {
+                result.rejected.append(url.lastPathComponent)
+                continue
+            }
+            let existed = fm.fileExists(atPath: target.path)
+            if existed { try? fm.removeItem(at: target) }   // re-importing a name replaces the old copy
+            if (try? fm.copyItem(at: url, to: target)) != nil {
+                if existed { result.replaced.append(soundName) } else { result.added.append(soundName) }
+            } else {
+                result.rejected.append(url.lastPathComponent)
+            }
+        }
+        return result
     }
 
     private static var preview: NSSound?

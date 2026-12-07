@@ -546,6 +546,22 @@ enum SettingsStateChecks {
         assert(renderedHasOtherLookLink(mode: .auto), "Edit other look link renders in Auto")
         assert(!renderedHasOtherLookLink(mode: .dark), "Edit other look link is absent in Dark")
         assert(!renderedHasOtherLookLink(mode: .light), "Edit other look link is absent in Light")
+        // Finding 14: Battery sound import reports added, replaced, and rejected sounds with where to choose them.
+        let soundDir = FileManager.default.temporaryDirectory.appending(path: "pulse-sounds-\(UUID().uuidString)")
+        let soundSrc = FileManager.default.temporaryDirectory.appending(path: "pulse-sound-src-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: soundSrc, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: soundDir); try? FileManager.default.removeItem(at: soundSrc) }
+        let systemSound = URL(fileURLWithPath: "/System/Library/Sounds/Ping.aiff")
+        let sampleSound = soundSrc.appending(path: "Chime.aiff")
+        try! FileManager.default.copyItem(at: systemSound, to: sampleSound)
+        let badSound = soundSrc.appending(path: "broken.mp3")
+        try! Data("not audio".utf8).write(to: badSound)
+        let addedSound = BatterySounds.importFiles([sampleSound], into: soundDir)
+        assert(addedSound.added == ["Chime"] && addedSound.replaced.isEmpty && addedSound.rejected.isEmpty, "\(addedSound)")
+        assert(addedSound.message.contains("Added Chime") && addedSound.message.contains("Low sound") && addedSound.message.contains("Critical sound"), addedSound.message)
+        let replacedSound = BatterySounds.importFiles([sampleSound, badSound], into: soundDir)
+        assert(replacedSound.replaced == ["Chime"] && replacedSound.rejected == ["broken.mp3"], "\(replacedSound)")
+        assert(replacedSound.message.contains("Replaced Chime") && replacedSound.message.contains("Couldn't import broken.mp3"), replacedSound.message)
         switchWindow.close()
     }
 
