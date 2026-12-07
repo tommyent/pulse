@@ -37,6 +37,18 @@ final class CodexAppServer: @unchecked Sendable {
 
     /// Notifications and server-initiated requests, delivered on the main thread.
     var onNotification: ((String, [String: Any]) -> Void)?
+    /// Test/fixture seam for locating `codex`. Production (`nil`) locates the installed CLI only in the real app bundle
+    /// (or when `scripts/codex-chat-check.sh` compiles with `-D PULSE_LIVE_CODEX_DIAGNOSTIC`).
+    var locateCodex: (() -> URL?)?
+
+    private static func defaultLocateCodex() -> URL? {
+        #if PULSE_LIVE_CODEX_DIAGNOSTIC
+        return locateBinary("codex")
+        #else
+        guard PulseFlavor.current.isRealApp else { return nil }
+        return locateBinary("codex")
+        #endif
+    }
 
     private let lock = NSLock()
     private var process: Process?
@@ -69,7 +81,8 @@ final class CodexAppServer: @unchecked Sendable {
 
     private func spawn() async throws {
         stop()   // a process left over from a failed start must not linger
-        guard let bin = locateBinary("codex") else { throw Failure.notInstalled }
+        let locator = lock.withLock { locateCodex } ?? Self.defaultLocateCodex
+        guard let bin = locator() else { throw Failure.notInstalled }
         let gen = lock.withLock { generation += 1; return generation }
         let p = Process()
         p.executableURL = bin
@@ -538,6 +551,12 @@ final class CodexPetSession: ObservableObject {
     private let workspace: URL?
     static var defaultHome: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("codex-pet") }
     var homeFolder: URL { workspace ?? Self.defaultHome }   // where the pet's conversations run
+    private var canUseServer: Bool {
+        PulseFlavor.current.isRealApp || (workspace != nil && server.locateCodex != nil)
+    }
+    private var canStartVoice: Bool {
+        PulseFlavor.current.isRealApp || (workspace != nil && server.locateCodex != nil && Self.hasCustomMicrophoneAccess)
+    }
 
     init(workspace: URL? = nil, defaults: UserDefaults = .standard) {
         self.workspace = workspace
@@ -561,6 +580,7 @@ final class CodexPetSession: ObservableObject {
     /// Opening the card shows the conversation to continue: it reopens it without starting a turn or
     /// the microphone. With nothing saved (and the one-time look for an older one done) it starts nothing.
     func reopen() {
+        guard canUseServer else { return }
         guard threadId == nil, threadTask == nil, lookup == nil else { return }
         guard resumeId ?? defaults.string(forKey: Self.savedThreadKey) != nil || !defaults.bool(forKey: Self.legacyCheckedKey) else { return }
         let conversation = epoch
@@ -577,6 +597,7 @@ final class CodexPetSession: ObservableObject {
 
     /// Loads the models Codex offers for the work. Called when the card opens, which starts Codex if needed.
     func loadWorkModels() {
+        guard canUseServer else { return }
         guard catalog.isEmpty, !loadingWorkModels else { return }
         loadingWorkModels = true
         workModelsLoad = Task {
@@ -746,6 +767,7 @@ final class CodexPetSession: ObservableObject {
     // MARK: text
 
     func send(_ text: String) {
+        guard canUseServer else { return }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let bubble = ChatMessage(role: .user, text: text)
@@ -869,7 +891,7 @@ final class CodexPetSession: ObservableObject {
 
     /// `retryOnAudioGlitch` is false only for the one automatic retry below, so it can never loop.
     func startVoice(retryOnAudioGlitch: Bool = true) {
-        guard (workspace != nil ? !PulseFlavor.current.isPreview : PulseFlavor.current.isRealApp) else { return }
+        guard canStartVoice else { return }
         guard voiceState == .off else { return }
         voiceMayRetry = retryOnAudioGlitch
         callNumber += 1; voiceInputs = [:]; delegations = [:]; heard = [:]; pairedBy = [:]; repeatOf = [:]; answeredInputs = []
@@ -922,15 +944,19 @@ final class CodexPetSession: ObservableObject {
         }
     }
 
-    /// Microphone permission, asked for on the first call. Checks replace it and never touch the real one.
-    static var microphoneAccess: () async -> Bool = {
+    private static var hasCustomMicrophoneAccess = false
+    private static let defaultMicrophoneAccess: () async -> Bool = {
+        guard PulseFlavor.current.isRealApp else { return false }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: return true
         case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
         default: return false
         }
     }
-
+    /// Microphone permission, asked for on the first call. Checks replace it and never touch the real one.
+    static var microphoneAccess: () async -> Bool = defaultMicrophoneAccess {
+        didSet { hasCustomMicrophoneAccess = true }
+    }
     struct MicrophoneBlocked: LocalizedError {
         static let message = "Pulse can't use the microphone. Turn on Pulse in System Settings → Privacy & Security → Microphone, then start the call again."
         var errorDescription: String? { Self.message }
@@ -985,6 +1011,13 @@ final class CodexPetSession: ObservableObject {
     /// Default workspace. Extra access requires an approval; existing custom instructions survive migration.
     static func petHome(at workspace: URL? = nil) throws -> URL {
         let fm = FileManager.default
+        if let workspace {
+            guard PulseFlavor.current.isRealApp || !PulseStorage.isInRealFolder(workspace) else {
+                throw CodexAppServer.Failure.notRunning
+            }
+        } else {
+            guard PulseFlavor.current.isRealApp else { throw CodexAppServer.Failure.notRunning }
+        }
         let dir = workspace ?? defaultHome
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let agents = dir.appendingPathComponent("AGENTS.md")

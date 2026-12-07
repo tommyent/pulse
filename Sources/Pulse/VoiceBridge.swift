@@ -2,12 +2,17 @@ import Foundation
 import AppKit
 import CoreAudio
 import os
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 /// Codex's installed native voice helper owns WebRTC, microphone capture and playback.
 /// Its private, same-build protocol uses length-prefixed JSON; audio never crosses this pipe.
 @MainActor
 final class VoiceBridge {
     static let shared = VoiceBridge()
+    /// Test/fixture seam for locating `codex`. Production (`nil`) locates the installed CLI only in the real app bundle.
+    var locateCodex: (() -> URL?)?
     private var process: Process?
     private var input: FileHandle?
     private var output: FileHandle?
@@ -54,7 +59,14 @@ final class VoiceBridge {
         close()
         self.muted = muted
         lastFailureWasEarlyDeath = false
-        guard let codex = locateBinary("codex")?.resolvingSymlinksInPath() else {
+        let locator: () -> URL?
+        if let custom = locateCodex {
+            locator = custom
+        } else {
+            guard PulseFlavor.current.isRealApp else { throw CodexAppServer.Failure.notInstalled }
+            locator = { locateBinary("codex") }
+        }
+        guard let codex = locator()?.resolvingSymlinksInPath() else {
             throw CodexAppServer.Failure.notInstalled
         }
         let root = codex.deletingLastPathComponent().deletingLastPathComponent()
@@ -72,7 +84,9 @@ final class VoiceBridge {
         // Both ends of a headset drop to the hands-free rate when the microphone is its own,
         // which is what a thin, crackly call sounds like. 24 kHz here means the call is on that
         // profile; a built-in input leaves the headset at its full 44.1/48 kHz for playback.
-        mark("audio: input \(deviceRate(kAudioHardwarePropertyDefaultInputDevice)) Hz, output \(deviceRate(kAudioHardwarePropertyDefaultOutputDevice)) Hz")
+        if PulseFlavor.current.isRealApp {
+            mark("audio: input \(deviceRate(kAudioHardwarePropertyDefaultInputDevice)) Hz, output \(deviceRate(kAudioHardwarePropertyDefaultOutputDevice)) Hz")
+        }
         let run = generation
         await prewarmBluetoothInput()
         guard generation == run else { throw CodexAppServer.Failure.remote("Voice stopped.") }
@@ -266,8 +280,8 @@ final class VoiceBridge {
     /// here first and hold it until the helper has its own, so the helper only ever sees the
     /// settled hands-free rate. The headset keeps the call; nothing switches to the built-in mic.
     private func prewarmBluetoothInput() async {
-        // Only the packaged app captures audio; the offline checks drive a fake helper.
-        guard Bundle.main.bundleIdentifier != nil, let device = bluetoothInputDevice() else { return }
+        // Only the real packaged app captures audio; Preview and offline checks never prewarm Bluetooth input.
+        guard PulseFlavor.current.isRealApp, let device = bluetoothInputDevice() else { return }
         bluetoothInput = true
         var proc: AudioDeviceIOProcID?
         guard AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil, { _, _, _, _, _ in }) == noErr,

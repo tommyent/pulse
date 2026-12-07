@@ -17,6 +17,8 @@ enum CodexSessionChecks {
     static func main() async throws {
         signal(SIGPIPE, SIG_IGN)   // as PulseApp.init does; checkStartup writes to servers that just exited
         CodexPetSession.microphoneAccess = { true }   // never the real permission: a CLI asking for it would be killed
+        CodexAppServer.shared.locateCodex = { locateBinary("codex") }
+        VoiceBridge.shared.locateCodex = { locateBinary("codex") }
         let fence = CodexPetSession.fenceParts("Here:\n```text\nProjects/\n├── dev/\n```\nDone")
         assert(fence.map(\.text) == ["Here:\n", "Projects/\n├── dev/", "\nDone"] && fence.map(\.code) == [false, true, false],
                "fenced code keeps its lines, without its language tag")
