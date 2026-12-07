@@ -311,6 +311,7 @@ struct ThemeBrowser: View {
     @State private var listFrames: [String: CGRect] = [:]
     @State private var browserSize: CGSize = .zero
     @State private var buttonFrames: [String: CGRect] = [:]
+    @State private var feedbackHeight: CGFloat = 0
     @FocusState private var listFocused: Bool
 
     init(slot: ColorScheme, saved: Binding<AppState.Persisted>, themes: ThemeStore,
@@ -353,10 +354,10 @@ struct ThemeBrowser: View {
     /// Scroll anchor when the list opens so both the target row and its group heading land in view.
     static func initialScrollTarget(selection: String, imported: [PulseTheme], builtIn: [PulseTheme]) -> (id: String, anchor: UnitPoint) {
         if let idx = imported.firstIndex(where: { $0.id == selection }) {
-            return idx < 3 ? ("group-imported", .top) : (selection, .center)
+            return idx < 4 ? ("group-imported", .top) : (selection, .center)
         }
         if let idx = builtIn.firstIndex(where: { $0.id == selection }) {
-            return idx < 3 ? ("group-builtin", .top) : (selection, .center)
+            return idx < 4 ? ("group-builtin", .top) : (selection, .center)
         }
         return (selection, .top)
     }
@@ -453,7 +454,7 @@ struct ThemeBrowser: View {
             HStack(alignment: .top, spacing: 16) {
                 ScrollViewReader { reader in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
                             if !imported.isEmpty {
                                 Section {
                                     ForEach(imported) { item in
@@ -772,11 +773,17 @@ struct ThemeBrowser: View {
                 if let availableHeight, availableHeight >= 520 { return hasPinnedFailure ? 110 : 140 }
                 return hasPinnedFailure ? 46 : 72
             }()
-            ViewThatFits(in: .vertical) {
+            ScrollView {
                 content
-                ScrollView { content }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { feedbackHeight = proxy.size.height }
+                            .onChange(of: proxy.size.height) { _, h in feedbackHeight = h }
+                    })
             }
-            .frame(maxHeight: cap)
+            .scrollDisabled(feedbackHeight <= cap)
+            .frame(height: feedbackHeight > 0 ? min(feedbackHeight, cap) : nil)
             .background(browserFrameReporter(id: "feedback-scroll"))
         }
     }
