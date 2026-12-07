@@ -303,7 +303,6 @@ struct ThemeBrowser: View {
     @State private var importBatch: ThemeImportBatch?
     @State private var sessionOtherLookIDs: [String]
     @State private var actionMessage: String?
-    @State private var warningExpanded: Bool
     @State private var folderIssuesExpanded: Bool
     @State private var showsCreate = false
     @State private var pendingRemoval: PulseTheme?
@@ -316,7 +315,7 @@ struct ThemeBrowser: View {
 
     init(slot: ColorScheme, saved: Binding<AppState.Persisted>, themes: ThemeStore,
          initialImport: ThemeImportBatch? = nil, initialSelection: String? = nil,
-         initialWarningExpanded: Bool = false, initialFolderIssuesExpanded: Bool = false,
+         initialFolderIssuesExpanded: Bool = false,
          initialRemovalTarget: PulseTheme? = nil,
          availableHeight: CGFloat? = nil,
          trash: ThemeTrash = .system,
@@ -343,7 +342,6 @@ struct ThemeBrowser: View {
         _selection = State(initialValue: preferred)
         _importBatch = State(initialValue: initialImport)
         _sessionOtherLookIDs = State(initialValue: otherIDs)
-        _warningExpanded = State(initialValue: initialWarningExpanded)
         _folderIssuesExpanded = State(initialValue: initialFolderIssuesExpanded)
         _pendingRemoval = State(initialValue: initialRemovalTarget)
     }
@@ -374,7 +372,7 @@ struct ThemeBrowser: View {
         !item.builtIn && choices.filter { $0.file.name == item.file.name }.count > 1
     }
 
-    static func rowAccessibilityLabel(for item: PulseTheme, in choices: [PulseTheme], current: String, hasWarning: Bool, slot: ColorScheme? = nil) -> String {
+    static func rowAccessibilityLabel(for item: PulseTheme, in choices: [PulseTheme], current: String, hasProblem: Bool = false, slot: ColorScheme? = nil) -> String {
         let duplicate = choices.filter { $0.file.name == item.file.name }.count > 1
         var parts = [item.file.name]
         if duplicate {
@@ -385,7 +383,7 @@ struct ThemeBrowser: View {
             parts.append(item.file.appearance == .light ? "for Light look" : "for Dark look")
         }
         if item.id == current { parts.append("in use") }
-        if hasWarning { parts.append("contrast warning") }
+        if hasProblem { parts.append("reload problem") }
         return parts.joined(separator: ", ")
     }
 
@@ -502,7 +500,6 @@ struct ThemeBrowser: View {
                         }
                     }
                     .onChange(of: selection) { _, id in
-                        warningExpanded = false
                         reader.scrollTo(id)
                     }
                 }
@@ -641,7 +638,7 @@ struct ThemeBrowser: View {
 
     private func themeRow(_ item: PulseTheme, in choices: [PulseTheme], current: String) -> some View {
         let chosen = item.id == selection
-        let hasWarning = themes.warnings[item.id] != nil || themes.problems[item.id] != nil
+        let hasProblem = themes.problems[item.id] != nil
         let showFile = Self.showsFilename(for: item, in: choices)
         let otherLookTag: String? = item.file.appearance.fits(slot) ? nil : (item.file.appearance == .light ? "Light look" : "Dark look")
         let subtitleParts = [showFile ? "\(item.id).json" : nil, otherLookTag].compactMap { $0 }
@@ -671,10 +668,10 @@ struct ThemeBrowser: View {
                     Image(systemName: "checkmark").font(.caption)
                         .accessibilityLabel(otherLookTag == nil ? "In use" : "Saved for \(otherLookTag!)")
                 }
-                if hasWarning {
+                if hasProblem {
                     Image(systemName: "exclamationmark.triangle").font(.caption)
                         .foregroundStyle(ThemeFileWarning.mark(on: skin).color)
-                        .accessibilityLabel("Contrast warning")
+                        .accessibilityLabel("Theme file problem")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -691,7 +688,7 @@ struct ThemeBrowser: View {
         .buttonStyle(.plain)
         .id(item.id)
         .background(frameReporter(id: item.id))
-        .accessibilityLabel(Self.rowAccessibilityLabel(for: item, in: choices, current: isCurrentForRow ? item.id : "", hasWarning: hasWarning, slot: slot))
+        .accessibilityLabel(Self.rowAccessibilityLabel(for: item, in: choices, current: isCurrentForRow ? item.id : "", hasProblem: hasProblem, slot: slot))
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
@@ -705,11 +702,10 @@ struct ThemeBrowser: View {
 
     @ViewBuilder
     private func feedbackSection(candidate: PulseTheme, fitsSlot: Bool, hasPinnedFailure: Bool) -> some View {
-        let warningText = themes.warnings[candidate.id]
         let problemText = themes.problems[candidate.id]
         let folderHeadline = Self.folderIssuesHeadline(problemCount: themes.problems.count, notice: themes.notice)
         let hasImportDetails = importBatch.map(Self.hasImportDetails) ?? false
-        let hasFeedback = !fitsSlot || warningText != nil || problemText != nil || folderHeadline != nil || hasImportDetails || actionMessage != nil
+        let hasFeedback = !fitsSlot || problemText != nil || folderHeadline != nil || hasImportDetails || actionMessage != nil
         if hasFeedback {
             let content = VStack(alignment: .leading, spacing: 5) {
                 if !fitsSlot {
@@ -718,34 +714,6 @@ struct ThemeBrowser: View {
                     Text(Self.otherLookExplanation(theme: candidate, mode: saved.themeChoice.mode, isSaved: isSaved))
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                }
-                if let warningText {
-                    let headline = ThemeWarningSummary.headline(for: warningText)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Button {
-                            warningExpanded.toggle()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: warningExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.caption.bold()).frame(width: 10).accessibilityHidden(true)
-                                Text(headline).font(.callout)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Show contrast details: \(headline)")
-                        .accessibilityValue(warningExpanded ? "Expanded" : "Collapsed")
-                        if warningExpanded {
-                            VStack(alignment: .leading, spacing: 2) {
-                                ForEach(ThemeWarningSummary.lines(for: warningText), id: \.self) { line in
-                                    Text(line).font(.caption).foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 15)
-                        }
-                    }
                 }
                 if let problemText {
                     let described = ThemeRejectionSummary.describe(problemText)

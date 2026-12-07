@@ -69,9 +69,9 @@ each at most 8 KB.
 **A file that fails any check never draws.** Pulse keeps showing the last
 good version of that theme from this run (or your fallback theme, Glass or Gloss, if it had
 none) and writes the reasons to `<name>.error`. The theme list shows refused
-files behind its folder-problems disclosure and marks hard-to-read themes with
-⚠︎. A theme chosen for a look it doesn't belong in, or one Pulse doesn't have,
-draws your fallback theme (Glass or Gloss) there.
+files behind its folder-problems disclosure. A theme chosen for a look it
+doesn't belong in, or one Pulse doesn't have, draws your fallback theme (Glass
+or Gloss) there.
 ## The format
 
 One theme is one look, in one JSON object:
@@ -189,11 +189,10 @@ one, and a porthole around the outer channel.
 
 ## Legibility: a warning, not a refusal
 
-A theme that is hard to read still loads and draws. Pulse measures it with the
-thresholds Fable's Groove designs were measured against (WCAG contrast
-ratios), and Settings › Appearance marks it with ⚠︎ and says which text or
-colour is under them, and where (hover the line for every one). Pulse's own
-themes pass them all. If someone wants a theme readable, keep to these:
+A theme that is hard to read still loads and draws. Pulse's own themes are
+measured against the thresholds Fable's Groove designs were measured against
+(WCAG contrast ratios) and pass them all. If someone wants a theme readable,
+keep to these:
 
 - **Text, 4.5:1**, anywhere along the slab's gradient: from
   `groove.slabTop` through `groove.slab` to `groove.slabBottom`, every colour
@@ -224,8 +223,7 @@ colours on a dark floor; a theme needs nothing for it.
 ## Worked examples
 
 Each is complete. Save it here under the name given, pick it in Settings ›
-Appearance, and check that no `.error` file appears beside it (and no ⚠︎ in
-Settings).
+Appearance, and check that no `.error` file appears beside it.
 
 **A dark theme**, flat, as `ember.json` (under Dark look):
 

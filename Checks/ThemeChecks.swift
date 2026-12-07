@@ -992,8 +992,8 @@ enum ThemeChecks {
         let ember2 = darkChoices.first { $0.id == "my-ember-2" }!
         assert(ThemeBrowser.showsFilename(for: ember1, in: darkChoices) && ThemeBrowser.showsFilename(for: ember2, in: darkChoices),
                "duplicate names show their filenames")
-        let ax1 = ThemeBrowser.rowAccessibilityLabel(for: ember1, in: darkChoices, current: "classic-solid", hasWarning: false)
-        let ax2 = ThemeBrowser.rowAccessibilityLabel(for: ember2, in: darkChoices, current: "classic-solid", hasWarning: false)
+        let ax1 = ThemeBrowser.rowAccessibilityLabel(for: ember1, in: darkChoices, current: "classic-solid")
+        let ax2 = ThemeBrowser.rowAccessibilityLabel(for: ember2, in: darkChoices, current: "classic-solid")
         assert(ax1 != ax2 && ax1.contains("my-ember.json") && ax2.contains("my-ember-2.json"), "duplicate rows have distinct AX titles: \(ax1) vs \(ax2)")
 
         // warning file: reports warnings and plain-language summary
@@ -1104,9 +1104,9 @@ enum ThemeChecks {
         let normalBrowser = NSHostingController(rootView: ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store))
         let normalSize = normalBrowser.sizeThatFits(in: CGSize(width: 618, height: 0))
         assert(normalSize.width <= 651 && normalSize.height <= SettingsPane.minHeight, "ThemeBrowser fits min Settings window: \(normalSize)")
-        let batchBrowser = NSHostingController(rootView: ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store, initialImport: badFirst, initialSelection: "dim", initialWarningExpanded: true))
+        let batchBrowser = NSHostingController(rootView: ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store, initialImport: badFirst, initialSelection: "dim"))
         let batchSize = batchBrowser.sizeThatFits(in: CGSize(width: 618, height: 0))
-        assert(batchSize.width <= 651 && batchSize.height <= SettingsPane.minHeight, "ThemeBrowser with warning + batch fits min Settings window: \(batchSize)")
+        assert(batchSize.width <= 651 && batchSize.height <= SettingsPane.minHeight, "ThemeBrowser with batch fits min Settings window: \(batchSize)")
 
         // exported metadata comes back exactly (Sol's round 3 review: brackets inside strings were reformatted, and a
         // 299-character description grew past 300 and was refused): export, import, export again, byte for byte
@@ -1193,7 +1193,7 @@ enum ThemeChecks {
         let visibleInDark = ThemeBrowser.visibleImported(from: store.themes, slot: .dark, sessionOtherLookIDs: ["only-light"])
         assert(visibleInDark.contains { $0.id == "only-light" }, "other-look theme has a row under Imported while list is open")
         let lightTheme = visibleInDark.first { $0.id == "only-light" }!
-        let otherAX = ThemeBrowser.rowAccessibilityLabel(for: lightTheme, in: visibleInDark, current: "", hasWarning: false, slot: .dark)
+        let otherAX = ThemeBrowser.rowAccessibilityLabel(for: lightTheme, in: visibleInDark, current: "", slot: .dark)
         assert(otherAX == "Only Light, imported, for Light look", "other-look row marked in AX: \(otherAX)")
         // Clicking away to Gloss and back still finds Only Light in the Imported group.
         let visibleAfterClickAway = ThemeBrowser.visibleImported(from: store.themes, slot: .dark, sessionOtherLookIDs: ["only-light"])
@@ -1220,7 +1220,7 @@ enum ThemeChecks {
             }
             return (host, win)
         }
-        // C1: at 651x376 and 651x600 with long-name mixed batch + expanded warning, every button including Choose Another… is whole inside bounds and sits outside/above the feedback area.
+        // C1 (updated with Fix H): at 651x376 and 651x600 with a long-name mixed batch, every button including Choose Another… is whole inside bounds and sits outside/above the feedback area.
         let longBatch = ThemeImportBatch(items: [
             ThemeImportItem(fileName: "very-long-broken-theme-filename-that-fails-validation-check.json",
                             outcome: .failed(reason: "- appearance: missing")),
@@ -1232,7 +1232,7 @@ enum ThemeChecks {
             assert(h <= avail, "sheetHeight(\(avail)) must fit window: \(h)")
             let (_, win) = hostBrowser(
                 ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store,
-                             initialImport: longBatch, initialSelection: "dim", initialWarningExpanded: true,
+                             initialImport: longBatch, initialSelection: "dim",
                              availableHeight: avail, onListMeasure: { metrics = $0 }),
                 height: h)
             defer { win.close() }
@@ -1245,6 +1245,38 @@ enum ThemeChecks {
                        "Choose Another… must sit above the scrollable feedback area: choose=\(chooseFrame) feedback=\(feedbackRect)")
             }
         }
+        // Fix H: a theme flagged by contrast measuring ("dim") shows NO warning mark and NO warning text in Settings
+        // (checked on the rendered ThemeBrowser: row pixels on plain dark background, natural height, and AX label).
+        assert(store.warnings["dim"] != nil && store.problems["dim"] == nil, "dim fixture is flagged by measuring alone")
+        let dimTheme = store.themes.first { $0.id == "dim" }!
+        let dimAX = ThemeBrowser.rowAccessibilityLabel(for: dimTheme, in: store.choices(for: .dark), current: "classic-solid")
+        assert(!dimAX.lowercased().contains("warning") && !dimAX.lowercased().contains("contrast") && !dimAX.contains("⚠"),
+               "flagged theme AX label carries no legibility warning: \(dimAX)")
+        let dimBrowserSize = NSHostingController(rootView: ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store, initialSelection: "dim"))
+            .sizeThatFits(in: CGSize(width: 618, height: 0))
+        assert(abs(dimBrowserSize.height - normalSize.height) < 1,
+               "flagged theme adds no warning sentence/disclosure below preview: dim=\(dimBrowserSize) normal=\(normalSize)")
+        // Select "my-ember" (neighbor of "dim" under Imported) so "dim" renders unselected on plain dark background.
+        let (dimHost, dimWin) = hostBrowser(
+            ThemeBrowser(slot: .dark, saved: .constant(browserState), themes: store,
+                         initialSelection: "my-ember", availableHeight: 376),
+            height: ThemeBrowser.sheetHeight(for: 376))
+        dimWin.appearance = NSAppearance(named: .darkAqua)
+        for _ in 0 ..< 6 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); dimHost.layoutSubtreeIfNeeded() }
+        defer { dimWin.close() }
+        let dimRep = dimHost.bitmapImageRepForCachingDisplay(in: dimHost.bounds)!
+        dimHost.cacheDisplay(in: dimHost.bounds, to: dimRep)
+        let dimScale = CGFloat(dimRep.pixelsHigh) / dimHost.bounds.height
+        var warmAmberPixels = 0
+        for y in Int(45 * dimScale) ..< Int(270 * dimScale) {
+            for x in Int(140 * dimScale) ..< Int(190 * dimScale) {
+                guard let c = dimRep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if c.redComponent > 0.45, c.greenComponent > 0.25, c.redComponent - c.blueComponent > 0.25 {
+                    warmAmberPixels += 1
+                }
+            }
+        }
+        assert(warmAmberPixels == 0, "rendered list for flagged theme must draw no amber warning mark: \(warmAmberPixels) pixels")
         // C2 & C3: list grows with window height; opening on in-use Gloss or on a new import keeps row + group heading in view.
         var listHeights: [CGFloat: CGFloat] = [:]
         for avail in [CGFloat(376), CGFloat(600), CGFloat(1041)] {
