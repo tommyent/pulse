@@ -609,6 +609,7 @@ enum SettingsStateChecks {
         }
         var fakeStatus = SMAppService.Status.notRegistered
         let loginController = LoginItemController(
+            flavor: .real,
             readStatus: { fakeStatus },
             setRegistered: { on in
                 if on { throw FakeLoginError(errorDescription: "Operation not permitted by Login Items.") }

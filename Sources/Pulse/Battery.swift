@@ -287,10 +287,10 @@ enum Pushover {
         return req
     }
 
-    static func configured(preview: Bool = PulseStorage.isPreview) -> Bool {
-        guard !preview else { return false }
+    static func configured(flavor: PulseFlavor = .current) -> Bool {
+        guard flavor.isRealApp else { return false }
         return request(title: "", message: "", keys: keys(from: (try? String(contentsOf: envFile, encoding: .utf8)) ?? "")) != nil
     }
 
-    static var configured: Bool { configured(preview: PulseStorage.isPreview) }
+    static var configured: Bool { configured(flavor: .current) }
 }

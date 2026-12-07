@@ -9,7 +9,8 @@ enum Keychain {
 
     /// Update in place, add if absent: a failed write never destroys the existing item.
     @discardableResult
-    static func save(_ account: String, _ value: String) -> Bool {
+    static func save(_ account: String, _ value: String, flavor: PulseFlavor = .current) -> Bool {
+        guard flavor.isRealApp else { return false }
         let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
         let data = [kSecValueData: Data(value.utf8)] as [CFString: Any]
         let st = SecItemUpdate(q as CFDictionary, data as CFDictionary)
@@ -20,7 +21,8 @@ enum Keychain {
     }
 
     /// Pure lookup. Keychain ACLs are per-executable, so always run the /Applications build.
-    static func read(_ account: String) -> String? {
+    static func read(_ account: String, flavor: PulseFlavor = .current) -> String? {
+        guard flavor.isRealApp else { return nil }
         let q: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: service,
             kSecAttrAccount: account, kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
@@ -31,7 +33,8 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func delete(_ account: String) {
+    static func delete(_ account: String, flavor: PulseFlavor = .current) {
+        guard flavor.isRealApp else { return }
         let q: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
         ]
@@ -54,7 +57,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
     /// Connect/Reconnect: an expired-but-refreshable CLI session is renewed silently; the web
     /// sign-in window opens only when there is no recoverable CLI auth.
     static func presentGrok(onDone: @escaping () -> Void) {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         Task { @MainActor in
             do { _ = try await GrokAdapter.fetchCLI(); onDone() }          // renewed and billing accepts it
             catch let e as GrokError where e.health == .needsAuth { presentGrokWeb(onDone: onDone) }
@@ -64,7 +67,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
 
     /// Drop the web session only: saved cookie header + grok.com data in the shared WK store (claude.ai untouched).
     static func disconnectGrok() async {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         Keychain.delete("grok-cookies")
         let store = WKWebsiteDataStore.default()
         let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
@@ -73,7 +76,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
     }
 
     private static func presentGrokWeb(onDone: @escaping () -> Void) {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         present(title: "Connect Grok", url: "https://grok.com", onDone: onDone) { web in
             let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
             // guests get grok.com cookies too; only a signed-in session (sso cookie + real quota) counts
@@ -84,7 +87,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
     }
 
     static func presentClaude(onDone: @escaping () -> Void) {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         present(title: "Connect Claude", url: "https://claude.ai/login", onDone: onDone) { _ in
             // login shares the default WKWebsiteDataStore with the hidden fetcher
             guard await ClaudeWeb.shared.fetchUsage().usage != nil else { return false }
@@ -96,8 +99,7 @@ final class WebLogin: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDele
     private static func present(title: String, url: String,
                                 onDone: @escaping () -> Void,
                                 check: @escaping (WKWebView) async -> Bool) {
-        guard !PulseStorage.isPreview else { return }
-        if let cur = current, cur.window.title != title { cur.window.close() }   // windowWillClose clears current
+        guard PulseFlavor.current.isRealApp else { return }
         let login = current ?? WebLogin(title: title, url: url, check: check, onDone: onDone)
         current = login
         login.window.makeKeyAndOrderFront(nil)

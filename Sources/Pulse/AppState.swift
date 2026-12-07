@@ -136,8 +136,8 @@ final class AppState: ObservableObject {
 
         /// The shortcut to hold for the agents card and, when the chosen one can't be used, why. None is held while
         /// the agents ring isn't on the rail, so the combination stays free for other apps, or once it was cleared.
-        func agentsShortcut(rexFound: Bool, preview: Bool = PulseStorage.isPreview) -> (combo: HotKeyCombo?, note: String?) {
-            guard !preview else { return (nil, nil) }
+        func agentsShortcut(rexFound: Bool, flavor: PulseFlavor = .current) -> (combo: HotKeyCombo?, note: String?) {
+            guard flavor.isRealApp else { return (nil, nil) }
             let combo = agentsHotKey ?? .agentsDefault
             guard showOverlay, agents.onRail(rexFound: rexFound), combo != .none else { return (nil, nil) }
             if showPet != false, combo == voiceHotKey ?? .voiceDefault {
@@ -168,11 +168,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    var showsPet: Bool { !PulseStorage.isPreview && (persisted.showPet ?? true) }
+    var showsPet: Bool { flavor.isRealApp && (persisted.showPet ?? true) }
     var showPetBinding: Binding<Bool> {
-        Binding(get: { self.showsPet }, set: { if !PulseStorage.isPreview { self.persisted.showPet = $0 } })
+        Binding(get: { self.showsPet }, set: { if self.flavor.isRealApp { self.persisted.showPet = $0 } })
     }
-
     var voiceHotKey: HotKeyCombo { persisted.voiceHotKey ?? .voiceDefault }
     var voiceHotKeyBinding: Binding<HotKeyCombo> {
         Binding(get: { self.voiceHotKey }, set: { self.persisted.voiceHotKey = $0 == .voiceDefault ? nil : $0 })
@@ -223,48 +222,70 @@ final class AppState: ObservableObject {
     // the break cup's menu is up: the pointer leaves the rail to reach it, which mustn't close it; tooltips hide meanwhile
     @Published var menuOpen = false
     @Published var settingsTab = SettingsPane.appearance   // the pane Settings shows, kept while Pulse runs; Break settings… opens Breaks
+    let flavor: PulseFlavor
+    let storageDirectory: URL?
+    let stateURL: URL?
+    let snapshotsURL: URL?
+    private(set) var didStartPoll = false
+    private(set) var saveCount = 0
     private var refreshRequested = false
     private var agy = AgyPause() { didSet { if persisted.agyHold != agy.hold { persisted.agyHold = agy.hold } } }
-    private let fetches = ProviderFetches { await fetchSnapshot($0) }
+    private let fetches: ProviderFetches
     private var canSave = true   // false: saving now could erase settings Pulse couldn't read or keep a copy of
 
-    private static let dir = PulseStorage.directory
-    private static let stateURL = PulseStorage.stateURL
-    private static let snapshotsURL = PulseStorage.snapshotsURL
-
-    init() {
-        let hadStateFile = FileManager.default.fileExists(atPath: Self.stateURL.path)
-        let loaded = Persisted.load(from: Self.stateURL)
+    init(flavor: PulseFlavor = .current,
+         directory: URL? = nil,
+         fetch: (@Sendable (AccountID) async -> AccountSnapshot)? = nil) {
+        self.flavor = flavor
+        let resolvedDir = directory ?? PulseStorage.appDirectory(flavor: flavor)
+        let resolvedStateURL = resolvedDir?.appending(path: "state.json")
+        let resolvedSnapshotsURL = resolvedDir?.appending(path: "snapshots.json")
+        self.storageDirectory = resolvedDir
+        self.stateURL = resolvedStateURL
+        self.snapshotsURL = resolvedSnapshotsURL
+        self.fetches = ProviderFetches { id in
+            if let fetch {
+                guard flavor.isRealApp else { return PreviewFixtures.snapshot(for: id) }
+                return await fetch(id)
+            }
+            return await fetchSnapshot(id, flavor: flavor)
+        }
+        let hadStateFile = resolvedStateURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let loaded: (settings: Persisted, canReplace: Bool) = {
+            guard flavor != .inert, let resolvedStateURL else { return (Persisted(), false) }
+            return Persisted.load(from: resolvedStateURL)
+        }()
         var saved = loaded.settings
-        canSave = loaded.canReplace
+        canSave = flavor != .inert && loaded.canReplace
         // accounts added since state.json was written start enabled, as on a fresh install
         for id in AccountID.allCases where !saved.order.contains(id) {
             saved.order.append(id)
             saved.enabled.insert(id)
         }
-        if PulseStorage.isPreview && !hadStateFile {
+        if flavor.isPreview && !hadStateFile {
             saved.breaks.enabled = false
             saved.battery.alerts = false
             saved.dock = .left
         }
         persisted = saved
         defer { Self.shared = self }
-        if PulseStorage.isPreview {
+        guard flavor.isRealApp else {
             snapshots = Dictionary(uniqueKeysWithValues: AccountID.allCases.map { ($0, PreviewFixtures.snapshot(for: $0)) })
             if let first = enabledAccounts.first { selected = first }
             return
         }
         // last run's snapshots, shown as stale until the first live fetch lands
-        var cached = (try? JSONDecoder().decode([AccountID: AccountSnapshot].self,
-                                                from: Data(contentsOf: Self.snapshotsURL))) ?? [:]
+        var cached = resolvedSnapshotsURL.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode([AccountID: AccountSnapshot].self, from: $0) } ?? [:]
         for k in cached.keys where cached[k]?.health == .ok { cached[k]?.health = .stale }
         snapshots = cached
         // a sign-out or failed runs from before the quit hold agy back after the launch too
-        agy = AgyPause(restoring: saved.agyHold, marker: AntigravityAdapter.sessionMarker())
+        agy = AgyPause(restoring: saved.agyHold, marker: AntigravityAdapter.sessionMarker(flavor: flavor))
         if cached[.claude]?.source == .officialUsagePage { ClaudeWeb.connected = true }   // signed in before this was remembered
         if let first = enabledAccounts.first { selected = first }
 
         // shortcut: one flat 2-min poll for everything; per-adapter budgets if a provider ever throttles
+        didStartPoll = true
         Task {
             while true {
                 await refreshAll()
@@ -272,7 +293,6 @@ final class AppState: ObservableObject {
             }
         }
     }
-
     var enabledAccounts: [AccountID] {
         persisted.order.filter { persisted.enabled.contains($0) }
     }
@@ -310,9 +330,9 @@ final class AppState: ObservableObject {
     }
 
     func refreshAll(manual: Bool = false) async {
-        if PulseStorage.isPreview {
+        guard flavor.isRealApp else {
             for id in enabledAccounts { snapshots[id] = PreviewFixtures.snapshot(for: id) }
-            saveSnapshots()
+            if flavor.isPreview { saveSnapshots() }
             return
         }
         if manual { agy.manualRefresh(whileRefreshing: refreshing) }
@@ -320,13 +340,13 @@ final class AppState: ObservableObject {
         refreshing = true
         repeat {
             refreshRequested = false
-            agy.passStarted(marker: AntigravityAdapter.sessionMarker())
+            agy.passStarted(marker: AntigravityAdapter.sessionMarker(flavor: flavor))
             await withTaskGroup(of: AccountSnapshot?.self) { group in
                 for id in enabledAccounts where !(id == .antigravity && agy.paused) {
                     group.addTask { [fetches] in await fetches.answer(id) }
                 }
                 for await case let snap? in group {
-                    if snap.id == .antigravity { agy.update(with: snap, marker: AntigravityAdapter.sessionMarker()) }
+                    if snap.id == .antigravity { agy.update(with: snap, marker: AntigravityAdapter.sessionMarker(flavor: flavor)) }
                     // keep last good windows for stale display instead of blanking the card
                     if snap.windows.isEmpty, let old = snapshots[snap.id], !old.windows.isEmpty,
                        snap.health == .providerError {
@@ -344,13 +364,14 @@ final class AppState: ObservableObject {
     }
 
     private func saveSnapshots() {
-        try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(snapshots).write(to: Self.snapshotsURL, options: .atomic)
+        guard flavor != .inert, let dir = storageDirectory, let url = snapshotsURL else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(snapshots).write(to: url, options: .atomic)
     }
 
     /// The windows that just crossed 98% go to Pulse's own alert, which stays on screen until dismissed.
     private func announceNearLimit(_ snap: AccountSnapshot) {
-        guard !PulseStorage.isPreview else { return }
+        guard flavor.isRealApp else { return }
         let before = persisted.limitAlerts ?? [:]
         var alerted = before
         let crossed = snap.newlyNearLimit(alerted: &alerted)
@@ -382,8 +403,9 @@ final class AppState: ObservableObject {
     }
 
     private func save() {
-        guard canSave else { return }
-        try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(persisted).write(to: Self.stateURL, options: .atomic)
+        guard flavor != .inert, canSave, let dir = storageDirectory, let url = stateURL else { return }
+        saveCount += 1
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(persisted).write(to: url, options: .atomic)
     }
 }

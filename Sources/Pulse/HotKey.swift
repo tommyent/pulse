@@ -83,8 +83,8 @@ final class HotKey {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
 
-    init?(_ combo: HotKeyCombo, preview: Bool = PulseStorage.isPreview) {
-        guard !preview else { return nil }
+    init?(_ combo: HotKeyCombo, flavor: PulseFlavor = .current) {
+        guard flavor.isRealApp else { return nil }
         guard Self.installHandler() else { return nil }
         id = Self.nextID; Self.nextID += 1
         let hotKeyID = EventHotKeyID(signature: OSType(0x504C5345 /* PLSE */), id: id)

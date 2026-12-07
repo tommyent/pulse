@@ -15,12 +15,12 @@ final class Updates: NSObject, SPUStandardUserDriverDelegate {
 
     var isStarted: Bool { _controller != nil }
 
-    static func allowsUpdater(preview: Bool = PulseStorage.isPreview) -> Bool { !preview }
+    static func allowsUpdater(flavor: PulseFlavor = .current) -> Bool { flavor.isRealApp }
 
-    /// Starts Sparkle only when allowed (never in Pulse Preview). Returns true if started or already running.
+    /// Starts Sparkle only when allowed (real app bundle only). Returns true if started or already running.
     @discardableResult
-    func startIfAllowed(preview: Bool = PulseStorage.isPreview) -> Bool {
-        guard Self.allowsUpdater(preview: preview) else { return false }
+    func startIfAllowed(flavor: PulseFlavor = .current) -> Bool {
+        guard Self.allowsUpdater(flavor: flavor) else { return false }
         if _controller == nil {
             _controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil,
                                                        userDriverDelegate: self)
@@ -35,11 +35,10 @@ final class Updates: NSObject, SPUStandardUserDriverDelegate {
         return updater.publisher(for: \.canCheckForUpdates).eraseToAnyPublisher()
     }
 
-    func checkForUpdates(preview: Bool = PulseStorage.isPreview) {
-        guard Self.allowsUpdater(preview: preview), let controller = _controller else { return }
+    func checkForUpdates(flavor: PulseFlavor = .current) {
+        guard Self.allowsUpdater(flavor: flavor), let controller = _controller else { return }
         controller.checkForUpdates(nil)
     }
-
     var supportsGentleScheduledUpdateReminders: Bool { true }
 
     func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,

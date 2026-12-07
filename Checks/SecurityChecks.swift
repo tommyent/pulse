@@ -52,12 +52,12 @@ enum SecurityChecks {
         let combo = HotKeyCombo(keyCode: UInt32(kVK_F20), carbonModifiers: UInt32(cmdKey | controlKey | optionKey | shiftKey), label: "test")
         weak var released: HotKey?
         autoreleasepool {
-            let key = HotKey(combo)
+            let key = HotKey(combo, flavor: .real)
             assert(key != nil, "test shortcut could not register")
             released = key
         }
         assert(released == nil, "registry must not retain obsolete voice shortcuts")
-        let replacement = HotKey(combo)
+        let replacement = HotKey(combo, flavor: .real)
         assert(replacement != nil, "old shortcut must be unregistered")
 
         // Antigravity: `/usage` only reaches agy versions that treat it as a local command, never a prompt.

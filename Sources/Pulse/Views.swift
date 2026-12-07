@@ -1398,7 +1398,7 @@ struct MenuBarPopover: View {
                                     Text(msg).font(.caption).foregroundStyle(.pulseSecondary)
                                         .fixedSize(horizontal: false, vertical: true)   // wraps: a failure's reason is the part you need
                                 }
-                                if !PulseStorage.isPreview {
+                                if PulseFlavor.current.isRealApp {
                                     ConnectButton(snapshot: snap)
                                 }
                             }
@@ -1604,7 +1604,7 @@ struct SettingsView: View {
     init(state: AppState, preview: Bool = PulseStorage.isPreview, loginItem: LoginItemController? = nil) {
         self.state = state
         self.preview = preview
-        _loginItem = StateObject(wrappedValue: loginItem ?? LoginItemController(preview: preview))
+        _loginItem = StateObject(wrappedValue: loginItem ?? LoginItemController(flavor: preview ? .preview : .current))
     }
 
     /// A sidebar of panes with Launch at login under it, the chosen pane beside it. Only the layout is grouped: every
@@ -1931,32 +1931,33 @@ struct ResetApprovalsConfirmation: View {
 @MainActor final class LoginItemController: ObservableObject {
     @Published private(set) var status: SMAppService.Status
     @Published private(set) var errorMessage: String?
-    let isPreview: Bool
+    let flavor: PulseFlavor
+    var isPreview: Bool { flavor.isPreview }
 
     private let readStatus: () -> SMAppService.Status
     private let setRegistered: (Bool) throws -> Void
 
-    init(preview: Bool = PulseStorage.isPreview,
+    init(flavor: PulseFlavor = .current,
          readStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
          setRegistered: @escaping (Bool) throws -> Void = { on in
              try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
          },
          initialError: String? = nil) {
-        self.isPreview = preview
+        self.flavor = flavor
         self.readStatus = readStatus
         self.setRegistered = setRegistered
-        self.status = preview ? .notRegistered : readStatus()
+        self.status = flavor.isRealApp ? readStatus() : .notRegistered
         self.errorMessage = initialError
     }
 
     func refresh() {
-        guard !isPreview else { status = .notRegistered; errorMessage = nil; return }
+        guard flavor.isRealApp else { status = .notRegistered; errorMessage = nil; return }
         status = readStatus()
         if status == .enabled { errorMessage = nil }
     }
 
     func setEnabled(_ on: Bool) {
-        guard !isPreview else { status = .notRegistered; return }
+        guard flavor.isRealApp else { status = .notRegistered; return }
         do {
             try setRegistered(on)
             errorMessage = nil
@@ -2067,8 +2068,7 @@ struct SettingsVersionFooter: View {
                 .controlSize(.small)
                 .help("Copy version for a bug report")
             }
-            Button("Check for Updates…") { Updates.shared.checkForUpdates(preview: preview) }
-                .controlSize(.small)
+            Button("Check for Updates…") { Updates.shared.checkForUpdates(flavor: preview ? .preview : .current) }
                 .accessibilityLabel("Check for Updates…")
                 .disabled(preview || !canCheckForUpdates)
             if preview {
@@ -2222,7 +2222,7 @@ struct BatterySettingsSection: View {
             .accessibilityLabel("Show the battery in the rail")
             .onAppear {
                 sounds = BatterySounds.all().map(\.name)
-                pushoverReady = preview ? false : Pushover.configured(preview: preview)
+                pushoverReady = preview ? false : Pushover.configured(flavor: preview ? .preview : .current)
             }
         Toggle("Alert when the battery is low", isOn: $settings.alerts)
             .accessibilityLabel("Alert when the battery is low")

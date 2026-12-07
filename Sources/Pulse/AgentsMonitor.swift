@@ -87,7 +87,7 @@ final class AgentsMonitor: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.holdMayHaveChanged() }
             .store(in: &cancellables)
-        if !PulseStorage.isPreview {
+        if PulseFlavor.current.isRealApp {
             MicrophoneWatch.shared.changed = { [weak self] in self?.holdMayHaveChanged() }
         }
         // a card closing shows the pop-up again: its reads and announcements start then, not at the next tick
@@ -101,7 +101,11 @@ final class AgentsMonitor: ObservableObject {
 
     /// Looks for Rex again: at launch, and when Settings opens, where a Rex installed since should show.
     func findRex() {
-        let found = PulseStorage.isPreview || RexAgents.executable() != nil || UserDefaults.standard.simulatedAgents != nil
+        let found: Bool = switch PulseFlavor.current {
+        case .real: RexAgents.executable() != nil || UserDefaults.standard.simulatedAgents != nil
+        case .preview: true
+        case .inert: false
+        }
         guard found != rexFound else { return }
         rexFound = found
         apply(settings)
@@ -151,7 +155,7 @@ final class AgentsMonitor: ObservableObject {
     }
 
     private func play(_ name: String) {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         sound?.stop()
         sound = BatterySounds.sound(name)   // played at the system output volume
         sound?.play()
@@ -164,7 +168,7 @@ final class AgentsMonitor: ObservableObject {
     /// it's open (`AgentAlert`) it drops clicked waits, follows new waits and updates (`AlertRefresh`), never plays a
     /// second sound, and closes once nobody is left on it or nobody needs you.
     private func updateAlert(fire: Bool, after: AgentHold?, quiet: Bool) {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         guard let state else { return }
         switch alertState.update(board, fire: fire, after: after) {
         case .none:
@@ -223,7 +227,7 @@ final class AgentsMonitor: ObservableObject {
     /// Reads what the waiting Codex agents the pop-up shows ask, from their session files, off the main thread
     /// (`AgentPopup.codexReads`). A result counts only for the wait it was read for, if that is still the agent's.
     private func readCodexAsks(_ now: Date, visible: Bool) {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         guard !readingAsks else { return }
         let wanted = popupState.codexReads(popup, visible: visible, now: now)
         guard !wanted.isEmpty else { return }
@@ -242,7 +246,7 @@ final class AgentsMonitor: ObservableObject {
     /// The open card asks for this every half minute. Each idle agent on this Mac is looked up once for its idle
     /// spell, found or not (`AgentContext.Reads`). Off the main thread, since it opens the agents' session files.
     func readContexts() {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         guard !readingContexts else { return }
         let wanted = contextReads.wanted(among: board.rows.filter { $0.state == .idle }.map(\.agent))
         let current = contexts.filter { contextReads.covers($0.key) }
@@ -297,7 +301,7 @@ final class AgentsMonitor: ObservableObject {
         alertState.click(agent)     // leaves the open alert's list; closes it if nobody is left
         popupState.close([agent])   // seen: the pop-up doesn't list this wait again
         update()
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         let rex = RexAgents.executable(), click = clicks.next(), earlier = showing
         // that one had under way, so the pane Rex ends on is the one clicked last.
         showing = Task { @MainActor [clicks] in

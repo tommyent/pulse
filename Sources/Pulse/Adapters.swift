@@ -62,18 +62,20 @@ final class ClaudeKeychain {
     private let lock = NSLock()
     private var cached: (modified: Date, creds: Creds?)?   // creds nil = refused or unparsable at that version
 
-    func credentials() -> Creds? {
+    func credentials(flavor: PulseFlavor = .current,
+                     newestModified: () -> Date? = ClaudeKeychain.newestModified,
+                     readSecret: () -> Data? = ClaudeKeychain.readSecret) -> Creds? {
+        guard flavor.isRealApp else { return nil }
         lock.lock(); defer { lock.unlock() }
-        guard let modified = Self.newestModified() else {
+        guard let modified = newestModified() else {
             // no keychain item: some installs write the file instead
             return (try? Data(contentsOf: home.appending(path: ".claude/.credentials.json"))).flatMap(Self.parse)
         }
         if let cached, cached.modified == modified { return cached.creds }
-        let creds = Self.readSecret().flatMap(Self.parse)
+        let creds = readSecret().flatMap(Self.parse)
         cached = (modified, creds)
         return creds
     }
-
     /// Drop the cached secret (e.g. after a 401) so the next poll re-reads the current item.
     func forget() { lock.lock(); cached = nil; lock.unlock() }
 
@@ -750,11 +752,11 @@ enum AntigravityAdapter {
     /// agy's activity marker: the modification date of its own log folder, which each session that logs there changes
     /// by adding a file (agy's log pruning changes it too, also at a session's start). Pulse's runs pass `--log-file`,
     /// so they never do. Only a change means anything; the date itself may be ahead of or behind the clock.
-    static func sessionMarker() -> Date? {
-        try? home.appending(path: ".gemini/antigravity-cli/log").resourceValues(forKeys: [.contentModificationDateKey])
+    static func sessionMarker(flavor: PulseFlavor = .current) -> Date? {
+        guard flavor.isRealApp else { return nil }
+        return try? home.appending(path: ".gemini/antigravity-cli/log").resourceValues(forKeys: [.contentModificationDateKey])
             .contentModificationDate
     }
-
     static func fetch() async -> AccountSnapshot {
         var snap = AccountSnapshot(id: .antigravity, displayName: "Antigravity", planLabel: "Google",
                                    health: .missingClient, windows: [], fetchedAt: .now, source: .cliStatus)
@@ -1104,8 +1106,8 @@ func fetchLiveSnapshot(_ id: AccountID) async -> AccountSnapshot {
 }
 
 func fetchSnapshot(_ id: AccountID,
-                   preview: Bool = PulseStorage.isPreview,
+                   flavor: PulseFlavor = .current,
                    live: (AccountID) async -> AccountSnapshot = fetchLiveSnapshot) async -> AccountSnapshot {
-    if preview { return PreviewFixtures.snapshot(for: id) }
+    guard flavor.isRealApp else { return PreviewFixtures.snapshot(for: id) }
     return await live(id)
 }

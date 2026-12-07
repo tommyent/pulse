@@ -192,7 +192,7 @@ final class OverlayController {
     /// the ring and its card work without it.
     private func bindAgentsKey(_ combo: HotKeyCombo?, note: String?) {
         agentsKey = nil   // unregister before registering its replacement
-        guard !PulseStorage.isPreview else { AgentsMonitor.shared.shortcutNote = nil; return }
+        guard PulseFlavor.current.isRealApp else { AgentsMonitor.shared.shortcutNote = nil; return }
         AgentsMonitor.shared.shortcutNote = note
         guard let combo else { return }
         agentsKey = HotKey(combo)
@@ -261,7 +261,7 @@ final class OverlayController {
     private func bindVoiceKey(_ combo: HotKeyCombo?) {
         cancelVoiceKey()
         voiceKey = nil   // unregister before registering its replacement
-        guard !PulseStorage.isPreview else { state.petVisible = false; return }
+        guard PulseFlavor.current.isRealApp else { state.petVisible = false; return }
         // Hidden, the pet's call ends, the shortcut is free for other apps and running work finishes without new work.
         CodexPetSession.shared.hidden = combo == nil
         guard let combo else {

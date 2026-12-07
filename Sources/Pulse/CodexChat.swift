@@ -869,7 +869,7 @@ final class CodexPetSession: ObservableObject {
 
     /// `retryOnAudioGlitch` is false only for the one automatic retry below, so it can never loop.
     func startVoice(retryOnAudioGlitch: Bool = true) {
-        guard !PulseStorage.isPreview else { return }
+        guard PulseFlavor.current.isRealApp else { return }
         guard voiceState == .off else { return }
         voiceMayRetry = retryOnAudioGlitch
         callNumber += 1; voiceInputs = [:]; delegations = [:]; heard = [:]; pairedBy = [:]; repeatOf = [:]; answeredInputs = []

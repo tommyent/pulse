@@ -172,12 +172,12 @@ final class RexAgents: ObservableObject {
     private var placeRefreshes: [String: [String: Task<Void, Never>]] = [:]   // server → session → single in-flight refresh
     private var dirtyPlaces: [String: Set<String>] = [:]                      // sessions needing one trailing refresh
     private var simulation: NSKeyValueObservation?
-    private let preview: Bool
-    private let find: () -> URL?
+    private let flavor: PulseFlavor
+    private let find: (() -> URL?)?
 
-    /// `find`: where the `rex` command is. Pulse looks in the usual places; a test can hand in its own.
-    init(preview: Bool = PulseStorage.isPreview, find: @escaping () -> URL? = { RexAgents.executable() }) {
-        self.preview = preview
+    /// `find`: where the `rex` command is. In production (`nil`), only `.real` looks up Rex; tests can inject a scratch wrapper.
+    init(flavor: PulseFlavor = .current, find: (() -> URL?)? = nil) {
+        self.flavor = flavor
         self.find = find
     }
 
@@ -190,6 +190,18 @@ final class RexAgents: ObservableObject {
 
     private func start() {
         stop()
+        if flavor.isPreview {
+            if simulation == nil {
+                simulation = UserDefaults.standard.observe(\.simulatedAgents) { [weak self] _, _ in
+                    Task { @MainActor in
+                        if let self, !self.users.isEmpty { self.start() }
+                    }
+                }
+            }
+            agents = Self.simulated(UserDefaults.standard.simulatedAgents ?? Self.previewDefaultSimulation)
+            return
+        }
+        guard flavor.isRealApp || find != nil else { return }
         if simulation == nil {
             // KVO also sees `defaults write` from another process: the stand-ins can change while the ring is on
             simulation = UserDefaults.standard.observe(\.simulatedAgents) { [weak self] _, _ in
@@ -198,15 +210,12 @@ final class RexAgents: ObservableObject {
                 }
             }
         }
-        if preview {
-            agents = Self.simulated(UserDefaults.standard.simulatedAgents ?? Self.previewDefaultSimulation)
-            return
-        }
         if let simulated = UserDefaults.standard.simulatedAgents {
             agents = Self.simulated(simulated)
             return
         }
-        guard let rex = find() else { return }
+        let locator = find ?? { RexAgents.executable() }
+        guard let rex = locator() else { return }
         self.rex = rex
         generation += 1
         let mine = generation
