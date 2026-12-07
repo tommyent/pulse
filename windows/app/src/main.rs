@@ -455,6 +455,14 @@ impl eframe::App for Pulse {
         [0.0; 4]
     }
 
+    fn on_exit(&mut self, #[cfg(not(windows))] _gl: Option<&eframe::glow::Context>) {
+        let mut rail = self.rail.lock().unwrap();
+        rail.hide();
+        if rail.take_settled_drop() {
+            rail.save();
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.repaint_children |= request_pending_layout(ctx);
         #[cfg(windows)]
@@ -637,6 +645,9 @@ impl eframe::App for Pulse {
         let remaining = rail.dock.remaining;
         if !visible {
             rail.hide();
+            if rail.take_settled_drop() {
+                rail.save();
+            }
         }
         let screens = screens(frame);
         #[cfg(windows)]
@@ -654,7 +665,6 @@ impl eframe::App for Pulse {
                 if let Some(initial) = initial_window { prepare_hidden_rail(&ctx, builder, initial) } else { builder };
             ctx.show_viewport_deferred(rail::id(), builder, move |ui, _| {
                 let mut rail = rail.lock().unwrap();
-                let before = rail.dock;
                 match rail.show(ui, &service.report(SystemTime::now()), &areas) {
                     Some(rail::Action::Refresh) => service.refresh(),
                     Some(rail::Action::OpenCard(id, pool)) => {
@@ -662,7 +672,7 @@ impl eframe::App for Pulse {
                     }
                     None => {}
                 }
-                if rail.dock != before {
+                if rail.take_settled_drop() {
                     rail.save();
                     wake_root(ui.ctx());
                 }

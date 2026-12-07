@@ -81,16 +81,24 @@ struct Press {
 
 impl Press {
     fn sample(&mut self, time: f64, point: Pos2) {
+        if self.samples.back().is_some_and(|&(_, last)| last == point) {
+            return;
+        }
         self.samples.push_back((time, point));
-        while self.samples.front().is_some_and(|(t, _)| time - t > 0.08) {
+        while self.samples.len() > 2 && time - self.samples[0].0 > 0.08 {
             self.samples.pop_front();
         }
     }
 
-    fn velocity(&self, scale: f32) -> Vec2 {
+    fn velocity(&self, time: f64, scale: f32) -> Vec2 {
         let Some(&(first, from)) = self.samples.front() else { return Vec2::ZERO };
         let &(last, to) = self.samples.back().unwrap();
-        if last - first > 0.005 { (to - from) / ((last - first) as f32 * scale) } else { Vec2::ZERO }
+        // Keep a brief wall pause or one slow frame from erasing the last movement.
+        if last - first > 0.005 && last - first <= 0.12 && time - last <= 0.12 {
+            (to - from) / ((last - first) as f32 * scale)
+        } else {
+            Vec2::ZERO
+        }
     }
 }
 
@@ -156,8 +164,16 @@ fn pixel_aligned_frame(dock: &Dock, area_px: Rect, size: Vec2, scale: f32) -> Re
 }
 
 #[cfg(any(windows, test))]
-fn resting_clip(size: Vec2, target: Vec2, expanded: Vec2, surface: Rect, actual: Rect, scale: f32) -> Option<[i32; 4]> {
-    if size != target || size == expanded {
+fn resting_clip(
+    moving: bool,
+    size: Vec2,
+    target: Vec2,
+    expanded: Vec2,
+    surface: Rect,
+    actual: Rect,
+    scale: f32,
+) -> Option<[i32; 4]> {
+    if moving || size != target || size == expanded {
         return None;
     }
     let px = surface.translate(-actual.min.to_vec2()) * scale;
@@ -195,6 +211,7 @@ pub struct Rail {
     preview: Option<crate::preview::Preview>,
     press: Option<Press>,
     glide: Option<Glide>,
+    drop_pending: bool,
     last_frame: Option<Rect>,
     window_frame: Option<Rect>,
     fixed_window: bool,
@@ -220,6 +237,7 @@ impl Rail {
             preview: None,
             press: None,
             glide: None,
+            drop_pending: false,
             last_frame: None,
             window_frame: None,
             fixed_window: cfg!(windows),
@@ -246,6 +264,7 @@ impl Rail {
     }
 
     pub fn save(&mut self) {
+        self.drop_pending = false;
         if crate::preview::Preview::requested().is_some() {
             return;
         }
@@ -253,6 +272,10 @@ impl Rail {
             .and_then(|p| dock::save(&p, self.dock))
             .err()
             .map(|e| format!("Couldn’t save ring settings: {e}"));
+    }
+
+    pub fn take_settled_drop(&mut self) -> bool {
+        self.glide.is_none() && self.press.is_none() && std::mem::take(&mut self.drop_pending)
     }
 
     pub fn hide(&mut self) {
@@ -365,7 +388,8 @@ impl Rail {
             if released && press.dragged {
                 let target = monitor_at(screens, press.last).unwrap_or(home);
                 let point = pos2(press.last.x / scale, press.last.y / scale);
-                let velocity = press.velocity(scale);
+                let velocity = press.velocity(time, scale);
+                let before = self.dock;
                 self.dock.drop_at(
                     dock::logical_rect(target, scale),
                     point,
@@ -374,6 +398,7 @@ impl Rail {
                     target == home,
                 );
                 self.dock.monitor = Some(target.center());
+                self.drop_pending |= self.dock != before;
                 if self.dock.tucked {
                     self.hover_since = None;
                     ctx.request_repaint();
@@ -466,8 +491,9 @@ impl Rail {
         let offset = if self.fixed_window {
             // The reported frame can still have the old DPI's dimensions while the resize is pending.
             // During flight the host and its contents travel together, even if the reported frame lags a move.
-            let host_origin = if flying { window.min } else { (frame.min * scale).round() / scale };
-            (desired.min - host_origin).clamp(Vec2::ZERO, (actual.size() - capsule.size()).max(Vec2::ZERO))
+            let offset =
+                if flying { capsule.min - host.min } else { desired.min - (frame.min * scale).round() / scale };
+            offset.clamp(Vec2::ZERO, (actual.size() - capsule.size()).max(Vec2::ZERO))
         } else {
             capsule.min - docked(actual.size()).min
         };
@@ -475,8 +501,7 @@ impl Rail {
         let surface = bounds.intersect(actual);
         #[cfg(windows)]
         {
-            let clip =
-                if drag.is_some() { None } else { resting_clip(size, target, full_size, surface, actual, scale) };
+            let clip = resting_clip(drag.is_some() || flying, size, target, full_size, surface, actual, scale);
             let presented = self.settled.presented(clip, ctx.cumulative_frame_nr());
             self.region.apply(if presented { clip } else { None });
             if clip.is_some() && !presented {
@@ -675,11 +700,18 @@ mod tests {
         };
         press.sample(1.0, pos2(150.0, 0.0));
         press.sample(1.001, pos2(152.0, 0.0));
-        assert_eq!(press.velocity(1.0), Vec2::ZERO);
+        assert_eq!(press.velocity(1.001, 1.0), Vec2::ZERO);
         press.sample(1.051, pos2(72.0, 0.0));
-        assert!(press.velocity(1.0).x < -500.0);
+        let moving = press.velocity(1.051, 1.0);
+        assert!(moving.x < -500.0);
+        press.sample(1.151, pos2(72.0, 0.0));
+        assert_eq!(press.velocity(1.151, 1.0), moving);
         press.sample(1.3, pos2(72.0, 0.0));
-        assert_eq!(press.velocity(1.0), Vec2::ZERO);
+        assert_eq!(press.velocity(1.3, 1.0), Vec2::ZERO);
+
+        press.sample(1.41, pos2(120.0, 0.0));
+        press.sample(1.51, pos2(20.0, 0.0));
+        assert!((press.velocity(1.51, 1.0).x + 1000.0).abs() < 0.01);
     }
 
     macro_rules! test_both_windows {
@@ -699,6 +731,16 @@ mod tests {
         assert!(!settled.presented(None, 22));
         assert!(!settled.presented(compact, 23));
         assert!(settled.presented(compact, 24));
+    }
+
+    #[test]
+    fn compact_capsules_are_clipped_only_at_rest() {
+        let compact = vec2(44.0, 208.0);
+        let expanded = vec2(76.0, 465.0);
+        let surface = Rect::from_min_size(pos2(0.0, 128.5), compact);
+        let host = Rect::from_min_size(Pos2::ZERO, expanded);
+        assert_eq!(resting_clip(true, compact, compact, expanded, surface, host, 2.0), None);
+        assert_eq!(resting_clip(false, compact, compact, expanded, surface, host, 2.0), Some([0, 257, 88, 673]));
     }
 
     #[test]
@@ -761,7 +803,7 @@ mod tests {
                             assert_eq!(gap, 0.0);
                             let actual = Rect::from_min_size(Pos2::ZERO, host.size());
                             let surface = capsule.translate(-host.min.to_vec2());
-                            let [l, t, r, b] = resting_clip(size, size, full, surface, actual, scale).unwrap();
+                            let [l, t, r, b] = resting_clip(false, size, size, full, surface, actual, scale).unwrap();
                             let clip = Rect::from_min_max(pos2(l as f32, t as f32), pos2(r as f32, b as f32))
                                 .translate(host_px.min.to_vec2());
                             assert!(host_px.contains_rect(clip) && clip.contains_rect(px));
@@ -771,8 +813,8 @@ mod tests {
                                     if cross == 44.0 { [32, 128, 76, 336] } else { [67, 168, 76, 296] }
                                 );
                             }
-                            assert_eq!(resting_clip(size, full, full, surface, actual, scale), None);
-                            assert_eq!(resting_clip(full, full, full, actual, actual, scale), None);
+                            assert_eq!(resting_clip(false, size, full, full, surface, actual, scale), None);
+                            assert_eq!(resting_clip(false, full, full, full, actual, actual, scale), None);
                         }
                     }
                 }
@@ -831,7 +873,7 @@ mod tests {
                             _ => None,
                         })
                         .unwrap();
-                    let [l, t, r, b] = resting_clip(size, size, full, surface, actual, scale).unwrap();
+                    let [l, t, r, b] = resting_clip(false, size, size, full, surface, actual, scale).unwrap();
                     assert!(l > 0 && t > 0 && r <= physical.x as i32 && b <= physical.y as i32);
                     assert_eq!((surface.right() * scale).round() + (host_origin.x * scale).round(), area.right());
                 }
@@ -1091,6 +1133,10 @@ mod tests {
                 assert!(rail.glide.is_none());
             } else {
                 assert!(previous > 0.0, "the flight must start away from its wall");
+                assert!(!rail.take_settled_drop(), "the release frame must not save the dock");
+                if !tuck {
+                    assert!((rail.glide.as_ref().unwrap().velocity.length() - 3200.0).abs() < 0.01);
+                }
             }
             let mut hit_wall = false;
             let mut rebounded = false;
@@ -1109,7 +1155,16 @@ mod tests {
             assert_eq!(rebounded, !tuck && !reduced);
             assert!(hit_wall && rail.glide.is_none());
             assert_eq!(previous, 0.0);
+            assert!(rail.take_settled_drop());
+            assert!(!rail.take_settled_drop());
         }
+    }
+
+    #[test]
+    fn an_unsettled_flight_expires_after_two_seconds() {
+        let mut flight = Glide { offset: vec2(130.0, 0.0), velocity: Vec2::ZERO, started: 0.0, last: 1.99 };
+        assert!(!flight.step(1.99, false, Vec2::ZERO, vec2(1000.0, 1000.0)));
+        assert!(flight.step(2.0, false, Vec2::ZERO, vec2(1000.0, 1000.0)));
     }
 
     fn dragging_low_on_a_vertical_rail_keeps_the_window_on_the_destination_screen(fixed_window: bool) {
