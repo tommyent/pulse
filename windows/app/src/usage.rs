@@ -6,6 +6,13 @@ use crate::{
 use eframe::egui::{self, Pos2, Rect, Vec2, pos2, vec2};
 use pulse_core::{Provider, ProviderId, UsageReport, WindowKind};
 
+pub fn window_frame(ui: &mut egui::Ui, marks: &ring::Marks, palette: Palette) -> egui::Frame {
+    if palette.gloss {
+        crate::classic::panel(ui, 0.0, &marks.gloss, false, None);
+    }
+    egui::Frame::central_panel(ui.style()).stroke(crate::palette::panel_edge(ui.visuals())).inner_margin(14)
+}
+
 pub fn refresh_button(ui: &mut egui::Ui, busy: bool, button: egui::Button<'_>) -> bool {
     let response = ui.add_enabled(!busy, button);
     if busy {
@@ -505,27 +512,59 @@ mod tests {
     #[test]
     fn usage_overview_fits_the_minimum_client_width() {
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
-        let ctx = egui::Context::default();
-        let marks = ring::Marks::load(&ctx);
         let frame = Rect::from_min_size(Pos2::ZERO, vec2(crate::USAGE_MINIMUM.x, 2000.0));
-        let mut labels = 0;
-        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(frame), ..Default::default() }, |ui| {
-            egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(14)).show(
-                ui,
-                |ui| {
-                    Browser::default().overview(ui, &report, false, &marks, TEST_PALETTE);
-                },
-            );
-        });
-        out.textures_delta.clear();
-        for shape in out.shapes {
-            if let egui::Shape::Text(t) = shape.shape {
-                let bounds = t.visual_bounding_rect();
-                assert!(bounds.right() <= frame.right() - 13.0, "{}: {bounds:?}", t.galley.text());
-                labels += usize::from(t.galley.text().contains("% used"));
+        for (look, dark) in crate::palette::tests::LOOKS {
+            let ctx = egui::Context::default();
+            ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+            Palette::install(&ctx, look);
+            let palette = Palette::of(look, dark);
+            let marks = ring::Marks::load(&ctx);
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(frame), ..Default::default() }, |ui| {
+                let panel = window_frame(ui, &marks, palette);
+                egui::CentralPanel::default().frame(panel).show(ui, |ui| {
+                    Browser::default().overview(ui, &report, false, &marks, palette);
+                });
+            });
+            out.textures_delta.clear();
+            let shapes = crate::palette::tests::painted_shapes(&out);
+            let strokes: Vec<_> = shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Rect(rect) if rect.rect == frame && !rect.stroke.is_empty() => Some(rect.stroke),
+                    _ => None,
+                })
+                .collect();
+            let expected =
+                if look == crate::dock::Look::Classic { vec![] } else { vec![egui::Stroke::new(1.0, palette.border)] };
+            assert_eq!(strokes, expected, "Usage outer edge for {look:?}, dark={dark}");
+
+            let text: Vec<_> = shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Text(text) => Some(text),
+                    _ => None,
+                })
+                .collect();
+            for label in &text {
+                let bounds = label.visual_bounding_rect();
+                assert!(bounds.right() <= frame.right() - 13.0, "{}: {bounds:?}", label.galley.text());
+            }
+            assert!(text.iter().filter(|label| label.galley.text().contains("% used")).count() >= 4);
+            for provider in &report.providers {
+                let title = format!("{} Usage", provider.name);
+                let plan_name = provider.plan.as_deref().unwrap();
+                let heading = text.iter().find(|label| label.galley.text() == title).expect("provider title");
+                let plan = text.iter().find(|label| label.galley.text() == plan_name).expect("provider plan");
+                let (heading_rect, plan_rect) = (heading.visual_bounding_rect(), plan.visual_bounding_rect());
+                assert!(
+                    heading.galley.rows.len() == 1
+                        && plan.galley.rows.len() == 1
+                        && heading_rect.y_range().intersects(plan_rect.y_range())
+                        && heading_rect.right() <= plan_rect.left(),
+                    "{title} and its plan need one line for {look:?}, dark={dark}: {heading_rect:?} {plan_rect:?}"
+                );
             }
         }
-        assert!(labels >= 4);
     }
 
     #[test]

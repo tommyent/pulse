@@ -269,11 +269,9 @@ pub(crate) mod tests {
             let marks = crate::ring::Marks::load(&ctx);
             let mut settings = crate::settings::Settings::new();
             let mut dock = crate::dock::Dock { look, ..Default::default() };
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1050.0))),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+            let frame = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1050.0));
+            let input = egui::RawInput { screen_rect: Some(frame), ..Default::default() };
+            let mut out = ctx.run_ui(input.clone(), |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
             out.textures_delta.clear();
             let shapes = painted_shapes(&out);
             let bounds = |prefix: &str| {
@@ -289,7 +287,13 @@ pub(crate) mod tests {
             };
             let outline = Stroke::new(1.0, palette.border);
             let control_outline = if look == Look::Classic { Stroke::NONE } else { outline };
-            let look_bounds = bounds(if palette.gloss { "Gloss" } else { "Windows" });
+            let outer = shapes.iter().find_map(|shape| match shape {
+                Shape::Rect(rect) if rect.rect == frame && rect.fill == palette.surface => Some(rect.stroke),
+                _ => None,
+            });
+            assert_eq!(outer, Some(control_outline), "Settings outer edge for {look:?}, dark={dark}");
+            let look_name = if look == Look::Classic { "Gloss" } else { "Windows" };
+            let look_bounds = bounds(look_name);
             let control = smallest_frame_around(&shapes, look_bounds);
             assert_eq!(control.fill, palette.control, "resting Look control fill for {look:?}, dark={dark}");
             assert_eq!(control.stroke, control_outline, "resting Look control edge for {look:?}, dark={dark}");
@@ -305,7 +309,34 @@ pub(crate) mod tests {
             let copy = smallest_frame_around(&shapes, bounds("Copy"));
             assert_eq!(copy.fill, palette.control, "resting Copy fill for {look:?}, dark={dark}");
             assert_eq!(copy.stroke, control_outline, "resting Copy edge for {look:?}, dark={dark}");
+
+            settings.preview_look = true;
+            let mut render = |time| {
+                ctx.run_ui(egui::RawInput { time: Some(time), ..input.clone() }, |ui| {
+                    settings.draw(ui, &service, &mut dock, &marks, &[]);
+                })
+            };
+            render(0.25).textures_delta.clear();
+            render(0.50).textures_delta.clear();
+            let mut out = render(0.75);
+            out.textures_delta.clear();
+            let shapes = painted_shapes(&out);
+            let labels: Vec<_> = shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Text(text) if text.galley.text() == look_name => Some(text.visual_bounding_rect()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(labels.len(), 2, "Look control and selected popup row for {look:?}, dark={dark}");
+            let selected = smallest_frame_around(&shapes, labels[1]);
+            assert_eq!(selected.fill, palette.track, "selected Look row fill for {look:?}, dark={dark}");
         }
+    }
+
+    #[test]
+    fn windows_light_keeps_the_stale_ring_visible() {
+        assert_eq!(Palette::of(Look::Windows, false).stale, 0.65, "Windows Light stale opacity");
     }
 
     fn check_sources(dir: &Path, palette: &Path, violations: &mut Vec<String>) {

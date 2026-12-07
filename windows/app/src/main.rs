@@ -645,10 +645,7 @@ impl eframe::App for Pulse {
             font.apply(&ctx, rail.dock.look);
         }
         let palette = Palette::of(rail.dock.look, ui.visuals().dark_mode);
-        if palette.gloss {
-            classic::panel(ui, 0.0, &rail.marks.gloss, false, None);
-        }
-        let panel = egui::Frame::central_panel(ui.style()).stroke(palette::panel_edge(ui.visuals())).inner_margin(14);
+        let panel = usage::window_frame(ui, &rail.marks, palette);
         egui::CentralPanel::default().frame(panel).show(ui, |ui| {
             #[cfg(windows)]
             {
