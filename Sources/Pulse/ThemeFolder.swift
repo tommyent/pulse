@@ -1,10 +1,16 @@
 import Darwin
 import Foundation
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 /// The Themes folder's file work, done on `ThemeStore`'s background queue, never the main actor. Every read is bounded
 /// and comes from one descriptor opened on a regular file (not a link, a pipe or a folder); Pulse writes and removes
 /// only the files it owns: the three examples, the guide, and the `.error` files that start with its own first line.
 enum ThemeFolder {
+    private static func allowsFolder(_ folder: URL, appSupport: URL? = nil) -> Bool {
+        PulseFlavor.current.isRealApp || !PulseStorage.isInRealFolder(folder, appSupport: appSupport)
+    }
     static let maxEntries = 500     // directory entries looked at
     static let maxProblems = 10     // `.error` files written in one pass (the three built-ins come first)
 
@@ -111,7 +117,8 @@ enum ThemeFolder {
     /// edit, or an older version's) is first moved aside as `<name>.json.replaced-<time>`; if that move fails (the name
     /// is taken, the folder is read-only) the edit stays where it is and the file isn't rewritten. Pulse replaces only
     /// regular files: a link or a folder under one of these names is left as it is. Returns what it left, and why.
-    static func writeExamples(_ folder: URL) -> [String: String] {
+    static func writeExamples(_ folder: URL, appSupport: URL? = nil) -> [String: String] {
+        guard allowsFolder(folder, appSupport: appSupport) else { return [:] }
         let fm = FileManager.default
         var kept: [String: String] = [:]
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -137,7 +144,8 @@ enum ThemeFolder {
 
     /// Every theme file read and checked: at most `maxEntries` names looked at and `maxThemes` theme files read, in
     /// order of name; past that, one notice for the lot. `.error` files written for at most `maxProblems` files.
-    static func scan(_ folder: URL, cache: Cache) -> Scan {
+    static func scan(_ folder: URL, cache: Cache, appSupport: URL? = nil) -> Scan {
+        guard allowsFolder(folder, appSupport: appSupport) else { return Scan() }
         let fm = FileManager.default
         var scan = Scan()
         let listing = names(folder)
@@ -211,8 +219,11 @@ enum ThemeFolder {
     /// byte for byte, under a name of its own: the source's name in lower case, letters, digits and dashes only, with
     /// "-2", "-3"… if that name is taken or is a built-in's. Never replaces a file. If an imported file with identical
     /// bytes is already in the folder, returns that existing theme without making a second copy.
-    static func importTheme(_ source: URL, into folder: URL) -> ThemeImportItem {
+    static func importTheme(_ source: URL, into folder: URL, appSupport: URL? = nil) -> ThemeImportItem {
         let fileName = source.lastPathComponent
+        guard allowsFolder(folder, appSupport: appSupport) else {
+            return ThemeImportItem(fileName: fileName, outcome: .failed(reason: "- Themes folder can't be modified outside Pulse."))
+        }
         let data: Data
         switch read(source, limit: ThemeStore.maxFileBytes) {
         case .data(let d): data = d
@@ -255,7 +266,10 @@ enum ThemeFolder {
     }
 
     /// Moves an imported theme file to Trash. Refuses built-in themes and leaves anything else untouched.
-    static func trashTheme(id: String, in folder: URL, trash: (URL) throws -> Void) -> Result<Void, ThemeStore.Problem> {
+    static func trashTheme(id: String, in folder: URL, appSupport: URL? = nil, trash: (URL) throws -> Void) -> Result<Void, ThemeStore.Problem> {
+        guard allowsFolder(folder, appSupport: appSupport) else {
+            return .failure(.init(text: "Themes folder can't be modified outside Pulse."))
+        }
         guard !PulseThemeFile.builtIn.contains(where: { $0.id == id }) else {
             return .failure(.init(text: "Built-in themes can't be removed."))
         }

@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import os
+#if canImport(PulseCore)
+import PulseCore
+#endif
 
 private let log = Logger(subsystem: "io.github.tommyent.pulse", category: "glass")
 
@@ -46,8 +49,9 @@ extension EnvironmentValues {
     }()
 
     /// The picture for a setting, and the key it's cached under.
-    static func picture(_ s: GlassSetting) -> (image: CGImage, key: String)? {
-        if let name = s.wallpaper, name != "pulse", isFileName(name), let p = load(folder.appending(path: name)) { return p }
+    static func picture(_ s: GlassSetting, folder: URL = folder, appSupport: URL? = nil) -> (image: CGImage, key: String)? {
+        let folderAllowed = PulseFlavor.current.isRealApp || !PulseStorage.isInRealFolder(folder, appSupport: appSupport)
+        if folderAllowed, let name = s.wallpaper, name != "pulse", isFileName(name), let p = load(folder.appending(path: name)) { return p }
         if s.wallpaper == nil, let url = NSScreen.main.flatMap({ NSWorkspace.shared.desktopImageURL(for: $0) }), isApples(url),
            let p = load(url) { return p }
         return Bundle.pulseResources.url(forResource: "Resources/wallpapers/default-\(s.light ? "light" : "dark")", withExtension: "jpg").flatMap(load)
@@ -73,17 +77,20 @@ extension EnvironmentValues {
 
     /// Copies a picked picture into Pulse's folder under a new name (so nothing cached shows the old one), removes the
     /// mode's previous copy, and returns the new file's name.
-    static func copyIn(_ url: URL, light: Bool) throws -> String {
+    static func copyIn(_ url: URL, light: Bool, into directory: URL = folder, appSupport: URL? = nil) throws -> String {
+        guard PulseFlavor.current.isRealApp || !PulseStorage.isInRealFolder(directory, appSupport: appSupport) else {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [NSLocalizedDescriptionKey: "Wallpapers folder can't be modified outside Pulse."])
+        }
         let size = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
         guard size <= maxBytes, let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0 else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "That isn't a picture Pulse can read (or it's over 32 MB)."])
         }
         let fm = FileManager.default, prefix = light ? "light-" : "dark-"
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         let name = prefix + UUID().uuidString.prefix(8).lowercased() + "." + url.pathExtension.lowercased().prefix(5)
-        try fm.copyItem(at: url, to: folder.appending(path: name))
-        for old in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where old.hasPrefix(prefix) && old != name {
-            try? fm.removeItem(at: folder.appending(path: old))   // Pulse's own earlier copy
+        try fm.copyItem(at: url, to: directory.appending(path: name))
+        for old in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where old.hasPrefix(prefix) && old != name {
+            try? fm.removeItem(at: directory.appending(path: old))   // Pulse's own earlier copy
         }
         return name
     }

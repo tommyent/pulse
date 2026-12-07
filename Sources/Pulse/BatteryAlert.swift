@@ -132,7 +132,10 @@ enum BatterySounds {
     }
 
     /// Copies the chosen files in; reports added, replaced, and unplayable files.
-    static func importFiles(_ urls: [URL], into directory: URL = folder) -> ImportResult {
+    static func importFiles(_ urls: [URL], into directory: URL = folder, appSupport: URL? = nil) -> ImportResult {
+        guard PulseFlavor.current.isRealApp || !PulseStorage.isInRealFolder(directory, appSupport: appSupport) else {
+            return ImportResult(rejected: urls.map(\.lastPathComponent))
+        }
         let fm = FileManager.default
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         var result = ImportResult()

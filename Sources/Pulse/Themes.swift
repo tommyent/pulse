@@ -204,6 +204,8 @@ extension PulseThemeFile {
     @Published private(set) var choice = ThemeChoice()             // as state.json has it
 
     let folder: URL
+    private let appSupport: URL?
+    var folderProtected: Bool { !PulseFlavor.current.isRealApp && PulseStorage.isInRealFolder(folder, appSupport: appSupport) }
     private let io = DispatchQueue(label: "io.github.tommyent.pulse.themes")
     private let cache = ThemeFolder.Cache()   // touched on `io` only
     private var asked = 0
@@ -211,8 +213,10 @@ extension PulseThemeFile {
     nonisolated(unsafe) private var stream: FSEventStreamRef?   // main actor only; read by deinit, when nothing else can
     private var pending: DispatchWorkItem?
 
-    init(folder: URL) { self.folder = folder }
-
+    init(folder: URL, appSupport: URL? = nil) {
+        self.folder = folder
+        self.appSupport = appSupport
+    }
     // MARK: what views draw with
 
     /// The mode in effect: the system's in Auto, else the one pinned.
@@ -277,12 +281,14 @@ extension PulseThemeFile {
     /// Writes the examples and the guide in the background (`ThemeFolder.writeExamples`). Returns the job's number:
     /// `finished` reaches it once done.
     @discardableResult func writeExamples() -> Int {
-        run { folder, cache in cache.kept = ThemeFolder.writeExamples(folder); return (nil, ()) }
+        let appSupport = self.appSupport
+        return run { folder, cache in cache.kept = ThemeFolder.writeExamples(folder, appSupport: appSupport); return (nil, ()) }
     }
 
     /// Reads every theme file again in the background; what changed is published on the main actor, nothing else.
     @discardableResult func reload() -> Int {
-        run { folder, cache in (ThemeFolder.scan(folder, cache: cache), ()) }
+        let appSupport = self.appSupport
+        return run { folder, cache in (ThemeFolder.scan(folder, cache: cache, appSupport: appSupport), ()) }
     }
 
     /// Checks a URL dropped onto Settings before it reaches the theme loader: only local `.json` files pass.
@@ -319,16 +325,18 @@ extension PulseThemeFile {
     /// Imports one or more theme files in one pass, rescans and publishes the new list, then calls `done` on the main
     /// actor with each file's reconciled outcome.
     @discardableResult func importThemes(_ sources: [URL], done: @escaping @MainActor ([ThemeImportItem]) -> Void = { _ in }) -> Int {
-        run({ folder, cache in
-            let raw = sources.map { ThemeFolder.importTheme($0, into: folder) }
-            let scan = ThemeFolder.scan(folder, cache: cache)
+        let appSupport = self.appSupport
+        return run({ folder, cache in
+            let raw = sources.map { ThemeFolder.importTheme($0, into: folder, appSupport: appSupport) }
+            let scan = ThemeFolder.scan(folder, cache: cache, appSupport: appSupport)
             return (scan, Self.reconcile(raw, with: scan))
         }, after: done)
     }
 
     /// Imports URLs dropped onto Settings: rejects non-file URLs and non-`.json` files before they reach the loader.
     @discardableResult func importDropped(_ sources: [URL], done: @escaping @MainActor ([ThemeImportItem]) -> Void = { _ in }) -> Int {
-        run({ folder, cache in
+        let appSupport = self.appSupport
+        return run({ folder, cache in
             var raw: [ThemeImportItem] = []
             var touchedFolder = false
             for url in sources {
@@ -336,11 +344,11 @@ extension PulseThemeFile {
                     raw.append(rejected)
                 } else {
                     touchedFolder = true
-                    raw.append(ThemeFolder.importTheme(url, into: folder))
+                    raw.append(ThemeFolder.importTheme(url, into: folder, appSupport: appSupport))
                 }
             }
             guard touchedFolder else { return (nil, raw) }
-            let scan = ThemeFolder.scan(folder, cache: cache)
+            let scan = ThemeFolder.scan(folder, cache: cache, appSupport: appSupport)
             return (scan, Self.reconcile(raw, with: scan))
         }, after: done)
     }
@@ -348,9 +356,10 @@ extension PulseThemeFile {
     @discardableResult func trashTheme(id: String,
                                        trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
                                        done: @escaping @MainActor (Result<Void, Problem>) -> Void = { _ in }) -> Int {
-        run({ folder, cache in
-            let result = ThemeFolder.trashTheme(id: id, in: folder, trash: trash)
-            return (ThemeFolder.scan(folder, cache: cache), result)
+        let appSupport = self.appSupport
+        return run({ folder, cache in
+            let result = ThemeFolder.trashTheme(id: id, in: folder, appSupport: appSupport, trash: trash)
+            return (ThemeFolder.scan(folder, cache: cache, appSupport: appSupport), result)
         }, after: done)
     }
 
@@ -402,6 +411,7 @@ extension PulseThemeFile {
     /// Whether the folder is watched: false if the stream couldn't be made or started (Pulse then reads it at launch only).
     @discardableResult func watch() -> Bool {
         guard stream == nil else { return true }
+        guard !folderProtected else { return false }
         let box = Unmanaged.passRetained(WatchBox(self))
         defer { box.release() }   // the stream keeps its own reference through `retain`
         var context = FSEventStreamContext(version: 0, info: box.toOpaque(),
