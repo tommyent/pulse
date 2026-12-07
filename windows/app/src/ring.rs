@@ -281,7 +281,7 @@ mod tests {
         {
             let rgba = eframe::icon_data::from_png_bytes(mask).unwrap().rgba;
             assert!(
-                rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 192).all(|p| p[..3] == [255; 3]),
+                rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 192).all(|p| p[..3] == TEXTURE_TINT.to_array()[..3]),
                 "monochrome artwork must take its color from the surface's text color"
             );
         }

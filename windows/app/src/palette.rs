@@ -24,6 +24,10 @@ pub const CLEAR: Color32 = Color32::TRANSPARENT;
 pub const TEXTURE_TINT: Color32 = Color32::WHITE;
 const ALERT_RED: Color32 = Color32::from_rgb(255, 66, 69);
 
+pub fn tray_ink(light: bool) -> u8 {
+    if light { 24 } else { TEXTURE_TINT.r() }
+}
+
 const WINDOWS_DARK: Palette = Palette {
     surface: Color32::from_gray(32),
     group: Color32::from_gray(43),

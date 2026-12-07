@@ -170,7 +170,7 @@ fn tray_icon(light: bool) -> Result<tray_icon::Icon, tray_icon::BadIcon> {
     let mut ico =
         eframe::icon_data::from_png_bytes(include_bytes!("../assets/pulse-tray.png")).expect("bundled tray artwork");
     for pixel in ico.rgba.as_chunks_mut::<4>().0 {
-        pixel[..3].fill(if light { 24 } else { 255 });
+        pixel[..3].fill(palette::tray_ink(light));
     }
     tray_icon::Icon::from_rgba(ico.rgba, ico.width, ico.height)
 }
