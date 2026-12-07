@@ -139,7 +139,7 @@ impl Alert {
         self.draw_at(ui, remaining, Instant::now(), crate::platform::beep);
     }
 
-    fn draw_at(&mut self, ui: &mut egui::Ui, remaining: bool, now: Instant, beep: impl FnOnce()) {
+    pub(crate) fn draw_at(&mut self, ui: &mut egui::Ui, remaining: bool, now: Instant, beep: impl FnOnce()) {
         if self.shown.is_none() {
             self.shown = Some(now);
             beep();

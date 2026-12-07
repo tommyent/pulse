@@ -14,6 +14,8 @@ mod ring;
 mod settings;
 #[cfg(any(windows, test))]
 mod system_font;
+#[cfg(any(windows, test))]
+mod theme;
 mod usage;
 
 use eframe::egui::{self, Rect, ViewportCommand as Cmd, ViewportId as Id, pos2, vec2};
@@ -230,6 +232,8 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             cc.egui_ctx.add_plugin(atlas::FontAtlasOrder::default());
             #[cfg(windows)]
+            cc.egui_ctx.add_plugin(theme::WindowsAppTheme::new(platform::app_theme));
+            #[cfg(windows)]
             cc.egui_ctx.add_plugin(accessibility::SecondaryWindows::new(platform::WindowAccessibility));
             let (sender, events) = mpsc::channel();
             let dispatch = Dispatch { sender, ctx: cc.egui_ctx.clone() };
@@ -250,7 +254,7 @@ fn main() -> eframe::Result {
             #[cfg(not(windows))]
             let tray = builder.with_icon_templated(tray_icon(false)?).build()?;
             #[cfg(windows)]
-            platform::watch_taskbar_theme(tray.window_handle().cast(), &cc.egui_ctx);
+            platform::watch_theme_changes(tray.window_handle().cast(), &cc.egui_ctx);
             let d = dispatch.clone();
             TrayIconEvent::set_event_handler(Some(move |event| {
                 if let TrayIconEvent::Click {

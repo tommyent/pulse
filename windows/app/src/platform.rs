@@ -253,30 +253,57 @@ mod win {
         fn GetCurrentThreadId() -> u32;
     }
 
-    pub fn taskbar_light() -> bool {
+    fn personalization_light(name: &str) -> Option<bool> {
         let mut value = 0u32;
         let mut bytes = 4;
         unsafe {
             RegGetValueW(
                 HKCU,
                 wide(PERSONALIZE).as_ptr(),
-                wide("SystemUsesLightTheme").as_ptr(),
+                wide(name).as_ptr(),
                 0x10,
                 ptr::null_mut(),
                 (&raw mut value).cast(),
                 &mut bytes,
             ) == 0
-                && value != 0
         }
+        .then_some(value != 0)
     }
 
-    pub fn watch_taskbar_theme(hwnd: Hwnd, ctx: &eframe::egui::Context) {
+    pub fn taskbar_light() -> bool {
+        personalization_light("SystemUsesLightTheme").unwrap_or(false)
+    }
+
+    pub fn app_theme() -> Option<eframe::egui::Theme> {
+        use eframe::egui::Theme;
+        personalization_light("AppsUseLightTheme")
+            .map(|light| if light || high_contrast() { Theme::Light } else { Theme::Dark })
+    }
+
+    fn high_contrast() -> bool {
+        #[repr(C)]
+        struct HighContrast {
+            size: u32,
+            flags: u32,
+            default_scheme: *mut u16,
+        }
+        let mut contrast = HighContrast {
+            size: std::mem::size_of::<HighContrast>() as u32,
+            flags: 0,
+            default_scheme: ptr::null_mut(),
+        };
+        // Match winit's Auto fallback for contrast themes.
+        let ok = unsafe { SystemParametersInfoW(0x0042, contrast.size, (&raw mut contrast).cast(), 0) }; // SPI_GETHIGHCONTRAST
+        ok != 0 && contrast.flags & 1 != 0 // HCF_HIGHCONTRASTON
+    }
+
+    pub fn watch_theme_changes(hwnd: Hwnd, ctx: &eframe::egui::Context) {
         thread_local! { static CONTEXT: std::cell::RefCell<Option<eframe::egui::Context>> = const { std::cell::RefCell::new(None) }; }
         unsafe extern "system" fn changed(hwnd: Hwnd, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
             if msg == 0x001a {
                 CONTEXT.with_borrow(|ctx| {
                     if let Some(ctx) = ctx {
-                        ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
+                        crate::wake_root(ctx);
                     }
                 });
             } else if msg == 0x0082 {
