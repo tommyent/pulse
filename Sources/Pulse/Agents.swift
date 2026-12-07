@@ -9,7 +9,6 @@ struct AgentSettings: Codable, Equatable {
     var waitAlert = true     // the centre-screen alert once an agent has waited `waitMinutes`
     var waitMinutes = 5
     // the quiet rules: the pop-up, the sound and the alert wait
-    var holdWhilePaused = true   // while breaks are paused from the cup,
     var holdDuringCalls = true   // (only the sound) while an app uses the microphone or a Pulse voice call runs,
     var holdWhileLocked = true   // and while the screen is locked or the Mac asleep
 
@@ -28,7 +27,6 @@ struct AgentSettings: Codable, Equatable {
         sound = c.lenient(String.self, forKey: .sound, in: decoder) ?? d.sound
         waitAlert = c.lenient(Bool.self, forKey: .waitAlert, in: decoder) ?? d.waitAlert
         waitMinutes = max(1, c.lenient(Int.self, forKey: .waitMinutes, in: decoder) ?? d.waitMinutes)
-        holdWhilePaused = c.lenient(Bool.self, forKey: .holdWhilePaused, in: decoder) ?? d.holdWhilePaused
         holdDuringCalls = c.lenient(Bool.self, forKey: .holdDuringCalls, in: decoder) ?? d.holdDuringCalls
         holdWhileLocked = c.lenient(Bool.self, forKey: .holdWhileLocked, in: decoder) ?? d.holdWhileLocked
     }
@@ -358,16 +356,15 @@ struct AgentCardSelection: Equatable {
 
 /// A quiet rule that is holding the agents pop-up, Pulse's own sound and its alert right now; a call, only the sound.
 enum AgentHold: Equatable {
-    case locked, onBreak, voiceCall, paused(until: Date), call
+    case locked, onBreak, voiceCall, call
 
     /// The rule in force. A break on screen, which covers the alert and makes Pulse the app in front, holds always,
     /// with no switch. The rules that hold everything go before a call, which holds only the sound. `microphone` is
     /// read only when no rule before it holds: reading it costs a couple of milliseconds.
-    static func current(_ s: AgentSettings, now: Date, locked: Bool, onBreak: Bool, voiceCall: Bool, pausedUntil: Date?,
+    static func current(_ s: AgentSettings, locked: Bool, onBreak: Bool, voiceCall: Bool,
                         microphone: () -> Bool) -> AgentHold? {
         if s.holdWhileLocked, locked { return .locked }
         if onBreak { return .onBreak }
-        if s.holdWhilePaused, let until = pausedUntil, until > now { return .paused(until: until) }
         if s.holdDuringCalls, voiceCall { return .voiceCall }
         if s.holdDuringCalls, microphone() { return .call }
         return nil
@@ -383,21 +380,20 @@ enum AgentHold: Equatable {
         onScreen || now.timeIntervalSince(ended) < 3
     }
 
-    /// Whether the ring carries the bell with a stroke and the card says why: not for a lock or a break, when the rail
-    /// can't be seen.
+    /// Whether the ring carries the bell with a stroke and the card says why: only for a call, not for a lock or a
+    /// break, when the rail can't be seen.
     var shown: Bool { self != .locked && self != .onBreak }
 
-    /// The rule the ring and the card explain: one that is `shown`. A pause, whatever the sound and alert settings,
-    /// since it holds the pop-up; a call only while a sound is chosen (`sound`), the one thing it holds.
+    /// The rule the ring and the card explain: a call, and only while a sound is chosen (`sound`), the one thing a
+    /// call holds.
     static func explained(_ rule: AgentHold?, sound: Bool) -> AgentHold? {
-        guard let rule, rule.shown, rule.holdsAll || sound else { return nil }
+        guard let rule, rule.shown, sound else { return nil }
         return rule
     }
 
-    /// The card's last line while the rule holds. `time` writes the pause's end as a time of day.
-    func line(_ time: (Date) -> String) -> String? {
+    /// The card's last line while the rule holds.
+    var line: String? {
         switch self {
-        case let .paused(until): "The pop-up, sounds and alerts wait until breaks resume at \(time(until))"
         case .call: "The sound waits for your call to end"
         case .voiceCall: "The sound waits for your voice call to end"
         case .locked, .onBreak: nil
@@ -407,7 +403,6 @@ enum AgentHold: Equatable {
     /// The alert's second line once the rule that held it is over. A call holds no alert.
     var after: String? {
         switch self {
-        case .paused: "While breaks were paused"
         case .locked: "While the screen was locked"
         case .onBreak: "During your break"
         case .call, .voiceCall: nil

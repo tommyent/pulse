@@ -74,7 +74,7 @@ final class AgentsMonitor: ObservableObject {
             .store(in: &cancellables)
         // The quiet rules hold the pop-up (a call, the sound): it goes as one starts, not at the next tick, and comes
         // back as it ends, when a sound owed plays. Each is read after its own change (`receive(on:)`): a voice call, a
-        // break on screen or a pause from the cup (BreakController's changes), the screen locking or the Mac
+        // break on screen (BreakController's changes), the screen locking or the Mac
         // sleeping, and a call's microphone.
         let workspace = NSWorkspace.shared.notificationCenter, distributed = DistributedNotificationCenter.default()
         Publishers.MergeMany(
@@ -148,9 +148,9 @@ final class AgentsMonitor: ObservableObject {
 
     private func currentHold(_ now: Date) -> AgentHold? {
         let breaks = BreakController.shared
-        return AgentHold.current(settings, now: now, locked: breaks.away,
+        return AgentHold.current(settings, locked: breaks.away,
                                  onBreak: AgentHold.breakHolds(onScreen: breaks.onScreen, ended: breaks.breakEnded, now: now),
-                                 voiceCall: CodexPetSession.shared.voiceState != .off, pausedUntil: breaks.pausedUntil,
+                                 voiceCall: CodexPetSession.shared.voiceState != .off,
                                  microphone: { MicrophoneWatch.isCallActive() })
     }
 

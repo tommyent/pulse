@@ -186,8 +186,7 @@ struct AgentsCard: View {
                         }
                     }
                     .padding(.horizontal, -8)   // a row's highlight reaches past the text's edges
-                    let time: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }
-                    if let line = hold?.line(time) {
+                    if let line = hold?.line {
                         Label(line, systemImage: "bell.slash.fill")
                             .font(.caption).foregroundStyle(.pulseSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -581,11 +580,6 @@ struct AgentSettingsSection: View {
                 }
             }
             Section("Hold the pop-up, sounds and alerts") {
-                Toggle(isOn: $settings.holdWhilePaused) {
-                    Text("While breaks are paused")
-                    Text("The pause you choose from the cup on the rail")
-                }
-                .accessibilityLabel("Hold the agents pop-up, sounds and alerts while breaks are paused")
                 Toggle(isOn: $settings.holdDuringCalls) {
                     Text("Delay sounds during calls")
                     Text("Stays silent once an app has used the microphone for 10 seconds straight, or as soon as a Pulse voice call starts. The pop-up and the alert still show. The sound plays when the call ends.")
@@ -593,7 +587,7 @@ struct AgentSettingsSection: View {
                 .accessibilityLabel("Delay sounds during calls")
                 Toggle("While the screen is locked", isOn: $settings.holdWhileLocked)
                     .accessibilityLabel("Hold the agents pop-up, sounds and alerts while the screen is locked")
-                Text("The pop-up, sounds and alerts always wait during a break on screen, too. The rail keeps counting. When a pause, lock or break ends, the pop-up lists the agents still waiting. If the alert is on and a wait has passed its minutes, one alert covers them all; otherwise the sound you chose plays once.")
+                Text("The pop-up, sounds and alerts always wait during a break on screen, too. The rail keeps counting. When a lock or break ends, the pop-up lists the agents still waiting. If the alert is on and a wait has passed its minutes, one alert covers them all; otherwise the sound you chose plays once.")
                     .font(.caption).foregroundStyle(.pulseSecondary)
             }
         }

@@ -116,8 +116,7 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         assert(!micTouched, "MicrophoneWatch.shared must never be invoked outside .real")
         var settings = AgentSettings()
         settings.holdDuringCalls = true
-        let hold = AgentHold.current(settings, now: .now, locked: false, onBreak: false, voiceCall: false,
-                                     pausedUntil: nil,
+        let hold = AgentHold.current(settings, locked: false, onBreak: false, voiceCall: false,
                                      microphone: { MicrophoneWatch.isCallActive(flavor: .preview, check: { micTouched = true; return true }) })
         assert(hold == nil && !micTouched, "AgentsMonitor call-hold must act as no call in preview without touching MicrophoneWatch")
     }
