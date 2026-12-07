@@ -141,6 +141,12 @@ fn request_pending_layout(ctx: &egui::Context) -> bool {
     false
 }
 
+fn repaint_child(ctx: &egui::Context, id: Id, repaint_children: bool) {
+    if repaint_children {
+        ctx.request_repaint_of(id);
+    }
+}
+
 enum Action {
     Usage { anchor: Option<Rect>, card: Option<(pulse_core::ProviderId, Option<String>)> },
     Settings,
@@ -739,9 +745,7 @@ impl eframe::App for Pulse {
                     wake_root(ui.ctx());
                 }
             });
-            if repaint_children {
-                ctx.request_repaint_of(rail::id());
-            }
+            repaint_child(&ctx, rail::id(), repaint_children);
         }
         let focus_settings = std::mem::take(&mut self.focus_settings);
         if let Some(settings) = self.settings.clone() {
@@ -779,8 +783,8 @@ impl eframe::App for Pulse {
             });
             if focus_settings {
                 focus_open_settings(&ctx, id);
-            } else if repaint_children {
-                ctx.request_repaint_of(id);
+            } else {
+                repaint_child(&ctx, id, repaint_children);
             }
         }
         let alert = self.alert.lock().unwrap();
@@ -811,9 +815,7 @@ impl eframe::App for Pulse {
                 }
                 alert.lock().unwrap().draw(ui, rail.dock.remaining);
             });
-            if repaint_children {
-                ctx.request_repaint_of(Id::from_hash_of("limit alert"));
-            }
+            repaint_child(&ctx, Id::from_hash_of("limit alert"), repaint_children);
         }
         ctx.request_repaint_after(Duration::from_secs(60));
     }

@@ -46,7 +46,7 @@ mod tests {
         cell::RefCell,
         rc::Rc,
         sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicBool, Ordering},
         },
         time::{Duration, Instant, SystemTime},
@@ -64,6 +64,93 @@ mod tests {
                 if text.galley.text() == title && text.fallback_color == palette.primary)),
             "{case} {title}: wrong title ink"
         );
+    }
+
+    #[test]
+    fn auto_theme_changes_repaint_idle_usage_and_settings() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        ctx.set_theme(Theme::Dark);
+        Palette::install(&ctx, Look::Windows);
+        let system_dark = Arc::new(AtomicBool::new(false));
+        let read_theme = system_dark.clone();
+        ctx.add_plugin(WindowsAppTheme::new(move || {
+            Some(if read_theme.load(Ordering::Relaxed) { Theme::Dark } else { Theme::Light })
+        }));
+        let settings_id = ViewportId::from_hash_of("settings");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let observed = requests.clone();
+        ctx.set_repaint_observer(move |request| {
+            if request.delay.is_zero() {
+                observed.lock().unwrap().push(request.viewport_id);
+            }
+        });
+        let marks = Marks::load(&ctx);
+        let render_usage = |input, repaint_children| {
+            let mut out = ctx.run_ui(input, |ui| {
+                let palette = Palette::of(Look::Windows, ui.visuals().dark_mode);
+                let panel = usage::window_frame(ui, &marks, palette);
+                egui::CentralPanel::default().frame(panel).show(ui, |ui| crate::heading(ui, "Usage"));
+                ui.ctx().show_viewport_deferred(settings_id, egui::ViewportBuilder::default(), |_, _| {});
+                crate::repaint_child(ui.ctx(), settings_id, repaint_children);
+            });
+            out.textures_delta.clear();
+            out
+        };
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let mut settings = crate::settings::Settings::new();
+        let mut dock = Dock::default();
+        let mut render_settings = |mut input: RawInput| {
+            input.viewport_id = settings_id;
+            input.screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(480.0, 1050.0)));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+            out.textures_delta.clear();
+            out
+        };
+        let input = |stale| {
+            let mut input = RawInput {
+                system_theme: Some(stale),
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(380.0, 520.0))),
+                ..Default::default()
+            };
+            input
+                .viewports
+                .insert(settings_id, egui::ViewportInfo { parent: Some(ViewportId::ROOT), ..Default::default() });
+            input
+        };
+        let dark = Palette::of(Look::Windows, true);
+        let light = Palette::of(Look::Windows, false);
+        let initial = input(Theme::Dark);
+        assert_surface_and_title(&render_usage(initial.clone(), false), dark, "Usage", "before Auto");
+        assert_surface_and_title(&render_settings(initial.clone()), dark, "Settings", "before Auto");
+
+        for (case, mut input, expected, usage_hidden) in [
+            ("Settings switches from Dark to Auto", initial, light, false),
+            ("Windows switches from Light to Dark under Auto", input(Theme::Light), dark, true),
+        ] {
+            requests.lock().unwrap().clear();
+            if usage_hidden {
+                system_dark.store(true, Ordering::Relaxed);
+                input.viewports.get_mut(&ViewportId::ROOT).unwrap().occluded = Some(true);
+            } else {
+                ctx.set_theme(egui::ThemePreference::System);
+            }
+            crate::wake_root(&ctx);
+            assert!(requests.lock().unwrap().contains(&ViewportId::ROOT), "{case}: Usage never requested a repaint");
+
+            let mut repaint_children = false;
+            let logic = ctx.run_logic(&input, |ctx| repaint_children = crate::request_pending_layout(ctx));
+            if usage_hidden {
+                let command = egui::ViewportCommand::RequestPaintWhileHidden;
+                assert!(
+                    logic.viewport_commands.get(&ViewportId::ROOT).is_some_and(|cmds| cmds.contains(&command)),
+                    "{case}: hidden Usage never requested a full pass"
+                );
+            }
+            assert_surface_and_title(&render_usage(input.clone(), repaint_children), expected, "Usage", case);
+            assert!(requests.lock().unwrap().contains(&settings_id), "{case}: Settings never requested a repaint");
+            assert_surface_and_title(&render_settings(input), expected, "Settings", case);
+        }
     }
 
     #[test]
