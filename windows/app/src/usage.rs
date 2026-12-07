@@ -210,9 +210,6 @@ impl Browser {
                     if let Some(plan) = &p.plan {
                         ui.weak(plan);
                     }
-                    if let Some(age) = &p.age_label {
-                        ui.weak(age);
-                    }
                 });
                 if p.rings.iter().any(|r| r.pool.is_some()) {
                     ui.horizontal_wrapped(|ui| {
@@ -405,11 +402,7 @@ fn card_contents(
             ui.allocate_ui_with_layout(vec2(text_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(text_width);
                 crate::heading(ui, &format!("{} Usage", p.name));
-                let detail = [pool.as_deref(), p.plan.as_deref(), p.age_label.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                let detail = [pool.as_deref(), p.plan.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 if !detail.is_empty() {
                     ui.label(detail_text(ui, detail));
                 }
@@ -453,6 +446,50 @@ mod tests {
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
     const TEST_PALETTE: Palette = Palette::of(crate::dock::Look::Windows, true);
+
+    #[test]
+    fn overview_and_card_keep_the_plan_without_showing_reading_age() {
+        let mut report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let provider = report.providers.iter_mut().find(|p| p.id == ProviderId::Codex).unwrap();
+        let age = "91 min ago";
+        provider.age_label = Some(age.into());
+        let plan = provider.plan.clone().unwrap();
+        for (look, dark) in crate::palette::tests::LOOKS {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+            Palette::install(&ctx, look);
+            let palette = Palette::of(look, dark);
+            let marks = ring::Marks::load(&ctx);
+            for card in [false, true] {
+                let mut browser = Browser::default();
+                let frame = Rect::from_min_size(Pos2::ZERO, vec2(crate::USAGE_MINIMUM.x, 2000.0));
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(frame), ..Default::default() }, |ui| {
+                    if card {
+                        browser.open(ProviderId::Codex, None);
+                        assert!(browser.selected_card(ui, &report, false, &marks, palette).is_some());
+                    } else {
+                        browser.overview(ui, &report, false, &marks, palette);
+                    }
+                });
+                out.textures_delta.clear();
+                let shapes = crate::palette::tests::painted_shapes(&out);
+                let painted = shapes.iter().filter_map(|shape| match shape {
+                    egui::Shape::Text(text) => Some(text.galley.text()),
+                    _ => None,
+                });
+                assert!(painted.clone().any(|text| text == plan));
+                assert!(painted.clone().all(|text| !text.contains(age)));
+                let tree = out.platform_output.accesskit_update.unwrap();
+                assert!(tree.nodes.iter().all(|(_, node)| {
+                    [node.label(), node.value(), node.description()]
+                        .into_iter()
+                        .flatten()
+                        .all(|text| !text.contains(age))
+                }));
+            }
+        }
+    }
 
     #[test]
     fn usage_overview_fits_the_minimum_client_width() {
