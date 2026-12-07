@@ -78,9 +78,14 @@ final class BatteryAlerts {
 
 /// macOS's alert sounds, ~/Library/Sounds, and files imported into Pulse's own folder.
 enum BatterySounds {
-    static let folder = PulseStorage.directory.appending(path: "Sounds")
-    private static let folders = [folder, FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Sounds"),
-                                  URL(filePath: "/System/Library/Sounds")]
+    static let folder = (PulseStorage.appDirectory() ?? FileManager.default.temporaryDirectory.appending(path: "pulse-inert")).appending(path: "Sounds")
+    private static let folders: [URL] = {
+        if PulseFlavor.current.isInert {
+            return [folder, URL(filePath: "/System/Library/Sounds")]
+        }
+        return [folder, FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Sounds"),
+                URL(filePath: "/System/Library/Sounds")]
+    }()
 
     /// By name, imported ones first, so an import named like a system sound replaces it.
     static func all() -> [(name: String, url: URL)] {

@@ -190,7 +190,7 @@ extension PulseThemeFile {
 /// are written into the folder at each launch as examples; files with a built-in's name are Pulse's and never read.
 /// Every file is read and written on one background queue (`ThemeFolder`); the results are published on the main actor.
 @MainActor final class ThemeStore: ObservableObject {
-    static let shared = ThemeStore(folder: PulseStorage.directory.appending(path: "Themes"))
+    static let shared = ThemeStore(folder: (PulseStorage.appDirectory() ?? FileManager.default.temporaryDirectory.appending(path: "pulse-inert")).appending(path: "Themes"))
 
     nonisolated static let maxFileBytes = 64 * 1024
     nonisolated static let maxThemes = 50   // files read, beyond the built-ins

@@ -1,15 +1,38 @@
 import Foundation
 
+/// Runtime flavor of Pulse app code, decided once from `Bundle.main.bundleIdentifier`.
+/// Only `.real` (`io.github.tommyent.pulse`) reads/writes the user's real folder, uses real sign-ins,
+/// or registers system hooks. Outside both app bundles (`.inert`: checks, tools, bare executables), app code is inert.
+public enum PulseFlavor: Equatable, Sendable {
+    case real
+    case preview
+    case inert
+
+    public static let current: PulseFlavor = resolve(bundleIdentifier: Bundle.main.bundleIdentifier)
+
+    public static func resolve(bundleIdentifier: String?) -> PulseFlavor {
+        switch bundleIdentifier {
+        case PulseStorage.realBundleIdentifier: .real
+        case PulseStorage.previewBundleIdentifier: .preview
+        default: .inert
+        }
+    }
+
+    public var isRealApp: Bool { self == .real }
+    public var isPreview: Bool { self == .preview }
+    public var isInert: Bool { self == .inert }
+}
+
 public enum PulseStorage {
     public static let realBundleIdentifier = "io.github.tommyent.pulse"
     public static let previewBundleIdentifier = "io.github.tommyent.pulse.preview"
     public static let bundleIdentifier = realBundleIdentifier
 
-    /// Single source of truth for whether this process is Pulse Preview, read once from Bundle.main.
-    public static let isPreview: Bool = isPreview(bundleIdentifier: Bundle.main.bundleIdentifier)
+    /// Convenience forwarding to the single `PulseFlavor.current` check.
+    public static let isPreview: Bool = PulseFlavor.current.isPreview
 
     public static func isPreview(bundleIdentifier: String?) -> Bool {
-        bundleIdentifier == previewBundleIdentifier
+        PulseFlavor.resolve(bundleIdentifier: bundleIdentifier).isPreview
     }
 
     public static let appName: String = isPreview ? "Pulse Preview" : "Pulse"
@@ -18,7 +41,20 @@ public enum PulseStorage {
         preview ? "Pulse Preview" : "Pulse"
     }
 
-    /// Shared Application Support directory builder used by every store, sound, break, theme, and wallpaper path.
+    /// Application Support directory for the Pulse app itself:
+    /// - `.real`:    `<appSupport>/Pulse`
+    /// - `.preview`: `<appSupport>/Pulse Preview`
+    /// - `.inert`:   `nil` (unbundled binaries never resolve a path under the user's real Pulse folder)
+    public static func appDirectory(flavor: PulseFlavor = .current,
+                                    appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) -> URL? {
+        switch flavor {
+        case .real: appSupport.appending(path: "Pulse")
+        case .preview: appSupport.appending(path: "Pulse Preview")
+        case .inert: nil
+        }
+    }
+
+    /// Real Pulse data directory used by the bundled `pulse` CLI helper (which runs without a bundle ID of its own).
     public static func directory(preview: Bool = isPreview,
                                  appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) -> URL {
         appSupport.appending(path: folderName(preview: preview))

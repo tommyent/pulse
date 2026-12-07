@@ -63,11 +63,10 @@ final class BreakController: ObservableObject {
     private var saved: BreakClocks?  // what break-clock.json holds
     private var sound: NSSound?      // kept until it has played
 
-    private static let dir = PulseStorage.directory
-    private static let clocksURL = dir.appending(path: "break-clock.json")
-    private static let historyURL = dir.appending(path: "break-history.jsonl")
-    private static let ideasURL = dir.appending(path: "break-ideas.json")
-
+    private static let dir: URL? = PulseStorage.appDirectory()
+    private static let clocksURL: URL? = dir?.appending(path: "break-clock.json")
+    private static let historyURL: URL? = dir?.appending(path: "break-history.jsonl")
+    private static let ideasURL: URL? = dir?.appending(path: "break-ideas.json")
     var settings: BreakSettings { schedule.settings }
     var pausedUntil: Date? { schedule.pausedUntil }
     /// The screen is locked or the Mac asleep: nobody is looking.
@@ -97,14 +96,14 @@ final class BreakController: ObservableObject {
 
     func attach(_ state: AppState) {
         self.state = state
-        if !PulseStorage.isPreview {
+        if PulseFlavor.current.isRealApp {
             _ = MicrophoneWatch.shared   // start timing input before the first break is due
         }
         let now = Date()
-        var loaded = BreakHistory(jsonLines: (try? Data(contentsOf: Self.historyURL)) ?? Data())
-        if loaded.prune(now: now) { try? loaded.jsonLines.write(to: Self.historyURL, options: .atomic) }
+        var loaded = BreakHistory(jsonLines: Self.historyURL.flatMap { try? Data(contentsOf: $0) } ?? Data())
+        if loaded.prune(now: now), let url = Self.historyURL { try? loaded.jsonLines.write(to: url, options: .atomic) }
         history = loaded
-        recentIdeas = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: Self.ideasURL))) ?? []
+        recentIdeas = Self.ideasURL.flatMap { try? JSONDecoder().decode([String].self, from: Data(contentsOf: $0)) } ?? []
         schedule = BreakSchedule(settings: state.persisted.breaks, now: now)
         if schedule.settings.enabled { restoreClocks(now) }
         state.$persisted.map(\.breaks).removeDuplicates()
@@ -171,7 +170,7 @@ final class BreakController: ObservableObject {
 
     /// Carries on from the clocks saved before Pulse last quit.
     private func restoreClocks(_ now: Date) {
-        guard let data = try? Data(contentsOf: Self.clocksURL), let clocks = try? JSONDecoder().decode(BreakClocks.self, from: data) else {
+        guard let url = Self.clocksURL, let data = try? Data(contentsOf: url), let clocks = try? JSONDecoder().decode(BreakClocks.self, from: data) else {
             log.notice("breaks on at launch, clocks start now: \(Self.describe(self.schedule.settings), privacy: .public)")
             return
         }
@@ -196,17 +195,20 @@ final class BreakController: ObservableObject {
         if !force, let saved, saved.nextMicro == c.nextMicro, saved.nextLong == c.nextLong, now.timeIntervalSince(saved.savedAt) < 60 { return }
         var fresh = c
         fresh.savedAt = now
-        try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(fresh) { try? data.write(to: Self.clocksURL, options: .atomic) }
+        if let dir = Self.dir, let url = Self.clocksURL {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if let data = try? JSONEncoder().encode(fresh) { try? data.write(to: url, options: .atomic) }
+        }
         saved = fresh
     }
 
     private func record(_ kind: BreakKind, due: Date, _ outcome: BreakSchedule.Outcome) {
         let r = BreakRecord(kind: kind, due: due, at: .now, outcome: outcome)
         history.add(r)
+        guard let dir = Self.dir, let url = Self.historyURL else { return }
         do {
-            try FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
-            try BreakHistory.append(r, to: Self.historyURL)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try BreakHistory.append(r, to: url)
         } catch {
             log.error("break history write failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -390,9 +392,8 @@ final class BreakController: ObservableObject {
     private func rememberShownIdea() {
         guard !panels.isEmpty, case let .shown(shown) = idea, UserDefaults.standard.simulatedIdea == nil else { return }
         recentIdeas = BreakIdeaList.remember(shown.text, in: recentIdeas)
-        if let data = try? JSONEncoder().encode(recentIdeas) { try? data.write(to: Self.ideasURL, options: .atomic) }
+        if let url = Self.ideasURL, let data = try? JSONEncoder().encode(recentIdeas) { try? data.write(to: url, options: .atomic) }
     }
-
     // MARK: the countdown when the rings are hidden
 
     /// With the rings on screen the countdown grows out of the rail (OverlayView); without them it gets a panel of its
