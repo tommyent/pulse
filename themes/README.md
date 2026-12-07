@@ -12,7 +12,7 @@ A light theme fits Light look, a dark theme fits Dark look, and one marked `"any
 
 ## Built into Pulse
 
-These ten come with Pulse (the releases after 0.5.0), so there's nothing to install: they're already in the theme menus.
+These ten come with Pulse (the releases after 0.5.0), so there's nothing to install: they're already in the theme list.
 
 <table>
 <tr>
