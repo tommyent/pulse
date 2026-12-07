@@ -1151,6 +1151,32 @@ enum ThemeChecks {
         assert(dropped.count == 2, "both bad drops reported: \(dropped)")
         assert(dropped[0].outcome == .failed(reason: "Drop a theme .json file from your Mac — web links can't be imported."), "\(dropped[0])")
         assert(dropped[1].outcome == .failed(reason: "Pulse themes must be .json files."), "\(dropped[1])")
+
+        // Fix B: importing a light-only theme while in Dark keeps a marked row under Imported across clicks,
+        // explains before and after Use, and Use writes only the Light slot without changing Mode.
+        let lightOnlyURL = elsewhere.appending(path: "only-light.json")
+        var lightOnlyFile = PulseThemeFile.grooveWhite
+        lightOnlyFile.name = "Only Light"
+        try! ThemeStore.file(lightOnlyFile).write(to: lightOnlyURL)
+        let lightImport = take([lightOnlyURL])
+        let lightBatch = ThemeImportBatch(items: lightImport)
+        assert(lightBatch.preferredThemeID(for: .dark) == "only-light", "other-look import is selected: \(lightBatch)")
+        let visibleInDark = ThemeBrowser.visibleImported(from: store.themes, slot: .dark, sessionOtherLookIDs: ["only-light"])
+        assert(visibleInDark.contains { $0.id == "only-light" }, "other-look theme has a row under Imported while list is open")
+        let lightTheme = visibleInDark.first { $0.id == "only-light" }!
+        let otherAX = ThemeBrowser.rowAccessibilityLabel(for: lightTheme, in: visibleInDark, current: "", hasWarning: false, slot: .dark)
+        assert(otherAX == "Only Light, imported, for Light look", "other-look row marked in AX: \(otherAX)")
+        // Clicking away to Gloss and back still finds Only Light in the Imported group.
+        let visibleAfterClickAway = ThemeBrowser.visibleImported(from: store.themes, slot: .dark, sessionOtherLookIDs: ["only-light"])
+        assert(visibleAfterClickAway.contains { $0.id == "only-light" }, "other-look row stays in Imported after clicking another row")
+        let beforeUseText = ThemeBrowser.otherLookExplanation(theme: lightTheme, mode: .dark, isSaved: false)
+        assert(beforeUseText == "Only Light is for Light look only. Click Use for Light Look to save it for when you switch Mode to Light or Auto (your Mode won't change).", beforeUseText)
+        var darkModeChoice = ThemeChoice(mode: .dark, light: "groove-white", dark: "classic-solid", classic: "classic-solid")
+        ThemeBrowser.applyTheme(lightTheme, to: .light, in: &darkModeChoice)
+        assert(darkModeChoice.light == "only-light" && darkModeChoice.dark == "classic-solid" && darkModeChoice.mode == .dark,
+               "Use writes only the Light slot and never changes Mode: \(darkModeChoice)")
+        let afterUseText = ThemeBrowser.otherLookExplanation(theme: lightTheme, mode: .dark, isSaved: true)
+        assert(afterUseText == "Saved for Light look. It will show when you switch Mode to Light or Auto.", afterUseText)
     }
 
     /// A theme's appearance changed while it's in use: the drawn theme comes from the new list each time, and the

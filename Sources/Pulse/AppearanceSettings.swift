@@ -251,6 +251,7 @@ struct ThemeBrowser: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var selection: String
     @State private var importBatch: ThemeImportBatch?
+    @State private var sessionOtherLookIDs: [String]
     @State private var actionMessage: String?
     @State private var warningExpanded: Bool
     @State private var folderIssuesExpanded: Bool
@@ -271,50 +272,80 @@ struct ThemeBrowser: View {
         let preferred = initialSelection
             ?? initialImport?.preferredThemeID(for: slot)
             ?? themes.theme(for: slot, in: saved.wrappedValue.themeChoice).id
+        var otherIDs: [String] = []
+        for item in initialImport?.items ?? [] {
+            if let id = item.themeID, let app = item.appearance, !app.fits(slot), !otherIDs.contains(id) {
+                otherIDs.append(id)
+            }
+        }
+        if let chosen = themes.themes.first(where: { $0.id == preferred }),
+           !chosen.builtIn, !chosen.file.appearance.fits(slot), !otherIDs.contains(chosen.id) {
+            otherIDs.append(chosen.id)
+        }
         _selection = State(initialValue: preferred)
         _importBatch = State(initialValue: initialImport)
+        _sessionOtherLookIDs = State(initialValue: otherIDs)
         _warningExpanded = State(initialValue: initialWarningExpanded)
         _folderIssuesExpanded = State(initialValue: initialFolderIssuesExpanded)
         _pendingRemoval = State(initialValue: initialRemovalTarget)
+    }
+
+    /// Imported rows visible in the list: every imported theme that fits `slot`, plus any opposite-look themes
+    /// imported while this list is open so clicking away and back never loses them.
+    static func visibleImported(from allThemes: [PulseTheme], slot: ColorScheme, sessionOtherLookIDs: [String]) -> [PulseTheme] {
+        let sessionSet = Set(sessionOtherLookIDs)
+        return allThemes.filter { !$0.builtIn && ($0.file.appearance.fits(slot) || sessionSet.contains($0.id)) }
     }
 
     static func showsFilename(for item: PulseTheme, in choices: [PulseTheme]) -> Bool {
         !item.builtIn && choices.filter { $0.file.name == item.file.name }.count > 1
     }
 
-    static func rowAccessibilityLabel(for item: PulseTheme, in choices: [PulseTheme], current: String, hasWarning: Bool) -> String {
+    static func rowAccessibilityLabel(for item: PulseTheme, in choices: [PulseTheme], current: String, hasWarning: Bool, slot: ColorScheme? = nil) -> String {
         let duplicate = choices.filter { $0.file.name == item.file.name }.count > 1
         var parts = [item.file.name]
         if duplicate {
             parts.append(item.builtIn ? "built into Pulse" : "\(item.id).json")
         }
         if !item.builtIn { parts.append("imported") }
+        if let slot, !item.file.appearance.fits(slot) {
+            parts.append(item.file.appearance == .light ? "for Light look" : "for Dark look")
+        }
         if item.id == current { parts.append("in use") }
         if hasWarning { parts.append("contrast warning") }
         return parts.joined(separator: ", ")
     }
 
-    static func otherLookExplanation(theme: PulseTheme, mode: AppearanceMode) -> String {
+    static func otherLookExplanation(theme: PulseTheme, mode: AppearanceMode, isSaved: Bool) -> String {
         let targetName = theme.file.appearance == .light ? "Light" : "Dark"
+        if isSaved {
+            let when = mode == .auto
+                ? "It will show whenever macOS uses \(targetName) appearance."
+                : "It will show when you switch Mode to \(targetName) or Auto."
+            return "Saved for \(targetName) look. \(when)"
+        }
         let when = mode == .auto
-            ? "It will show whenever macOS uses \(targetName) appearance."
-            : "It will show if you switch Mode to \(targetName) or Auto."
-        return "\(theme.file.name) is for \(targetName) look only. \(when)"
+            ? "whenever macOS uses \(targetName) appearance"
+            : "when you switch Mode to \(targetName) or Auto"
+        return "\(theme.file.name) is for \(targetName) look only. Click Use for \(targetName) Look to save it for \(when) (your Mode won't change)."
+    }
+
+    static func applyTheme(_ theme: PulseTheme, to targetSlot: ColorScheme, in choice: inout ThemeChoice) {
+        if targetSlot == .light { choice.light = theme.id } else { choice.dark = theme.id }
+        if ThemeStore.classicIDs.contains(theme.id) { choice.classic = theme.id }
     }
 
     var body: some View {
-        let choices = themes.choices(for: slot)
-        let imported = choices.filter { !$0.builtIn }
-        let builtIn = choices.filter(\.builtIn)
+        let imported = Self.visibleImported(from: themes.themes, slot: slot, sessionOtherLookIDs: sessionOtherLookIDs)
+        let builtIn = themes.choices(for: slot).filter(\.builtIn)
         let ordered = imported + builtIn
         let current = themes.theme(for: slot, in: saved.themeChoice).id
-        let candidate = choices.first { $0.id == selection }
+        let candidate = ordered.first { $0.id == selection }
             ?? themes.themes.first { $0.id == selection }
             ?? themes.theme(for: slot, in: saved.themeChoice)
         let fitsSlot = candidate.file.appearance.fits(slot)
         let targetSlot: ColorScheme = fitsSlot ? slot : (candidate.file.appearance == .light ? .light : .dark)
         let targetLookName = targetSlot == .light ? "Light" : "Dark"
-
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(slot == .light ? "Themes for Light look" : "Themes for Dark look").font(.title2.bold())
@@ -354,7 +385,7 @@ struct ThemeBrowser: View {
                                     .padding(.horizontal, 7).padding(.top, 2).padding(.bottom, 2)
                                     .accessibilityAddTraits(.isHeader)
                                 ForEach(imported) { item in
-                                    themeRow(item, in: choices, current: current)
+                                    themeRow(item, in: ordered, current: current)
                                 }
                             }
                             Text("Built into Pulse")
@@ -362,7 +393,7 @@ struct ThemeBrowser: View {
                                 .padding(.horizontal, 7).padding(.top, imported.isEmpty ? 2 : 8).padding(.bottom, 2)
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(builtIn) { item in
-                                themeRow(item, in: choices, current: current)
+                                themeRow(item, in: ordered, current: current)
                             }
                         }
                         .padding(.vertical, 2)
@@ -438,6 +469,14 @@ struct ThemeBrowser: View {
         let chosen = item.id == selection
         let hasWarning = themes.warnings[item.id] != nil || themes.problems[item.id] != nil
         let showFile = Self.showsFilename(for: item, in: choices)
+        let otherLookTag: String? = item.file.appearance.fits(slot) ? nil : (item.file.appearance == .light ? "Light look" : "Dark look")
+        let subtitleParts = [showFile ? "\(item.id).json" : nil, otherLookTag].compactMap { $0 }
+        let subtitle = subtitleParts.isEmpty ? nil : subtitleParts.joined(separator: " · ")
+        let isCurrentForRow: Bool = {
+            if item.file.appearance.fits(slot) { return item.id == current }
+            let other = item.file.appearance == .light ? saved.themeChoice.light : saved.themeChoice.dark
+            return item.id == other
+        }()
         return Button {
             selection = item.id
             listFocused = true
@@ -449,13 +488,14 @@ struct ThemeBrowser: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.file.name).lineLimit(1)
-                    if showFile {
-                        Text("\(item.id).json").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
-                if item.id == current {
-                    Image(systemName: "checkmark").font(.caption).accessibilityLabel("In use")
+                if isCurrentForRow {
+                    Image(systemName: "checkmark").font(.caption)
+                        .accessibilityLabel(otherLookTag == nil ? "In use" : "Saved for \(otherLookTag!)")
                 }
                 if hasWarning {
                     Image(systemName: "exclamationmark.triangle").font(.caption)
@@ -465,7 +505,7 @@ struct ThemeBrowser: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 7)
-            .padding(.vertical, showFile ? 4 : 5)
+            .padding(.vertical, subtitle != nil ? 4 : 5)
             .background {
                 if chosen {
                     RoundedRectangle(cornerRadius: 5)
@@ -476,7 +516,7 @@ struct ThemeBrowser: View {
         }
         .buttonStyle(.plain)
         .id(item.id)
-        .accessibilityLabel(Self.rowAccessibilityLabel(for: item, in: choices, current: current, hasWarning: hasWarning))
+        .accessibilityLabel(Self.rowAccessibilityLabel(for: item, in: choices, current: isCurrentForRow ? item.id : "", hasWarning: hasWarning, slot: slot))
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
@@ -497,7 +537,9 @@ struct ThemeBrowser: View {
         if hasFeedback {
             let content = VStack(alignment: .leading, spacing: 6) {
                 if !fitsSlot {
-                    Text(Self.otherLookExplanation(theme: candidate, mode: saved.themeChoice.mode))
+                    let otherSlot: ColorScheme = candidate.file.appearance == .light ? .light : .dark
+                    let isSaved = (otherSlot == .light ? saved.themeChoice.light : saved.themeChoice.dark) == candidate.id
+                    Text(Self.otherLookExplanation(theme: candidate, mode: saved.themeChoice.mode, isSaved: isSaved))
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -677,33 +719,35 @@ struct ThemeBrowser: View {
         }
     }
 
-    private func handleImport(_ urls: [URL]) {
-        actionMessage = nil
-        themes.importThemes(urls) { items in
-            let batch = ThemeImportBatch(items: items)
-            importBatch = batch
-            if let target = batch.preferredThemeID(for: slot) {
-                selection = target
+    private func recordImportResults(_ items: [ThemeImportItem]) {
+        for item in items {
+            if let id = item.themeID, let app = item.appearance, !app.fits(slot), !sessionOtherLookIDs.contains(id) {
+                sessionOtherLookIDs.append(id)
             }
         }
+        let batch = ThemeImportBatch(items: items)
+        importBatch = batch
+        if let target = batch.preferredThemeID(for: slot) {
+            selection = target
+        }
+    }
+
+    private func handleImport(_ urls: [URL]) {
+        actionMessage = nil
+        themes.importThemes(urls) { recordImportResults($0) }
     }
 
     private func handleDrop(_ urls: [URL]) {
         actionMessage = nil
-        themes.importDropped(urls) { items in
-            let batch = ThemeImportBatch(items: items)
-            importBatch = batch
-            if let target = batch.preferredThemeID(for: slot) {
-                selection = target
-            }
-        }
-    }
-    private func applyTheme(_ theme: PulseTheme, to targetSlot: ColorScheme) {
-        if targetSlot == .light { saved.themeChoice.light = theme.id } else { saved.themeChoice.dark = theme.id }
-        if ThemeStore.classicIDs.contains(theme.id) { saved.themeChoice.classic = theme.id }
-        dismiss()
+        themes.importDropped(urls) { recordImportResults($0) }
     }
 
+    private func applyTheme(_ theme: PulseTheme, to targetSlot: ColorScheme) {
+        Self.applyTheme(theme, to: targetSlot, in: &saved.themeChoice)
+        if targetSlot == slot {
+            dismiss()
+        }
+    }
     private func export(_ theme: PulseTheme) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
