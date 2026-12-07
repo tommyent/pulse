@@ -582,10 +582,10 @@ struct AgentSettingsSection: View {
                 }
                 .accessibilityLabel("Hold the agents pop-up, sounds and alerts while breaks are paused")
                 Toggle(isOn: $settings.holdDuringCalls) {
-                    Text("During calls")
+                    Text("Delay sounds during calls")
                     Text("Stays silent once an app has used the microphone for 10 seconds straight, or as soon as a Pulse voice call starts. The pop-up and the alert still show. The sound plays when the call ends.")
                 }
-                .accessibilityLabel("Stay silent for agents during calls")
+                .accessibilityLabel("Delay sounds during calls")
                 Toggle("While the screen is locked", isOn: $settings.holdWhileLocked)
                     .accessibilityLabel("Hold the agents pop-up, sounds and alerts while the screen is locked")
                 Text("The pop-up, sounds and alerts always wait during a break on screen, too. The rail keeps counting. When a pause, lock or break ends, the pop-up lists the agents still waiting. If the alert is on and a wait has passed its minutes, one alert covers them all; otherwise the sound you chose plays once.")
