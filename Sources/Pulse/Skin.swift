@@ -84,6 +84,8 @@ struct PulseThemeFile: Codable, Equatable {
                                              appearance: .any, look: .classicGlass)
     static let classicSolid = PulseThemeFile(name: "Classic Solid", description: "Pulse's own look, on an opaque dark surface.",
                                              appearance: .any, look: .classic)
+    static let flat = PulseThemeFile(name: "Flat", description: "One flat dark gray surface with white headings, after Pulse on Windows.",
+                                     appearance: .any, look: .flat)
     static let groove = PulseThemeFile(name: "Groove", description: "Each ring a channel pressed into a raised dark slab, the colour on its floor.",
                                        appearance: .dark, look: .groove)
     static let grooveWhite = PulseThemeFile(name: "Groove White", description: "Groove in white: white channels pressed into a white slab, the colours deepened to read on it.",
@@ -91,7 +93,7 @@ struct PulseThemeFile: Codable, Equatable {
     static let grooveBlack = PulseThemeFile(name: "Groove Black", description: "A white slab with each ring a black puck pressed into it, Groove's dark colours inside.",
                                             appearance: .light, look: .grooveBlack)
     /// Pulse's own themes, under the ids settings and theme files use; with the collection's picks, the built-ins (`builtIn`).
-    static let pulseOwn: [(id: String, file: PulseThemeFile)] = [("classic-glass", classicGlass), ("classic-solid", classicSolid),
+    static let pulseOwn: [(id: String, file: PulseThemeFile)] = [("classic-glass", classicGlass), ("classic-solid", classicSolid), ("flat", flat),
                                                                 ("groove", groove), ("groove-white", grooveWhite), ("groove-black", grooveBlack)]
 }
 
@@ -167,6 +169,15 @@ struct PulseSkin: Codable, Equatable {
 
     /// Classic on untinted dark Liquid Glass.
     static let classicGlass: PulseSkin = { var s = classic; s.glass = true; return s }()
+
+    /// Flat dark gray surface with white headings, after Pulse on Windows.
+    static let flat = PulseSkin(
+        accents: classic.accents,
+        surface: "#202020",
+        track: "#454545",
+        ink: Ink(primary: "#FFFFFF", secondary: "#CCCCCC"),
+        stale: 0.5,
+        groove: nil)
 
     /// Groove C · Inlay, its dark half: the colour lies flat on the floor of a deep channel, part of it in the wall's shadow;
     /// muted colours (OKLCH chroma 58%, lightness 95%); text embossed, logos and icons raised. Light from the top left.

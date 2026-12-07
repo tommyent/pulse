@@ -299,7 +299,7 @@ enum ThemeChecks {
     // MARK: the format
 
     static func checkBuiltIns() {
-        assert(PulseThemeFile.builtIn.map(\.id) == ["classic-glass", "classic-solid", "groove", "groove-white", "groove-black",
+        assert(PulseThemeFile.builtIn.map(\.id) == ["classic-glass", "classic-solid", "flat", "groove", "groove-white", "groove-black",
                                                     "glacier", "orchard", "matcha-washi", "linen", "abyss", "forest-canopy",
                                                     "velvet", "synthwave-chrome", "espresso-brass", "newsprint"])
         // the picks are the collection's files, byte for byte: the app's copy, the repository's themes/, and what Pulse writes
@@ -324,6 +324,10 @@ enum ThemeChecks {
         assert(glass.material == .glass && solid.material == .solid && { var g = glass; g.glass = nil; return g }() == solid, "Glass and Solid differ in the flag only")
         assert(PulseThemeFile.classicGlass.scheme == .dark && PulseThemeFile.classicSolid.scheme == .dark, "Classic draws dark, as always")
         assert(PulseThemeFile.grooveWhite.scheme == .light && PulseThemeFile.grooveBlack.scheme == .light && PulseThemeFile.groove.scheme == .dark)
+        assert(PulseThemeFile.flat.scheme == .dark && PulseThemeFile.flat.appearance == .any && PulseThemeFile.flat.look == .flat)
+        assert(PulseSkin.flat.surface == "#202020" && PulseSkin.flat.track == "#454545"
+               && PulseSkin.flat.ink.primary == "#FFFFFF" && PulseSkin.flat.ink.secondary == "#CCCCCC"
+               && PulseSkin.flat.stale == 0.5 && PulseSkin.flat.accents == PulseSkin.classic.accents)
     }
 
     static func checkRefusals() {
@@ -871,10 +875,10 @@ enum ThemeChecks {
         try! ThemeStore.file(ThemeGuide.paper).write(to: folder.appending(path: "paper.json"))
         try! guideExamples[1].write(to: folder.appending(path: "ember-glass.json"))
         settle(store, store.reload())
-        assert(store.choices(for: .light).map(\.id) == ["classic-glass", "classic-solid", "groove-white", "groove-black",
+        assert(store.choices(for: .light).map(\.id) == ["classic-glass", "classic-solid", "flat", "groove-white", "groove-black",
                                                           "glacier", "orchard", "matcha-washi", "linen", "ember-glass", "paper"],
                "the light menu: \(store.choices(for: .light).map(\.id))")
-        assert(store.choices(for: .dark).map(\.id) == ["classic-glass", "classic-solid", "groove", "abyss", "forest-canopy", "velvet",
+        assert(store.choices(for: .dark).map(\.id) == ["classic-glass", "classic-solid", "flat", "groove", "abyss", "forest-canopy", "velvet",
                                                          "synthwave-chrome", "espresso-brass", "newsprint", "ember-glass"],
                "the dark menu: \(store.choices(for: .dark).map(\.id))")
 
