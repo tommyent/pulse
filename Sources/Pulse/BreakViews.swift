@@ -777,6 +777,7 @@ struct BreakSettingsSection: View {
                 }
             }
             .disabled(!Self.microBreakEnabled(settings))
+            .opacity(Self.microBreakEnabled(settings) ? 1 : 0.45)
             LabeledContent("Long break") {
                 HStack(spacing: 6) {
                     Group {
@@ -788,6 +789,7 @@ struct BreakSettingsSection: View {
                             .accessibilityLabel("Long break duration")
                     }
                     .disabled(!Self.longBreakIntervalEnabled(settings))
+                    .opacity(Self.longBreakIntervalEnabled(settings) ? 1 : 0.45)
                     Toggle("Long break", isOn: $settings.longEnabled).labelsHidden().toggleStyle(.switch)
                         .accessibilityRepresentation {
                             Toggle("Enable long breaks", isOn: $settings.longEnabled).toggleStyle(.checkbox)
@@ -795,6 +797,7 @@ struct BreakSettingsSection: View {
                 }
             }
             .disabled(!Self.longBreakSwitchEnabled(settings))
+            .opacity(Self.longBreakSwitchEnabled(settings) ? 1 : 0.45)
             if settings.enabled {
                 TimelineView(.periodic(from: .now, by: 30)) { tick in
                     if let next = controller.nextText(tick.date) {
@@ -809,12 +812,14 @@ struct BreakSettingsSection: View {
             }
             .accessibilityLabel("Wait during calls")
             .disabled(!Self.scheduleOptionsEnabled(settings))
+            .opacity(Self.scheduleOptionsEnabled(settings) ? 1 : 0.45)
             Picker("Time away counts as a break", selection: $settings.awayMode) {
                 Text("When locked, asleep or idle for 5 minutes").tag(BreakAwayMode.idle)
                 Text("Only when locked or asleep (fixed schedule)").tag(BreakAwayMode.fixed)
             }
             .pickerStyle(.radioGroup)
             .disabled(!Self.scheduleOptionsEnabled(settings))
+            .opacity(Self.scheduleOptionsEnabled(settings) ? 1 : 0.45)
             SettingsDisclosure(title: "How scheduling works") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Breaks are timed from one start to the next. A long break replaces a micro break due within two minutes of it.")
@@ -847,14 +852,16 @@ struct BreakSettingsSection: View {
                     .accessibilityValue(custom.map(BreakColor.hex) ?? "")
                     .accessibilityAddTraits(custom != nil ? .isSelected : [])
                 }
-                .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
             }
             .disabled(!Self.breakScreenEnabled(settings))
+            .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
             LabeledContent("Sound at start") { SoundChoice(title: "Sound at start", sound: soundBinding(\.startSound), sounds: sounds) }
                 .disabled(!Self.breakScreenEnabled(settings))
+                .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
             LabeledContent("Sound at end") { SoundChoice(title: "Sound at end", sound: soundBinding(\.endSound), sounds: sounds) }
                 .onAppear { sounds = BatterySounds.all().map(\.name) }
                 .disabled(!Self.breakScreenEnabled(settings))
+                .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
             // the caption is outside the switch, so its link to Rex can be clicked
             LabeledContent {
                 Toggle("Show agents", isOn: $settings.showAgents).labelsHidden().toggleStyle(.switch)
@@ -862,22 +869,24 @@ struct BreakSettingsSection: View {
                     .disabled(!Self.breakScreenEnabled(settings))
             } label: {
                 Text("Show agents")
-                    .foregroundStyle(Self.breakScreenEnabled(settings) ? .primary : .secondary)
                 if agents.rexFound {
                     Text("The Codex pet. With Rex, also the agents open in it on this Mac and the Macs it connects to: working, waiting for you, failed, just finished, or asleep")
                 } else {
                     Text("The Codex pet. Other agents need Rex, which Pulse didn't find on this Mac. [Get Rex…](https://www.superlogical.com/rex)")
                 }
             }
+            .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
             Toggle(isOn: $settings.partyMode) {
                 Text("Party mode")
                 Text("Hats, costumes and props on the agents")
             }
             .accessibilityLabel("Party mode")
             .disabled(!Self.partyModeEnabled(settings))
+            .opacity(Self.partyModeEnabled(settings) ? 1 : 0.45)
             Toggle("Holiday surprises", isOn: $settings.holidays)
                 .accessibilityLabel("Holiday surprises")
                 .disabled(!Self.breakScreenEnabled(settings))
+                .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
         }
         Section("Ideas") {
             Toggle(isOn: $settings.ideas) {
@@ -886,6 +895,7 @@ struct BreakSettingsSection: View {
             }
             .accessibilityLabel("Suggest something to do")
             .disabled(!Self.ideasSwitchEnabled(settings))
+            .opacity(Self.ideasSwitchEnabled(settings) ? 1 : 0.45)
             LabeledContent {
                 HStack(spacing: 8) {
                     Text("Easy").foregroundStyle(.pulseSecondary)
@@ -897,18 +907,19 @@ struct BreakSettingsSection: View {
                 }
             } label: { Text("Level") }
             .disabled(!Self.ideasControlsEnabled(settings))
+            .opacity(Self.ideasControlsEnabled(settings) ? 1 : 0.45)
             LabeledContent("Your own ideas") {
                 TextEditor(text: $settings.ownIdeas)
                     .font(.body)
                     .multilineTextAlignment(.leading)   // the Form right-aligns a row's content
                     .frame(width: 250, height: 72)
-                    .opacity(Self.ideasControlsEnabled(settings) ? 1 : 0.45)
                     .accessibilityLabel("Your own ideas")
             }
             .disabled(!Self.ideasControlsEnabled(settings))
+            .opacity(Self.ideasControlsEnabled(settings) ? 1 : 0.45)
             Text("One idea per line; yours come up about one break in three. Reroll picks another at your level, Surprise me one from any level.")
                 .font(.caption).foregroundStyle(.pulseSecondary)
-                .opacity(Self.ideasControlsEnabled(settings) ? 1 : 0.5)
+                .opacity(Self.ideasControlsEnabled(settings) ? 1 : 0.45)
         }
         BreakHistorySection(history: controller.history)
             .disabled(!Self.historyEnabled(settings))

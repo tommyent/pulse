@@ -1662,13 +1662,15 @@ struct SettingsView: View {
                     Toggle("Always on top", isOn: $state.persisted.alwaysOnTop)
                         .accessibilityLabel("Always on top")
                         .disabled(!Self.ringsAlwaysOnTopEnabled(showOverlay: state.persisted.showOverlay))
+                        .opacity(Self.ringsAlwaysOnTopEnabled(showOverlay: state.persisted.showOverlay) ? 1 : 0.45)
                     Text("Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.")
                         .font(.caption).foregroundStyle(.pulseSecondary)
-                        .opacity(state.persisted.showOverlay ? 1 : 0.5)
+                        .opacity(state.persisted.showOverlay ? 1 : 0.45)
                     Toggle("Peek when the pointer rests on the minimized rings", isOn: state.tuckPeekBinding)
                         .accessibilityLabel("Peek when the pointer rests on the minimized rings")
                         .help("The rings slide out while the pointer stays on the sliver, and back when it leaves. Off, only a click brings them back.")
                         .disabled(!Self.ringsPeekEnabled(showOverlay: state.persisted.showOverlay))
+                        .opacity(Self.ringsPeekEnabled(showOverlay: state.persisted.showOverlay) ? 1 : 0.45)
                     Toggle("Show what's left", isOn: state.showsRemainingBinding)
                         .accessibilityLabel("Show what's left")
                         .help("Rings, bars and percentages show what's left of each limit instead of what's used, emptying as you use it.")
@@ -2158,8 +2160,10 @@ struct BatterySettingsSection: View {
         .disabled(!Self.thresholdsEnabled(alerts: b.alerts))
         soundRow("Low sound", sound: $settings.lowSound, loops: $settings.lowLoops)
             .disabled(!Self.alertSoundsEnabled(alerts: b.alerts))
+            .opacity(Self.alertSoundsEnabled(alerts: b.alerts) ? 1 : 0.45)
         soundRow("Critical sound", sound: $settings.criticalSound, loops: $settings.criticalLoops)
             .disabled(!Self.alertSoundsEnabled(alerts: b.alerts))
+            .opacity(Self.alertSoundsEnabled(alerts: b.alerts) ? 1 : 0.45)
         LabeledContent {
             Button("Import Sounds…") {
                 DispatchQueue.main.async {
@@ -2187,6 +2191,7 @@ struct BatterySettingsSection: View {
         }
         .accessibilityLabel("Push to your phone when critical")
         .disabled(!Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady))
+        .opacity(Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady) ? 1 : 0.45)
         if pushoverReady {
             LabeledContent(results.testPush) {
                 Button("Send Test Push") {
@@ -2195,6 +2200,7 @@ struct BatterySettingsSection: View {
                 }
             }
             .disabled(!Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady))
+            .opacity(Self.pushoverEnabled(alerts: b.alerts, configured: pushoverReady) ? 1 : 0.45)
         }
         Text("An alert stays on screen with its sound until you click Dismiss or plug in. It never goes to Notification Center.")
             .font(.caption).foregroundStyle(.pulseSecondary)

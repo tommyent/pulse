@@ -371,7 +371,7 @@ struct ThemeBrowser: View {
                         selection = ordered.moved(from: selection, by: press.key == .upArrow ? -1 : 1)
                         return .handled
                     }
-                    .onAppear { reader.scrollTo(selection, anchor: .center) }
+                    .onAppear { reader.scrollTo(selection) }
                     .onChange(of: selection) { _, id in
                         warningExpanded = false
                         reader.scrollTo(id)
