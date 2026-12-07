@@ -758,9 +758,12 @@ private struct BlockedBadge: View {
 /// Settings → Breaks. A binding, not AppState, so it can be rendered on its own.
 struct BreakSettingsSection: View {
     @Binding var settings: BreakSettings
+    var rexFoundOverride: Bool? = nil
     @ObservedObject private var controller = BreakController.shared
     @ObservedObject private var agents = AgentsMonitor.shared
     @State private var sounds: [String] = []
+
+    private var hasRex: Bool { rexFoundOverride ?? agents.rexFound }
 
     var body: some View {
         Section("Schedule") {
@@ -778,7 +781,7 @@ struct BreakSettingsSection: View {
             }
             .disabled(!Self.microBreakEnabled(settings))
             .opacity(Self.microBreakEnabled(settings) ? 1 : 0.45)
-            LabeledContent("Long break") {
+            LabeledContent {
                 HStack(spacing: 6) {
                     Group {
                         Text("every").foregroundStyle(.pulseSecondary)
@@ -794,10 +797,13 @@ struct BreakSettingsSection: View {
                         .accessibilityRepresentation {
                             Toggle("Enable long breaks", isOn: $settings.longEnabled).toggleStyle(.checkbox)
                         }
+                        .disabled(!Self.longBreakSwitchEnabled(settings))
+                        .opacity(Self.longBreakSwitchEnabled(settings) ? 1 : 0.45)
                 }
+            } label: {
+                Text("Long break")
+                    .opacity(Self.longBreakSwitchEnabled(settings) ? 1 : 0.45)
             }
-            .disabled(!Self.longBreakSwitchEnabled(settings))
-            .opacity(Self.longBreakSwitchEnabled(settings) ? 1 : 0.45)
             if settings.enabled {
                 TimelineView(.periodic(from: .now, by: 30)) { tick in
                     if let next = controller.nextText(tick.date) {
@@ -862,20 +868,22 @@ struct BreakSettingsSection: View {
                 .onAppear { sounds = BatterySounds.all().map(\.name) }
                 .disabled(!Self.breakScreenEnabled(settings))
                 .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
-            // the caption is outside the switch, so its link to Rex can be clicked
+            // the caption is outside the switch, so its link to Rex can be clicked at full strength
             LabeledContent {
                 Toggle("Show agents", isOn: $settings.showAgents).labelsHidden().toggleStyle(.switch)
                     .accessibilityLabel("Show agents")
                     .disabled(!Self.breakScreenEnabled(settings))
+                    .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
             } label: {
                 Text("Show agents")
-                if agents.rexFound {
+                    .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
+                if hasRex {
                     Text("The Codex pet. With Rex, also the agents open in it on this Mac and the Macs it connects to: working, waiting for you, failed, just finished, or asleep")
+                        .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
                 } else {
                     Text("The Codex pet. Other agents need Rex, which Pulse didn't find on this Mac. [Get Rex…](https://www.superlogical.com/rex)")
                 }
             }
-            .opacity(Self.breakScreenEnabled(settings) ? 1 : 0.45)
             Toggle(isOn: $settings.partyMode) {
                 Text("Party mode")
                 Text("Hats, costumes and props on the agents")

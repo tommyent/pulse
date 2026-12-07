@@ -653,6 +653,62 @@ enum SettingsStateChecks {
                "long break interval disables when long breaks are off")
         assert(BreakSettingsSection.ideasSwitchEnabled(longOff) && !BreakSettingsSection.ideasControlsEnabled(longOff),
                "Ideas level and editor disable when Ideas switch is off")
+        // Fix D: rendered Breaks with reminders off must apply a single 0.45 opacity to Long break intervals
+        // (matching Micro break, never double-dimmed) and keep the clickable "Get Rex…" link at full strength.
+        func renderBreaks(_ settings: BreakSettings, rexFound: Bool) -> NSBitmapImageRep {
+            let view = Form { BreakSettingsSection(settings: .constant(settings), rexFoundOverride: rexFound) }
+                .formStyle(.grouped).scrollContentBackground(.hidden)
+                .frame(width: 460, height: 640).background(Color.black).environment(\.colorScheme, .dark)
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: 460, height: 640)
+            let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            win.appearance = NSAppearance(named: .darkAqua)
+            win.contentView = host
+            for _ in 0 ..< 8 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() }
+            let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: rep)
+            win.close()
+            return rep
+        }
+        func peakBrightness(_ rep: NSBitmapImageRep, xRange: Range<Int>, yRange: Range<Int>) -> CGFloat {
+            let scale = CGFloat(rep.pixelsHigh) / 640.0
+            var peak: CGFloat = 0
+            for y in Int(CGFloat(yRange.lowerBound) * scale) ..< Int(CGFloat(yRange.upperBound) * scale) {
+                for x in Int(CGFloat(xRange.lowerBound) * scale) ..< Int(CGFloat(xRange.upperBound) * scale) {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    peak = max(peak, max(c.redComponent, c.greenComponent, c.blueComponent))
+                }
+            }
+            return peak
+        }
+        func peakLinkBlue(_ rep: NSBitmapImageRep, yRange: Range<Int>) -> CGFloat {
+            let scale = CGFloat(rep.pixelsHigh) / 640.0
+            var peak: CGFloat = 0
+            for y in Int(CGFloat(yRange.lowerBound) * scale) ..< Int(CGFloat(yRange.upperBound) * scale) {
+                for x in Int(20 * scale) ..< Int(440 * scale) {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if c.blueComponent - c.redComponent > 0.15 { peak = max(peak, c.blueComponent) }
+                }
+            }
+            return peak
+        }
+        var offBreaks = BreakSettings()
+        offBreaks.enabled = false
+        offBreaks.longEnabled = false
+        var onBreaks = BreakSettings()
+        onBreaks.enabled = true
+        let repOff = renderBreaks(offBreaks, rexFound: false)
+        let repOn = renderBreaks(onBreaks, rexFound: false)
+        // Micro break "every" (y ~ 80..112) vs Long break "every" (y ~ 120..155) in x 210..330: both must match at ~0.45 opacity (not ~0.20).
+        let microPeak = peakBrightness(repOff, xRange: 210..<330, yRange: 80..<112)
+        let longPeak = peakBrightness(repOff, xRange: 210..<330, yRange: 120..<155)
+        assert(microPeak > 0.30 && longPeak > 0.30 && abs(microPeak - longPeak) < 0.08,
+               "Long break interval must have single opacity matching Micro break (not double-dimmed): micro=\(microPeak) long=\(longPeak)")
+        // "Get Rex…" link in Break screen → Show agents (y ~ 480..620) must stay at full strength even when reminders are off.
+        let linkOff = peakLinkBlue(repOff, yRange: 480..<630)
+        let linkOn = peakLinkBlue(repOn, yRange: 480..<630)
+        assert(linkOn > 0.75 && linkOff > 0.75 && abs(linkOn - linkOff) < 0.08,
+               "Get Rex… link must stay full strength when reminders are off: on=\(linkOn) off=\(linkOff)")
         switchWindow.close()
     }
 
