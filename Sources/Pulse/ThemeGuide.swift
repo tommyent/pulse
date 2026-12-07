@@ -39,10 +39,13 @@ Pulse in one. Pulse draws the **light look** in light and the **dark look**
 in dark (in Auto, **Edit light look** / **Edit dark look** switches which look
 you are editing). Each theme says which look it belongs in (`appearance`, below).
 Click the current theme button to open the theme list: **Import…** copies a
-theme file into this folder after the same checks as every file here (a file
-dropped on Appearance or on the theme list does the same); **More › Export…**
-saves the selected theme as one file to share; **More › Move to Trash…**
-removes an imported theme.
+theme file into this folder after the same checks as every file here (a `.json`
+file dropped on Appearance or on the theme list does the same), selects it under
+**Imported**, and offers **Use for Dark Look** / **Use for Light Look** (an
+opposite-look import stays selected under **Imported** while the list is open
+and saves for its look when you click Use, without changing Mode); **More ›
+Export …** saves the selected theme as one file to share; **More › Move to
+Trash…** removes an imported theme.
 
 ## The files
 
@@ -56,18 +59,19 @@ removes an imported theme.
 
 Limits: a theme is a regular file (a link, a pipe or a folder is refused) of
 at most 64 KB. Pulse reads at most 50 theme files, in order of name; one past
-that isn't read, draws Glass or Gloss if chosen, and Settings says so once for them
-all. Pulse marks each `.error` file it writes (an extended attribute) and
+that isn't read, draws Glass or Gloss if chosen, and the theme list notes the
+limit. Pulse marks each `.error` file it writes (an extended attribute) and
 removes or rewrites only those: any other `.error` entry is left alone,
 whatever it says. In one pass it writes `.error` files for at most 10 theme
-files (Settings lists every problem), each at most 8 KB.
+files (the theme list's folder-problems disclosure lists every refused file),
+each at most 8 KB.
 
 **A file that fails any check never draws.** Pulse keeps showing the last
 good version of that theme from this run (or your fallback theme, Glass or Gloss, if it had
-none) and writes the reasons to `<name>.error`. Settings marks the theme with
-⚠︎ and shows the first problem. A theme chosen for a menu it doesn't belong in,
-or one Pulse doesn't have, draws your fallback theme (Glass or Gloss) there.
-
+none) and writes the reasons to `<name>.error`. The theme list shows refused
+files behind its folder-problems disclosure and marks hard-to-read themes with
+⚠︎. A theme chosen for a look it doesn't belong in, or one Pulse doesn't have,
+draws your fallback theme (Glass or Gloss) there.
 ## The format
 
 One theme is one look, in one JSON object:
@@ -85,8 +89,8 @@ One theme is one look, in one JSON object:
 
 - **`format`** is 1. A file with a higher number was made for a newer Pulse,
   and this Pulse says so instead of guessing at it.
-- **`appearance`**: `"light"` lists the theme under Light theme, `"dark"`
-  under Dark theme, and `"any"` under both, drawing the same in either mode.
+- **`appearance`**: `"light"` lists the theme under Light look, `"dark"`
+  under Dark look, and `"any"` under both, drawing the same in either mode.
   Pulse's windows take the theme's appearance (system controls, menus): light
   for a light theme, dark for a dark one, and for "any" the one its surface
   reads as (Glass, Gloss and Flat: dark).
@@ -223,7 +227,7 @@ Each is complete. Save it here under the name given, pick it in Settings ›
 Appearance, and check that no `.error` file appears beside it (and no ⚠︎ in
 Settings).
 
-**A dark theme**, flat, as `ember.json` (under Dark theme):
+**A dark theme**, flat, as `ember.json` (under Dark look):
 
 ```json
 {
@@ -269,7 +273,7 @@ both menus, drawing the same in each):
 }
 ```
 
-**A light theme**, sculpted, as `paper.json` (under Light theme): Groove
+**A light theme**, sculpted, as `paper.json` (under Light look): Groove
 White with warmer Claude and Codex colours. Every `groove` key is there, as
 a sculpted theme needs:
 

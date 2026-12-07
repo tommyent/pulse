@@ -8,7 +8,7 @@ Colour themes for Pulse's rail, usage cards and menu. Each theme is one JSON fil
 2. In Pulse, open **Settings › Appearance** and drop the file onto the pane — or click the current theme button (**Browse and Import…**) and click **Import…** (or drop the file onto the theme list). Pulse copies the file into its Themes folder, selects it under **Imported**, and shows a preview.
 3. Click **Use for Dark Look** or **Use for Light Look** to switch to it, or **Done** to keep it in your list for later. You can also put files straight into Pulse's Themes folder (**More › Open Themes Folder** in the theme list opens it): Pulse picks them up by itself.
 
-A light theme fits Light look, a dark theme fits Dark look, and one marked `"any"` fits both. If you import a theme that only fits the other look, Pulse saves it for that look and tells you when it will show without changing your Mode.
+A light theme fits Light look, a dark theme fits Dark look, and one marked `"any"` fits both. If you import a theme that only fits the other look, Pulse keeps it selected under **Imported** while the list is open and lets you click **Use for Light Look** (or **Use for Dark Look**) to save it for that look without changing your Mode.
 
 ## Built into Pulse
 
