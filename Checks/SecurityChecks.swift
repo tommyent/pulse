@@ -50,14 +50,20 @@ enum SecurityChecks {
 
         // Dropping the owner must unregister the old voice shortcut, even before a new one is bound.
         let combo = HotKeyCombo(keyCode: UInt32(kVK_F20), carbonModifiers: UInt32(cmdKey | controlKey | optionKey | shiftKey), label: "test")
+        var registeredCombos: Set<HotKeyCombo> = []
+        let fakeRegister: (HotKeyCombo, UInt32) -> (() -> Void)? = { c, _ in
+            guard registeredCombos.insert(c).inserted else { return nil }
+            return { registeredCombos.remove(c) }
+        }
         weak var released: HotKey?
         autoreleasepool {
-            let key = HotKey(combo, flavor: .real)
+            let key = HotKey(combo, register: fakeRegister)
             assert(key != nil, "test shortcut could not register")
+            assert(HotKey(combo, register: fakeRegister) == nil, "duplicate combo must fail while still registered")
             released = key
         }
         assert(released == nil, "registry must not retain obsolete voice shortcuts")
-        let replacement = HotKey(combo, flavor: .real)
+        let replacement = HotKey(combo, register: fakeRegister)
         assert(replacement != nil, "old shortcut must be unregistered")
 
         // Antigravity: `/usage` only reaches agy versions that treat it as a local command, never a prompt.

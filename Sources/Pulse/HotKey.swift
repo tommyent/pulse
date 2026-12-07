@@ -76,6 +76,7 @@ struct HotKeyCombo: Codable, Equatable {
 /// One registered hotkey with press/release callbacks on the main thread.
 final class HotKey {
     private var ref: EventHotKeyRef?
+    private var unregister: (() -> Void)?
     private static var handler: EventHandlerRef?
     private static let registry = NSMapTable<NSNumber, HotKey>.strongToWeakObjects()
     private static var nextID: UInt32 = 1
@@ -83,8 +84,18 @@ final class HotKey {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
 
-    init?(_ combo: HotKeyCombo, flavor: PulseFlavor = .current) {
-        guard flavor.isRealApp else { return nil }
+    init?(_ combo: HotKeyCombo,
+          flavor: PulseFlavor = .current,
+          register: ((HotKeyCombo, UInt32) -> (() -> Void)?)? = nil) {
+        if let register {
+            guard !flavor.isPreview else { return nil }
+            id = Self.nextID; Self.nextID += 1
+            guard let release = register(combo, id) else { return nil }
+            unregister = release
+            Self.registry.setObject(self, forKey: NSNumber(value: id))
+            return
+        }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return nil }
         guard Self.installHandler() else { return nil }
         id = Self.nextID; Self.nextID += 1
         let hotKeyID = EventHotKeyID(signature: OSType(0x504C5345 /* PLSE */), id: id)
@@ -94,6 +105,7 @@ final class HotKey {
     }
 
     deinit {
+        unregister?()
         if let ref { UnregisterEventHotKey(ref) }
         Self.registry.removeObject(forKey: NSNumber(value: id))
     }

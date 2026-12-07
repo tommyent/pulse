@@ -11,7 +11,7 @@ enum Keychain {
     @discardableResult
     static func save(_ account: String, _ value: String, flavor: PulseFlavor = .current,
                      write: ((String, String) -> Bool)? = nil) -> Bool {
-        guard flavor.isRealApp else { return false }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return false }
         if let write { return write(account, value) }
         let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
         let data = [kSecValueData: Data(value.utf8)] as [CFString: Any]
@@ -25,7 +25,7 @@ enum Keychain {
     /// Pure lookup. Keychain ACLs are per-executable, so always run the /Applications build.
     static func read(_ account: String, flavor: PulseFlavor = .current,
                      lookup: ((String) -> String?)? = nil) -> String? {
-        guard flavor.isRealApp else { return nil }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return nil }
         if let lookup { return lookup(account) }
         let q: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: service,
@@ -39,7 +39,7 @@ enum Keychain {
 
     static func delete(_ account: String, flavor: PulseFlavor = .current,
                        remove: ((String) -> Void)? = nil) {
-        guard flavor.isRealApp else { return }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return }
         if let remove { remove(account); return }
         let q: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,

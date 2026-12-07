@@ -19,7 +19,7 @@ final class MicrophoneWatch {
         flavor: PulseFlavor = .current,
         check: (() -> Bool)? = nil
     ) -> Bool {
-        guard flavor.isRealApp else { return false }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return false }
         return check?() ?? MicrophoneWatch.shared.callActive()
     }
 
@@ -29,7 +29,7 @@ final class MicrophoneWatch {
         flavor: PulseFlavor = .current,
         check: (() -> Bool)? = nil
     ) -> Bool {
-        guard flavor.isRealApp else { return false }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return false }
         return check?() ?? MicrophoneWatch.shared.appRecording()
     }
     /// `listen` gives back what `stop` needs, or nil when the listener couldn't be added.

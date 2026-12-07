@@ -70,7 +70,7 @@ final class BatteryAlerts {
         readEnv: () -> String? = { try? String(contentsOf: Pushover.envFile, encoding: .utf8) },
         send: (URLRequest) async -> (Data, URLResponse)? = { try? await ProviderHTTP.session.data(for: $0) }
     ) async -> String? {
-        guard flavor.isRealApp else { return flavor.isPreview ? "Pushover is off in Pulse Preview" : "Pushover is off outside Pulse" }
+        guard PulseFlavor.current.isRealApp && flavor.isRealApp else { return flavor.isPreview ? "Pushover is off in Pulse Preview" : "Pushover is off outside Pulse" }
         guard let text = readEnv(),
               let req = Pushover.request(title: title, message: message, keys: Pushover.keys(from: text))
         else { return "No PUSHOVER_USER and PUSHOVER_TOKEN in ~/.config/pushover.env" }

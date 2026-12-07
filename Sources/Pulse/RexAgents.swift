@@ -201,7 +201,7 @@ final class RexAgents: ObservableObject {
             agents = Self.simulated(UserDefaults.standard.simulatedAgents ?? Self.previewDefaultSimulation)
             return
         }
-        guard flavor.isRealApp || find != nil else { return }
+        guard (PulseFlavor.current.isRealApp && flavor.isRealApp) || find != nil else { return }
         if simulation == nil {
             // KVO also sees `defaults write` from another process: the stand-ins can change while the ring is on
             simulation = UserDefaults.standard.observe(\.simulatedAgents) { [weak self] _, _ in

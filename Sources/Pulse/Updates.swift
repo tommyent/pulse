@@ -15,7 +15,7 @@ final class Updates: NSObject, SPUStandardUserDriverDelegate {
 
     var isStarted: Bool { _controller != nil }
 
-    static func allowsUpdater(flavor: PulseFlavor = .current) -> Bool { flavor.isRealApp }
+    static func allowsUpdater(flavor: PulseFlavor = .current) -> Bool { PulseFlavor.current.isRealApp && flavor.isRealApp }
 
     /// Starts Sparkle only when allowed (real app bundle only). Returns true if started or already running.
     @discardableResult

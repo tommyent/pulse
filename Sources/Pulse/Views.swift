@@ -1943,9 +1943,9 @@ struct ResetApprovalsConfirmation: View {
          setRegistered: ((Bool) throws -> Void)? = nil,
          initialError: String? = nil) {
         self.flavor = flavor
-        let usesSystem = readStatus == nil && setRegistered == nil
-        // Never touch SMAppService.mainApp outside the real app bundle; injected test closures still run when not preview.
-        self.liveAllowed = usesSystem ? flavor.isRealApp : !flavor.isPreview
+        let bothInjected = readStatus != nil && setRegistered != nil
+        // Never touch SMAppService.mainApp outside the real app bundle; require BOTH closures injected for fixtures.
+        self.liveAllowed = bothInjected ? !flavor.isPreview : (PulseFlavor.current.isRealApp && flavor.isRealApp)
         self.readStatus = readStatus ?? { SMAppService.mainApp.status }
         self.setRegistered = setRegistered ?? { on in
             try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
