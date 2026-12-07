@@ -86,10 +86,13 @@ impl<W: Windows> egui::plugin::Plugin for SecondaryWindows<W> {
 
     fn output_hook(&mut self, _: &Context, output: &mut FullOutput) {
         // An immediate card can finish a nested pass before the rail finishes its own.
-        if let Some(id) = self.passes.pop()
-            && id != ViewportId::ROOT
-            && let Some(tree) = output.platform_output.accesskit_update.take()
-        {
+        let Some(id) = self.passes.pop() else { return };
+        if id == ViewportId::ROOT {
+            #[cfg(windows)]
+            if let Some(tree) = &output.platform_output.accesskit_update {
+                crate::platform::trace_usage_tree(tree);
+            }
+        } else if let Some(tree) = output.platform_output.accesskit_update.take() {
             self.windows.publish(id, tree);
         }
     }

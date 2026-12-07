@@ -1,4 +1,4 @@
-use super::Hwnd;
+use super::{Hwnd, trace};
 use std::{ffi::c_void, ptr};
 
 #[repr(C)]
@@ -33,6 +33,7 @@ impl Drop for Interface {
 
 pub(super) fn connect(hwnd: Hwnd) {
     if unsafe { UiaClientsAreListening() } == 0 {
+        trace::record(|| format!("alert_existing_msaa_lookup_skipped hwnd={hwnd:p} listeners=0"));
         return;
     }
     // Looking up our provider sends WM_GETOBJECT to our UI thread. Keep that thread pumping messages.
@@ -44,9 +45,11 @@ pub(super) fn connect(hwnd: Hwnd) {
             return;
         }
         let mut accessible = Interface(ptr::null_mut());
+        trace::record(|| format!("alert_existing_msaa_lookup_begin hwnd={hwnd:#x} object_id=-4"));
         let hr = unsafe {
             AccessibleObjectFromWindow(hwnd as Hwnd, (-4_i32) as u32, &IID_IACCESSIBLE, &raw mut accessible.0)
         };
+        trace::record(|| format!("alert_existing_msaa_lookup_returned hwnd={hwnd:#x} hresult={hr:#010x}"));
         drop(accessible);
         unsafe { CoUninitialize() };
         if hr < 0 {

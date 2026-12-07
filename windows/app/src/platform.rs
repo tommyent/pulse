@@ -179,6 +179,7 @@ mod win {
     mod title_bar;
     use super::*;
     pub use accessibility::WindowAccessibility;
+    pub use accessibility::trace::{start as start_alert_trace, usage_tree as trace_usage_tree};
     pub use clipboard::copy_text;
     use std::{
         ffi::c_void,
@@ -424,7 +425,15 @@ mod win {
     }
 
     pub fn usage_foreground() -> bool {
-        window_named("Pulse usage").is_some_and(|hwnd| hwnd == unsafe { GetForegroundWindow() })
+        let usage = window_named("Pulse usage");
+        let foreground = usage.map(|_| unsafe { GetForegroundWindow() });
+        let in_usage = usage.is_some() && usage == foreground;
+        accessibility::trace::record(|| {
+            let hwnd = foreground.unwrap_or_else(|| unsafe { GetForegroundWindow() });
+            let source = if in_usage { "usage" } else { "alert" };
+            format!("alert_route source={source} foreground={hwnd:p} usage={:p}", usage.unwrap_or(ptr::null_mut()))
+        });
+        in_usage
     }
 
     // Run in the notification icon or menu callback while the shell is dispatching the user's input.

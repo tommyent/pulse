@@ -203,6 +203,8 @@ fn stub_scenario(windows: bool, choice: Option<&std::ffi::OsStr>) -> Option<Scen
 }
 
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    platform::start_alert_trace();
     let choice = std::env::var_os("PULSE_STUB");
     let service: Arc<dyn UsageService> = match stub_scenario(cfg!(windows), choice.as_deref()) {
         Some(scenario) => Arc::new(StubService::new(scenario, Duration::from_secs(1))),
