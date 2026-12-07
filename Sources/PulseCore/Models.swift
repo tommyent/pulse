@@ -71,14 +71,26 @@ public enum PulseStorage {
     }
 
     /// Whether `url` resolves (after following symlinks, including across non-existent trailing path components)
-    /// to the real Pulse folder or anything inside it under `appSupport`.
+    /// to the user's true real Pulse folder (`~/Library/Application Support/Pulse`) or anything inside it,
+    /// or to `<appSupport>/Pulse` when a caller supplies an additional base.
+    /// Supplying a custom `appSupport` base only adds to what is protected and never replaces or exempts the true real folder.
     public static func isInRealFolder(
         _ url: URL,
-        appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        appSupport: URL? = nil
     ) -> Bool {
-        let realRoot = canonicalPath(appSupport.appending(path: "Pulse"))
         let target = canonicalPath(url)
-        return target == realRoot || target.hasPrefix(realRoot + "/")
+        let trueBase = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if isUnderRoot(target, root: canonicalPath(trueBase.appending(path: "Pulse"))) {
+            return true
+        }
+        if let appSupport {
+            return isUnderRoot(target, root: canonicalPath(appSupport.appending(path: "Pulse")))
+        }
+        return false
+    }
+
+    private static func isUnderRoot(_ target: String, root: String) -> Bool {
+        target == root || target.hasPrefix(root + "/")
     }
 
     private static func canonicalPath(_ url: URL) -> String {

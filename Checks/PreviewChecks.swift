@@ -226,6 +226,13 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
                "non-existent child inside symlinked real folder must be recognized as real folder")
         assert(PulseStorage.isInRealFolder(synthPreview, appSupport: synthBase) == false,
                "synthetic preview folder must not be classified as real folder")
+        // Predicate-only proof: a synthetic appSupport base adds to protected roots and never exempts the true real folder.
+        let trueRealRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "Pulse")
+        assert(PulseStorage.isInRealFolder(trueRealRoot, appSupport: synthBase) == true,
+               "supplying a synthetic appSupport base must never exempt the true real Pulse folder")
+        assert(PulseStorage.isInRealFolder(trueRealRoot.appending(path: "state.json"), appSupport: synthBase) == true,
+               "supplying a synthetic appSupport base must never exempt a file inside the true real Pulse folder")
 
         // Neg 1a: caller passes flavor: .real in bare check binary with NO directory and NO fetch.
         let defaultFetchCalled = LockedFlag()
