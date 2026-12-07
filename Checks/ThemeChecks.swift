@@ -1067,8 +1067,25 @@ enum ThemeChecks {
         var activeChoice = ThemeChoice(mode: .auto, light: "both-looks", dark: "both-looks", classic: "classic-solid")
         let replacement = store.replacementAfterRemoving("both-looks", in: activeChoice)
         assert(replacement.id == "classic-solid" && replacement.file.name == "Gloss", "replacement is the fallback theme: \(replacement.id)")
-        var removeResult: Result<Void, ThemeStore.Problem>?
+        // Fix G: a refused Move to Trash (e.g. locked file) must leave both saved looks untouched.
+        struct LockedFileError: LocalizedError {
+            var errorDescription: String? { "The file is locked." }
+        }
         let choiceBinding = Binding(get: { activeChoice }, set: { activeChoice = $0 })
+        var refusedResult: Result<Void, ThemeStore.Problem>?
+        settle(store, ThemeBrowser.performRemove(bothLooksTheme, replacement: replacement, in: store,
+                                                 choice: choiceBinding,
+                                                 trash: ThemeTrash { _ in throw LockedFileError() }) { refusedResult = $0 })
+        if case .failure(let problem) = refusedResult {
+            assert(problem.text == "The file is locked.", "surfaces refusal reason: \(problem.text)")
+        } else {
+            fatalError("expected Move to Trash refusal to fail: \(String(describing: refusedResult))")
+        }
+        assert(activeChoice.light == "both-looks" && activeChoice.dark == "both-looks",
+               "refused Move to Trash must leave both Light and Dark slots unchanged: \(activeChoice)")
+        assert(fm.fileExists(atPath: folder.appending(path: "both-looks.json").path) && store.themes.contains { $0.id == "both-looks" },
+               "refused theme file stays on disk and listed")
+        var removeResult: Result<Void, ThemeStore.Problem>?
         settle(store, ThemeBrowser.performRemove(bothLooksTheme, replacement: replacement, in: store,
                                                  choice: choiceBinding, trash: ThemeTrash(move: moveToScratchTrash)) { removeResult = $0 })
         if case .success = removeResult {} else { fatalError("Move to Trash removes imported theme: \(String(describing: removeResult))") }
