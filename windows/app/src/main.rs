@@ -78,6 +78,11 @@ fn prepare_hidden_rail(ctx: &egui::Context, builder: egui::ViewportBuilder, init
     builder.with_visible(false).with_inner_size(initial.size()).with_position(initial.min)
 }
 
+fn focus_open_settings(ctx: &egui::Context, id: Id) {
+    ctx.send_viewport_cmd_to(id, Cmd::Minimized(false));
+    ctx.send_viewport_cmd_to(id, Cmd::Focus);
+}
+
 fn scroll_to_keyboard_focus(ui: &egui::Ui) {
     if let Some(focus) = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id))
         && focus.gained_focus()
@@ -767,7 +772,7 @@ impl eframe::App for Pulse {
                 }
             });
             if focus_settings {
-                ctx.send_viewport_cmd_to(id, Cmd::Focus);
+                focus_open_settings(&ctx, id);
             } else if repaint_children {
                 ctx.request_repaint_of(id);
             }
@@ -1144,6 +1149,19 @@ mod tests {
         let root = &output.viewport_output[&Id::ROOT];
         assert!(root.commands.contains(&Cmd::RequestPaintWhileHidden));
         assert!(!root.commands.contains(&Cmd::Visible(true)));
+    }
+
+    #[test]
+    fn asking_for_open_settings_restores_it_before_focusing() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let id = Id::from_hash_of("settings");
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.ctx().show_viewport_deferred(id, egui::ViewportBuilder::default(), |_, _| {});
+            focus_open_settings(ui.ctx(), id);
+        });
+        out.textures_delta.clear();
+        assert_eq!(out.viewport_output[&id].commands, [Cmd::Minimized(false), Cmd::Focus]);
     }
 
     #[test]
