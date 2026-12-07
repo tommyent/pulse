@@ -78,7 +78,7 @@ struct Press {
     started_peeking: bool,
     samples: VecDeque<(f64, Pos2)>,
     dragged: bool,
-    caught: Option<Glide>,
+    started_in_flight: bool,
 }
 
 impl Press {
@@ -382,14 +382,22 @@ impl Rail {
                 started_peeking: peeking,
                 samples: VecDeque::new(),
                 dragged: false,
-                caught: self.glide.take(),
+                started_in_flight: self.glide.is_some(),
             });
         }
         let mut release = None;
         if let Some(press) = &mut self.press {
             if let Some(point) = global {
+                if !press.dragged && point.distance(press.start) >= scale * 4.0 {
+                    press.dragged = true;
+                    if press.started_in_flight {
+                        self.glide = None;
+                        // Start following the pointer from the capsule's drawn position, not its old press position.
+                        press.offset = pos2(point.x / scale, point.y / scale) - self.last_frame.unwrap_or(frame).min;
+                        press.samples.clear();
+                    }
+                }
                 press.sample(time, point);
-                press.dragged |= point.distance(press.start) >= scale * 4.0;
                 press.last = point;
             }
             if released && press.dragged {
@@ -413,9 +421,10 @@ impl Rail {
                 release = Some((center, velocity));
             }
         }
-        let resume = if down { None } else { self.press.take().filter(|p| !p.dragged).and_then(|p| p.caught) };
-        let caught = self.press.as_ref().and_then(|p| p.caught.as_ref()).or(resume.as_ref());
-        let held = caught.is_some();
+        let flight_press = self.press.as_ref().is_some_and(|p| p.started_in_flight);
+        if !down {
+            self.press = None;
+        }
         let drag = self.press.as_ref().filter(|p| p.dragged);
         let area_px = drag
             .and_then(|p| monitor_at(screens, p.last))
@@ -436,7 +445,7 @@ impl Rail {
             egui::emath::easing::cubic_in_out(progress)
         };
         // Keep the drawn capsule's size during flight. A collapse at impact can cancel the rebound.
-        if duration == 0.0 || (self.glide.is_none() && release.is_none() && !held) {
+        if duration == 0.0 || (self.glide.is_none() && release.is_none() && !(flight_press && drag.is_some())) {
             self.shape = (animate("expanded rings", expanded), animate("visible ring faces", !tucked));
         }
         let (expansion, faces) = self.shape;
@@ -455,8 +464,7 @@ impl Rail {
         let host = if self.fixed_window { docked(full_size) } else { capsule };
         let min = area.min - host.min;
         let max = (area.max - host.max).max(min);
-        let held_offset = caught.map_or(Vec2::ZERO, |flight| flight.offset.clamp(min, max));
-        let mut displacement = drag.map_or(held_offset, |p| {
+        let mut displacement = drag.map_or(Vec2::ZERO, |p| {
             (pos2(p.last.x / scale, p.last.y / scale) - p.offset - capsule.min).clamp(min, max)
         });
         if let Some((center, velocity)) = release {
@@ -477,21 +485,13 @@ impl Rail {
                 ctx.request_repaint(); // Recheck a stationary pointer after landing.
             }
         }
-        if let Some(mut flight) = resume
-            && duration > 0.0
-        {
-            flight.started += time - flight.last;
-            flight.last = time;
-            self.glide = Some(flight);
-            ctx.request_repaint();
-        }
         let desired = capsule.translate(displacement);
         let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
         let window = if self.fixed_window {
             // Windows can present the previous swap-chain frame after moving or resizing its window.
             host.translate(displacement)
-        } else if size != target && drag.is_none() && self.glide.is_none() && !held {
+        } else if size != target && drag.is_none() && self.glide.is_none() {
             let room = self.window_frame.unwrap_or(desired).size().max(target).max(size);
             Rect::from_min_size(self.dock.origin(area, room), room)
         } else {
@@ -510,7 +510,7 @@ impl Rail {
             // The reported frame can still have the old DPI's dimensions while the resize is pending.
             // During flight the host and its contents travel together, even if the reported frame lags a move.
             let offset =
-                if flying || held { capsule.min - host.min } else { desired.min - (frame.min * scale).round() / scale };
+                if flying { capsule.min - host.min } else { desired.min - (frame.min * scale).round() / scale };
             offset.clamp(Vec2::ZERO, (actual.size() - capsule.size()).max(Vec2::ZERO))
         } else {
             capsule.min - docked(actual.size()).min
@@ -519,7 +519,7 @@ impl Rail {
         let surface = bounds.intersect(actual);
         #[cfg(windows)]
         {
-            let clip = resting_clip(drag.is_some() || flying || held, size, target, full_size, surface, actual, scale);
+            let clip = resting_clip(drag.is_some() || flying, size, target, full_size, surface, actual, scale);
             let presented = self.settled.presented(clip, ctx.cumulative_frame_nr());
             self.region.apply(if presented { clip } else { None });
             if clip.is_some() && !presented {
@@ -634,7 +634,7 @@ impl Rail {
                         }
                     }
                 }
-                if response.clicked() && release.is_none() {
+                if response.clicked() && release.is_none() && !flying && !flight_press {
                     if tucked {
                         self.dock.tucked = false;
                         ctx.request_repaint();
@@ -725,7 +725,7 @@ mod tests {
             started_peeking: false,
             samples: Default::default(),
             dragged: true,
-            caught: None,
+            started_in_flight: false,
         };
         press.sample(1.0, pos2(150.0, 0.0));
         press.sample(1.001, pos2(152.0, 0.0));
@@ -741,6 +741,11 @@ mod tests {
         press.sample(1.41, pos2(120.0, 0.0));
         press.sample(1.51, pos2(20.0, 0.0));
         assert!((press.velocity(1.51, 1.0).x + 1000.0).abs() < 0.01);
+
+        press.samples.clear();
+        press.sample(2.0, pos2(150.0, 0.0));
+        press.sample(2.13, pos2(20.0, 0.0));
+        assert_eq!(press.velocity(2.13, 1.0), Vec2::ZERO);
     }
 
     macro_rules! test_both_windows {
@@ -918,7 +923,9 @@ mod tests {
     test_both_windows!(
         a_thrown_rail_rebounds_but_a_tuck_or_reduced_motion_does_not,
         a_midrange_throw_presses_into_the_dock_gap_before_collapsing,
-        catching_a_flight_holds_the_rail_and_releases_the_ring_click,
+        it_takes_a_drag_to_catch_the_flight,
+        flight_click_leaves_the_rail_moving_and_the_card_closed,
+        a_pressed_ring_defers_the_landed_dock_save,
         expanding_and_collapsing_keep_each_docked_edge_fixed,
         click_during_expansion_opens_the_ring_on_each_edge,
         stationary_hover_survives_resize_without_another_pointer_event,
@@ -1245,24 +1252,62 @@ mod tests {
         }
     }
 
-    fn catching_a_flight_holds_the_rail_and_releases_the_ring_click(fixed_window: bool) {
+    fn it_takes_a_drag_to_catch_the_flight(fixed_window: bool) {
         let ctx = egui::Context::default();
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         let mut rail = Rail::new(&ctx, None, Dock::default());
         rail.fixed_window = fixed_window;
         midrange_release(&mut rail, &ctx, &report, 250.0, 1000.0);
         pointer_frame(&mut rail, &ctx, &report, 28.0 / 60.0, None, None);
-        let caught = rail.last_frame.unwrap();
-        let grab = caught.center();
+        let moving = rail.last_frame.unwrap();
+        let grab = moving.center();
         pointer_frame(&mut rail, &ctx, &report, 29.0 / 60.0, Some(grab), Some(true));
-        assert_eq!(rail.last_frame, Some(caught));
-        pointer_frame(&mut rail, &ctx, &report, 45.0 / 60.0, Some(grab), None);
-        assert_eq!(rail.last_frame, Some(caught));
-        pointer_frame(&mut rail, &ctx, &report, 46.0 / 60.0, Some(grab), Some(false));
-        assert_eq!(rail.last_frame, Some(caught));
-        assert!(rail.selected.as_ref().is_some_and(|card| card.provider == ProviderId::Grok));
-        pointer_frame(&mut rail, &ctx, &report, 47.0 / 60.0, None, None);
-        assert!(rail.last_frame.unwrap().left() < caught.left());
+        assert!(rail.last_frame.unwrap().left() < moving.left() && rail.glide.is_some());
+        pointer_frame(&mut rail, &ctx, &report, 30.0 / 60.0, Some(grab + vec2(3.0, 0.0)), None);
+        let caught = rail.last_frame.unwrap();
+        let moved = grab + vec2(4.0, 0.0);
+        pointer_frame(&mut rail, &ctx, &report, 31.0 / 60.0, Some(moved), None);
+        assert!(rail.glide.is_none());
+        assert!((rail.last_frame.unwrap().min - caught.min).length() < 0.001);
+        assert!(!rail.take_settled_drop());
+        pointer_frame(&mut rail, &ctx, &report, 32.0 / 60.0, Some(moved + vec2(10.0, 0.0)), None);
+        assert!((rail.last_frame.unwrap().left() - caught.left() - 10.0).abs() < 0.001);
+    }
+
+    fn flight_click_leaves_the_rail_moving_and_the_card_closed(fixed_window: bool) {
+        let ctx = egui::Context::default();
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let mut rail = Rail::new(&ctx, None, Dock::default());
+        rail.fixed_window = fixed_window;
+        midrange_release(&mut rail, &ctx, &report, 250.0, 1000.0);
+        pointer_frame(&mut rail, &ctx, &report, 28.0 / 60.0, None, None);
+        let moving = rail.last_frame.unwrap();
+        let grab = moving.center() + vec2(-16.0, -12.5);
+        pointer_frame(&mut rail, &ctx, &report, 28.0 / 60.0 + 1.0 / 120.0, Some(grab), Some(true));
+        let pressed = rail.last_frame.unwrap();
+        assert!(pressed.left() < moving.left());
+        pointer_frame(&mut rail, &ctx, &report, 29.0 / 60.0, Some(grab), Some(false));
+        assert!(rail.last_frame.unwrap().contains(grab), "tap must still hit the moving capsule");
+        assert!(rail.last_frame.unwrap().left() < pressed.left() && rail.glide.is_some());
+        assert!(rail.selected.is_none());
+    }
+
+    fn a_pressed_ring_defers_the_landed_dock_save(fixed_window: bool) {
+        let ctx = egui::Context::default();
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let mut rail = Rail::new(&ctx, None, Dock::default());
+        rail.fixed_window = fixed_window;
+        midrange_release(&mut rail, &ctx, &report, 250.0, 1000.0);
+        let grab = rail.last_frame.unwrap().center();
+        pointer_frame(&mut rail, &ctx, &report, 28.0 / 60.0, Some(grab), Some(true));
+        for tick in 29..110 {
+            pointer_frame(&mut rail, &ctx, &report, f64::from(tick) / 60.0, Some(grab), None);
+        }
+        assert!(rail.glide.is_none());
+        assert!(!rail.take_settled_drop());
+        pointer_frame(&mut rail, &ctx, &report, 110.0 / 60.0, Some(grab), Some(false));
+        assert!(rail.selected.is_none());
+        assert!(rail.take_settled_drop());
     }
 
     #[test]
@@ -1565,6 +1610,7 @@ mod tests {
             paint(&mut rail, vec![]);
         }
         assert!(rail.glide.is_none());
+        assert!(rail.take_settled_drop());
         paint(&mut rail, vec![]);
         let tucked = paint(&mut rail, vec![]);
         assert!(tucked.width() < compact.width());
@@ -1582,5 +1628,6 @@ mod tests {
         paint(&mut rail, vec![Event::PointerMoved(tick), button(tick, true)]);
         paint(&mut rail, vec![button(tick, false)]);
         assert!(!rail.dock.tucked);
+        assert!(rail.take_settled_drop(), "click-to-untuck must persist");
     }
 }
