@@ -262,7 +262,7 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         await MainActor.run {
             let directLoad = AppState.Persisted.load(from: synthStateURL, appSupport: synthBase)
             let aliasLoad = AppState.Persisted.load(from: symlinkAlias.appending(path: "state.json"), appSupport: synthBase)
-            let filesAfterLoad = (try? fm.contentsOfDirectory(atPath: synthReal.path)) ?? []
+            let filesAfterLoad = (try? FileManager.default.contentsOfDirectory(atPath: synthReal.path)) ?? []
             assert(!directLoad.canReplace && !aliasLoad.canReplace,
                    "Persisted.load must refuse real folder and symlinked real folder outside real process")
             assert(filesAfterLoad == ["state.json"],
@@ -325,7 +325,7 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         await MainActor.run {
             assert(injected.0.storageDirectory == scratchDir, "injected non-real directory must be kept")
             assert(!injected.1 && injected.0.didStartPoll == false, "injected test AppState must not auto-start background poll")
-            assert(injected.0.saveCount > 0 && fm.fileExists(atPath: scratchDir.appending(path: "state.json").path),
+            assert(injected.0.saveCount > 0 && FileManager.default.fileExists(atPath: scratchDir.appending(path: "state.json").path),
                    "injected non-real directory must still allow saving")
             assert(injected.0.snapshots[.claude]?.planLabel == "Test",
                    "injected fetch must populate snapshots on refreshAll")
@@ -472,8 +472,8 @@ final class OverlayHostingView<Content: View>: NSHostingView<Content> {}
         rex.want(true, for: "preview-check")
         assert(!findCalled, "Rex executable lookup must never be called in preview")
         assert(rex.agents.count == 3, "preview stand-in must supply 3 agents: \(rex.agents)")
-        assert(rex.agents.map(\.status) == [.working, .working, .idle],
-               "preview stand-in statuses must stay quiet (2 working, 1 idle): \(rex.agents.map(\.status))")
+        assert(rex.agents.allSatisfy { !$0.blocked && !$0.failed } && rex.agents.map(\.idle) == [false, false, true],
+               "preview stand-in statuses must stay quiet (2 working, 1 idle): \(rex.agents)")
         let board = AgentBoard(rex.agents, dismissed: [:], now: .now)
         assert(board.needsYou == 0, "preview stand-in agents must not trigger alerts/sounds: \(board)")
         rex.want(false, for: "preview-check")
