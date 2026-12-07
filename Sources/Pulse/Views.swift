@@ -1607,51 +1607,40 @@ struct SettingsView: View {
             form {
                 Section {
                     ForEach(AccountID.allCases) { id in
+                        let enabled = state.persisted.enabled.contains(id)
+                        let snap = state.snapshots[id]
+                        let control = Self.accountControl(for: id, enabled: enabled, snapshot: snap)
                         VStack(alignment: .leading, spacing: 9) {
                             LabeledContent {
-                                if id == .claude {
-                                    // a stale row is still signed in the same way: only a refresh failed, and the caption says so
-                                    let signedIn = state.snapshots[id]?.health == .ok || state.snapshots[id]?.health == .stale
-                                    if state.snapshots[id]?.source == .officialProtocol, signedIn {
-                                        Text("via Claude Code").font(.caption).foregroundStyle(.pulseSecondary)
-                                            .help("Reads Claude Code's own sign-in from the Keychain; no separate login needed")
-                                    } else if state.snapshots[id]?.source == .officialUsagePage, signedIn {
-                                        Button("Disconnect") {
+                                switch control {
+                                case .label(let text):
+                                    Text(text).font(.caption).foregroundStyle(.pulseSecondary)
+                                        .help(Self.accountLabelHelp(for: id))
+                                case .disconnect:
+                                    Button("Disconnect") {
+                                        if id == .claude {
                                             Task {
                                                 await ClaudeWeb.shared.clearSession()
                                                 state.snapshots[id] = nil   // signed out on request: a slow page mustn't keep the old numbers as stale
                                                 await state.refreshAll()
                                             }
-                                        }
-                                    } else {
-                                        Button("Connect…") {
-                                            WebLogin.presentClaude { Task { await state.refreshAll() } }
-                                        }
-                                        .help("Sign in to claude.ai in a Pulse window; Pulse uses it when Claude Code isn't signed in")
-                                    }
-                                }
-                                if id == .grok {
-                                    if state.snapshots[id]?.health == .needsAuth || state.snapshots[id] == nil {
-                                        Button("Connect…") {
-                                            WebLogin.presentGrok { Task { await state.refreshAll() } }
-                                        }
-                                    } else if state.snapshots[id]?.health != .ok {
-                                        Button("Retry") { Task { await state.refreshAll() } }
-                                    } else if state.snapshots[id]?.source == .officialUsagePage {
-                                        Button("Disconnect") {
+                                        } else {
                                             Task { await WebLogin.disconnectGrok(); await state.refreshAll() }
                                         }
-                                    } else {
-                                        Text("via Grok CLI").font(.caption).foregroundStyle(.pulseSecondary)
                                     }
-                                }
-                                if id == .codex {
-                                    Text("via Codex CLI").font(.caption).foregroundStyle(.pulseSecondary)
-                                        .help("Codex signs in through its own CLI (codex login)")
-                                }
-                                if id == .antigravity {
-                                    Text("via Antigravity CLI").font(.caption).foregroundStyle(.pulseSecondary)
-                                        .help("Reads agy's own /usage report; sign in by running agy once")
+                                case .connect:
+                                    Button("Connect…") {
+                                        if id == .claude {
+                                            WebLogin.presentClaude { Task { await state.refreshAll() } }
+                                        } else {
+                                            WebLogin.presentGrok { Task { await state.refreshAll() } }
+                                        }
+                                    }
+                                    .help(Self.accountConnectHelp(for: id, enabled: enabled))
+                                case .retry:
+                                    Button("Retry") { Task { await state.refreshAll() } }
+                                case .none:
+                                    EmptyView()
                                 }
                                 Toggle("Enable \(id.displayName)", isOn: state.isEnabled(id)).labelsHidden().toggleStyle(.switch)
                                     .accessibilityRepresentation {
@@ -1659,12 +1648,13 @@ struct SettingsView: View {
                                     }
                             } label: {
                                 Text(id.displayName)
-                                if let snap = state.snapshots[id]?.displaySnapshot() {
-                                    Text(snap.healthMessage ?? "\(snap.planLabel) · updated \(snap.fetchedAt.formatted(date: .omitted, time: .shortened))")
+                                    .foregroundStyle(enabled ? .primary : .secondary)
+                                if let subtitle = Self.accountSubtitle(enabled: enabled, control: control, snapshot: snap) {
+                                    Text(subtitle)
                                 }
                             }
-                            if state.persisted.enabled.contains(id) {
-                                ForEach((state.snapshots[id]?.windows.pools ?? []).dropFirst().compactMap { $0.first?.pool }, id: \.self) { pool in
+                            if enabled {
+                                ForEach((snap?.windows.pools ?? []).dropFirst().compactMap { $0.first?.pool }, id: \.self) { pool in
                                     Toggle("\(pool) ring", isOn: state.showsPool(id, pool)).toggleStyle(.checkbox)
                                         .padding(.leading, 16)
                                         .accessibilityLabel("Show \(id.displayName)'s \(pool) ring")
@@ -1729,6 +1719,56 @@ struct SettingsView: View {
         Form { content() }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+    }
+
+    enum AccountControl: Equatable {
+        case label(String)
+        case connect
+        case disconnect
+        case retry
+        case none
+    }
+
+    static func accountControl(for id: AccountID, enabled: Bool, snapshot: AccountSnapshot?) -> AccountControl {
+        switch id {
+        case .claude:
+            // a stale row is still signed in the same way: only a refresh failed, and the caption says so
+            let signedIn = snapshot?.health == .ok || snapshot?.health == .stale
+            if snapshot?.source == .officialProtocol, signedIn { return .label("via Claude Code") }
+            if snapshot?.source == .officialUsagePage, signedIn { return .disconnect }
+            return .connect
+        case .grok:
+            if snapshot?.health == .needsAuth || snapshot == nil { return .connect }
+            if snapshot?.health != .ok { return enabled ? .retry : .none }
+            if snapshot?.source == .officialUsagePage { return .disconnect }
+            return .label("via Grok CLI")
+        case .codex:
+            return .label("via Codex CLI")
+        case .antigravity:
+            return .label("via Antigravity CLI")
+        }
+    }
+
+    static func accountSubtitle(enabled: Bool, control: AccountControl, snapshot: AccountSnapshot?) -> String? {
+        guard enabled else {
+            return control == .connect ? "Off · Readings start when switched on" : "Off"
+        }
+        guard let snap = snapshot?.displaySnapshot() else { return nil }
+        return snap.healthMessage ?? "\(snap.planLabel) · updated \(snap.fetchedAt.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private static func accountLabelHelp(for id: AccountID) -> String {
+        switch id {
+        case .claude: "Reads Claude Code's own sign-in from the Keychain; no separate login needed"
+        case .codex: "Codex signs in through its own CLI (codex login)"
+        case .antigravity: "Reads agy's own /usage report; sign in by running agy once"
+        case .grok: ""
+        }
+    }
+
+    private static func accountConnectHelp(for id: AccountID, enabled: Bool) -> String {
+        if !enabled { return "Sign in now; readings start when \(id.displayName) is switched on" }
+        return id == .claude ? "Sign in to claude.ai in a Pulse window; Pulse uses it when Claude Code isn't signed in" : ""
     }
 }
 

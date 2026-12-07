@@ -562,6 +562,20 @@ enum SettingsStateChecks {
         let replacedSound = BatterySounds.importFiles([sampleSound, badSound], into: soundDir)
         assert(replacedSound.replaced == ["Chime"] && replacedSound.rejected == ["broken.mp3"], "\(replacedSound)")
         assert(replacedSound.message.contains("Replaced Chime") && replacedSound.message.contains("Couldn't import broken.mp3"), replacedSound.message)
+        // Finding 16: switched-off accounts show as Off and never offer Retry (which refreshAll would skip).
+        let grokErr = AccountSnapshot(id: .grok, displayName: "Grok", planLabel: "SuperGrok",
+                                      health: .providerError, windows: [], fetchedAt: .now, source: .officialUsagePage)
+        assert(SettingsView.accountControl(for: .grok, enabled: true, snapshot: grokErr) == .retry,
+               "enabled errored Grok offers Retry")
+        assert(SettingsView.accountControl(for: .grok, enabled: false, snapshot: grokErr) != .retry,
+               "disabled Grok must not offer Retry when refreshAll skips it")
+        assert(SettingsView.accountSubtitle(enabled: false, control: .none, snapshot: grokErr) == "Off",
+               "disabled Grok row shows Off")
+        let claudeOffControl = SettingsView.accountControl(for: .claude, enabled: false, snapshot: nil)
+        assert(claudeOffControl == .connect)
+        let claudeOffSub = SettingsView.accountSubtitle(enabled: false, control: claudeOffControl, snapshot: nil)
+        assert(claudeOffSub?.contains("Off") == true && claudeOffSub?.contains("switched on") == true,
+               "disabled connectable account says readings start when switched on: \(String(describing: claudeOffSub))")
         switchWindow.close()
     }
 
