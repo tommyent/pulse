@@ -232,7 +232,7 @@ enum ThemeChecks {
     /// Glass and Gloss keep both the top-left gloss highlight and the lit rim.
     @MainActor static func checkFlatGlossAndEdge() {
         let pad: CGFloat = 8
-        func render<S: Shape>(_ shape: S, width: CGFloat, height: CGFloat, skin: PulseSkin, bordered: Bool = true) -> (bytes: [UInt8], w: Int, h: Int) {
+        func render<S: Shape>(_ shape: S, width: CGFloat, height: CGFloat, skin: PulseSkin, bordered: Bool = true, scale: CGFloat = 2) -> (bytes: [UInt8], w: Int, h: Int) {
             let view = Color.clear.frame(width: width, height: height)
                 .pulseSurface(in: shape, bordered: bordered)
                 .padding(pad).background(Color.black)
@@ -240,7 +240,7 @@ enum ThemeChecks {
                 .environment(\.pulseSkin, skin)
                 .environment(\.pulseAppearance, skin.material)
             let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
+            renderer.scale = scale
             let image = renderer.cgImage!
             let flags = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
             let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -313,6 +313,16 @@ enum ThemeChecks {
                             ("top-right", pw - cornerIn, cornerIn, -diag, diag),
                             ("bottom-left", cornerIn, ph - cornerIn, diag, -diag),
                             ("bottom-right", pw - cornerIn, ph - cornerIn, -diag, -diag)])
+        // Flat's edge is 1 pt wide: 1 device pixel at 1x and 2 device pixels at 2x across a straight section.
+        let flatPanel1x = render(panel, width: pw, height: ph, skin: .flat, scale: 1)
+        for (scale, img) in [(1, flatPanel1x), (2, flatPanel)] {
+            let midX = Int((pad + pw / 2) * CGFloat(scale))
+            let topPixels = (0 ..< Int((pad + 10) * CGFloat(scale))).filter { py in
+                let at = (py * img.w + midX) * 4
+                return Int(img.bytes[at]) >= 46
+            }
+            assert(topPixels.count == scale, "Flat edge across top straight section at \(scale)x must be \(scale) device pixel(s), got \(topPixels.count): \(topPixels)")
+        }
 
         // Rail (Capsule, 76 x 200)
         let rw: CGFloat = 76, rh: CGFloat = 200, rad = rw / 2
@@ -652,6 +662,22 @@ enum ThemeChecks {
         hubFloor.look.groove!.onFace = "srgb:0.412,0.412,0.412"
         assert((2.88 ... 2.92).contains(hubFloor.look.groove!.onFace.contrast(with: "#202226")), "fixture is ~2.90:1")
         assert(warning(ThemeStore.file(hubFloor), "hub mark at 2.90:1").contains("a mark on the hub needs 3:1"))
+        // Groove's barFloor holds the same 2.75:1 floor on its own (groove.floor stays well above 3:1).
+        let barPassColor: SkinColor = "srgb:0.393,0.393,0.393"
+        let barWarnColor: SkinColor = "srgb:0.391,0.391,0.391"
+        let barGround: SkinColor = "#202020"
+        assert((2.755 ... 2.77).contains(barPassColor.contrast(with: barGround)), "Groove bar pass fixture is ~2.76:1: \(barPassColor.contrast(with: barGround))")
+        assert((2.73 ... 2.748).contains(barWarnColor.contrast(with: barGround)), "Groove bar warn fixture is ~2.74:1: \(barWarnColor.contrast(with: barGround))")
+        assert(barWarnColor.contrast(with: "#000000") > 3.4, "Groove ring floor stays well above 3:1")
+        var barPass = PulseThemeFile.groove
+        barPass.look.groove!.floor = "#000000"
+        barPass.look.groove!.barFloor = barGround
+        barPass.look.accents.codex = barPassColor
+        assert(ThemeStore.warnings(barPass) == nil, "2.76:1 Groove bar colour passes: \(String(describing: ThemeStore.warnings(barPass)))")
+        var barWarn = barPass
+        barWarn.look.accents.codex = barWarnColor
+        let barWarnText = warning(ThemeStore.file(barWarn), "2.74:1 Groove bar colour")
+        assert(barWarnText.contains("accents.codex") && barWarnText.contains("groove.barFloor") && barWarnText.contains("needs 2.75:1") && !barWarnText.contains("groove.floor"), barWarnText)
         // Sol's re-review of ad17df2: grey text on a black-to-white slab passes at every stop (4.56:1 on black, 4.61:1
         // on white) and reads at 1:1 where the gradient crosses its own grey
         var grey = PulseThemeFile.groove
@@ -695,6 +721,8 @@ enum ThemeChecks {
             assert(ThemeGuide.text.contains(key.last!), "the guide describes \(key)")
         }
         for id in PulseThemeFile.builtIn.map(\.id) { assert(ThemeGuide.text.contains("`\(id).json`"), "the guide names \(id).json") }
+        assert(ThemeGuide.text.contains("A ring's or a bar's colour, 2.75:1"), "the guide states the 2.75:1 ring and bar contrast floor")
+        assert(ThemeGuide.text.contains("`gloss` and `border` need a Pulse newer than 0.6.0"), "the guide notes that gloss and border need a Pulse newer than 0.6.0")
     }
 
     // MARK: the folder

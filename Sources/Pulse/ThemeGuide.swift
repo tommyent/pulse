@@ -132,6 +132,8 @@ Set a wallpaper and choose Liquid, Glass or Frosted under **Settings → Appeara
 | `stale` | 0 to 1 | the opacity of a ring and number from an earlier refresh |
 | `groove` | object, optional | the sculpted look (next section). Left out: a flat theme with these colours |
 
+`gloss` and `border` need a Pulse newer than 0.6.0; Pulse 0.6.0 refuses a file that has them.
+
 ### `groove`: the sculpted look
 
 A slab lit from the top left; each ring a channel pressed into it, the
