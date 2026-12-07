@@ -171,3 +171,32 @@ pub fn gloss_rim(depth: f32) -> Color32 {
         CLASSIC.track.lerp_to_gamma(Color32::from_gray(28), depth * 2.0 - 1.0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    fn check_sources(dir: &Path, palette: &Path, violations: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                check_sources(&path, palette, violations);
+            } else if path != palette && path.extension().is_some_and(|ext| ext == "rs") {
+                let source = fs::read_to_string(&path).unwrap().replace(char::is_whitespace, "");
+                for forbidden in ["Color32::", "Rgba::", "Hsva::", "HsvaGamma::", "hex_color!", "color32!"] {
+                    if source.contains(forbidden) {
+                        violations.push(format!("{} contains {forbidden}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn app_colors_come_from_the_palette() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut violations = Vec::new();
+        check_sources(&source, &source.join("palette.rs"), &mut violations);
+        assert!(violations.is_empty(), "Move color literals to the palette:\n{}", violations.join("\n"));
+    }
+}
