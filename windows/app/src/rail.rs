@@ -522,7 +522,8 @@ impl Rail {
                         let next = ring_center + if vertical { vec2(0.0, stride) } else { vec2(stride, 0.0) };
                         let clearance =
                             ink.distance_to_pos(ring_center).min(ink.distance_to_pos(next)) - diameter * 0.56;
-                        if rect.contains_rect(ink) && clearance > 0.0 {
+                        let caption_bounds = if stacked { rect } else { bounds };
+                        if caption_bounds.contains_rect(ink) && clearance > 0.0 {
                             painter.multiply_opacity(caption_opacity * clearance.min(1.0));
                             painter.galley(pos, label, color);
                         }
@@ -782,6 +783,52 @@ mod tests {
         tucked_rail_draws_only_known_ticks_and_only_distinct_limit_badges,
         hover_push_to_tuck_and_click_to_restore,
     );
+
+    #[test]
+    fn expanded_horizontal_rail_shows_all_five_full_percentages() {
+        let mut report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        for provider in &mut report.providers {
+            for window in &mut provider.windows {
+                window.percent_used = Some(0.0);
+            }
+        }
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        for edge in [dock::Edge::Top, dock::Edge::Bottom] {
+            let ctx = egui::Context::default();
+            let mut rail = Rail::new(&ctx, None, Dock { edge, remaining: true, ..Dock::default() });
+            rail.set_preview(Some(crate::preview::Preview::Expanded), &report);
+            let frame = rail.initial_window(&[area], 1.0, 5).unwrap();
+            let local = Rect::from_min_size(Pos2::ZERO, frame.size());
+            let mut input = RawInput { screen_rect: Some(local), ..Default::default() };
+            input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(frame);
+            let mut out = ctx.run_ui(input, |ui| {
+                rail.show(ui, &report, &[area]);
+            });
+            out.textures_delta.clear();
+            let captions: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "100%" => Some(t.visual_bounding_rect()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(captions.len(), 5, "{edge:?}");
+            assert!(captions.iter().all(|r| local.contains_rect(*r)));
+            let outer_rings: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Path(arc) if arc.closed && arc.stroke.width == 52.0 * 0.12 => {
+                        Some(arc.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(outer_rings.len(), 5);
+            assert!(captions.iter().all(|c| outer_rings.iter().all(|r| !c.intersects(*r))));
+        }
+    }
 
     fn expanding_and_collapsing_keep_each_docked_edge_fixed(fixed_window: bool) {
         use dock::Edge::*;
