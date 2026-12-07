@@ -1,5 +1,6 @@
 #!/bin/zsh
 # Build Pulse.app into .build; `./package.sh --install` also puts it in /Applications.
+# `./package.sh --preview` builds `.build/preview/Pulse Preview.app` (never installs or touches Pulse).
 # Local builds can set CODE_SIGN_IDENTITY. Release staging is ad-hoc until release.sh signs it.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -8,40 +9,65 @@ SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}"
 [[ -z "${PULSE_RELEASE:-}" ]] || SIGN_IDENTITY=-
 INSTALL=0
 FORCE=0
+PREVIEW=0
 ARGS=()
 for a in "$@"; do
     case "$a" in
         --install) INSTALL=1 ;;
         --force) FORCE=1 ;;   # with --install: allow replacing a newer installed build
+        --preview) PREVIEW=1 ;;
         *) ARGS+=("$a") ;;
     esac
 done
+if (( PREVIEW && INSTALL )); then
+    print -u2 -- "error: --preview cannot be combined with --install"
+    exit 1
+fi
 set -- "${ARGS[@]}"
 
 swift build -c release "$@"
 BIN_DIR="$(swift build -c release "$@" --show-bin-path)"
-STAGE="$(mktemp -d .build/package.XXXXXX)"
-APP="$STAGE/Pulse.app"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
-
+if (( PREVIEW )); then
+    mkdir -p .build/preview
+    STAGE="$(mktemp -d .build/preview/stage.XXXXXX)"
+    APP_NAME="Pulse Preview"
+    BUNDLE_ID="io.github.tommyent.pulse.preview"
+    EXEC_NAME="Pulse Preview"
+    APP="$STAGE/Pulse Preview.app"
+    mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+else
+    STAGE="$(mktemp -d .build/package.XXXXXX)"
+    APP_NAME="Pulse"
+    BUNDLE_ID="io.github.tommyent.pulse"
+    EXEC_NAME="Pulse"
+    APP="$STAGE/Pulse.app"
+    mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+fi
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>io.github.tommyent.pulse</string>
-    <key>CFBundleName</key><string>Pulse</string>
-    <key>CFBundleExecutable</key><string>Pulse</string>
+    <key>CFBundleIdentifier</key><string>__BUNDLE_ID__</string>
+    <key>CFBundleName</key><string>__APP_NAME__</string>
+    <key>CFBundleDisplayName</key><string>__APP_NAME__</string>
+    <key>CFBundleExecutable</key><string>__EXEC_NAME__</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.6.0</string>
     <key>CFBundleVersion</key><string>15</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
-    <key>NSMicrophoneUsageDescription</key><string>Live voice with the Codex pet uses your microphone.</string>
-    <key>SUFeedURL</key><string>https://tommyent.github.io/pulse/appcast.xml</string>
-    <key>SUPublicEDKey</key><string>b+88Zfi9JKSrvlROjgKWtc55KNWhZp5Pa/XkLT+2EQ4=</string>
 </dict></plist>
 EOF
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $EXEC_NAME" "$APP/Contents/Info.plist"
+if (( ! PREVIEW )); then
+    /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Live voice with the Codex pet uses your microphone." "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://tommyent.github.io/pulse/appcast.xml" "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string b+88Zfi9JKSrvlROjgKWtc55KNWhZp5Pa/XkLT+2EQ4=" "$APP/Contents/Info.plist"
+fi
 # A build that isn't a release names its commit (About Pulse, the foot of Settings), so test builds of one version
 # can be told apart; release.sh sets PULSE_RELEASE.
 if [[ -z "${PULSE_RELEASE:-}" ]]; then
@@ -50,20 +76,39 @@ if [[ -z "${PULSE_RELEASE:-}" ]]; then
     /usr/libexec/PlistBuddy -c "Add :PulseCommit string $COMMIT" "$APP/Contents/Info.plist"
 fi
 
-cp "$BIN_DIR/Pulse" "$APP/Contents/MacOS/Pulse"
-cp "$BIN_DIR/PulseCLI" "$APP/Contents/Helpers/pulse"
-chmod 755 "$APP/Contents/Helpers/pulse"
+cp "$BIN_DIR/Pulse" "$APP/Contents/MacOS/$EXEC_NAME"
+if (( ! PREVIEW )); then
+    cp "$BIN_DIR/PulseCLI" "$APP/Contents/Helpers/pulse"
+    chmod 755 "$APP/Contents/Helpers/pulse"
+fi
 cp -R "$BIN_DIR/Pulse_Pulse.bundle" "$APP/Contents/Resources/"
-cp Sources/Pulse/Resources/AppIcon.icns "$APP/Contents/Resources/"
+if (( PREVIEW )); then
+    swift scripts/preview-icon.swift Sources/Pulse/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+else
+    cp Sources/Pulse/Resources/AppIcon.icns "$APP/Contents/Resources/"
+fi
 # Sparkle with its symlinks and permissions; its XPC services are for sandboxed apps, so they stay out
 rsync -a --exclude XPCServices "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/"
 codesign -f -s "$SIGN_IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework"   # resealed without them
 
-./scripts/stamp-sdk.sh "$APP/Contents/MacOS/Pulse"
-./scripts/stamp-sdk.sh "$APP/Contents/Helpers/pulse"
-codesign -f -s "$SIGN_IDENTITY" --identifier io.github.tommyent.pulse.cli "$APP/Contents/Helpers/pulse"
+./scripts/stamp-sdk.sh "$APP/Contents/MacOS/$EXEC_NAME"
+if (( ! PREVIEW )); then
+    ./scripts/stamp-sdk.sh "$APP/Contents/Helpers/pulse"
+    codesign -f -s "$SIGN_IDENTITY" --identifier io.github.tommyent.pulse.cli "$APP/Contents/Helpers/pulse"
+fi
 codesign -f -s "$SIGN_IDENTITY" "$APP"   # the identifier comes from Info.plist
 codesign --verify --deep --strict "$APP"
+
+if (( PREVIEW )); then
+    DEST=".build/preview/Pulse Preview.app"
+    if [[ -e "$DEST" ]]; then
+        trash "$DEST"
+    fi
+    mv "$APP" "$DEST"
+    rmdir "$STAGE"
+    echo "built: $DEST"
+    exit 0
+fi
 
 # Preserve previous builds for rollback; the stage folder is gone once the bundle is in place.
 if [[ -e .build/Pulse.app ]]; then
@@ -73,7 +118,6 @@ fi
 mv "$APP" .build/Pulse.app
 rmdir "$STAGE"
 echo "built: .build/Pulse.app"
-
 if (( INSTALL )); then
     # A checkout on an older branch would otherwise silently drop whatever the installed build has since.
     if [[ -e /Applications/Pulse.app ]] && (( ! FORCE )); then

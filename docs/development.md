@@ -15,6 +15,20 @@ Development builds are signed ad-hoc by default, so no certificate is needed, an
 
 `./scripts/release.sh` makes an official build from a clean checkout: it signs with a Developer ID Application identity (set `DEVELOPER_ID` if the keychain has more than one), the hardened runtime and the microphone entitlement, then notarizes and staples both the app and the DMG, using the `notarytool` keychain profile `notary` (or `NOTARY_PROFILE`). It stops with an error unless Apple accepts both submissions and Gatekeeper accepts the app and the DMG. It also needs the release notes in `docs/releases/<version>.md` and Sparkle's update-signing key in the login Keychain (Sparkle's `generate_keys --account io.github.tommyent.pulse`), whose public half must match `SUPublicEDKey` in `package.sh`; it signs the DMG with that key into Sparkle's `appcast.xml`. The DMG, its checksum, the appcast and a manifest land in `.build/release.*`. `./scripts/site.sh .build/release.<id>` then commits the appcast, the notes and the new version's download links to the local `gh-pages` branch, ready to push.
 
+
+## Pulse Preview
+
+For UI work, you can run a separate preview copy beside your real Pulse without touching `/Applications/Pulse.app` or `~/Library/Application Support/Pulse`:
+
+```sh
+./package.sh --preview   # builds .build/preview/Pulse Preview.app (never installs)
+./scripts/preview.sh     # builds, quits an older preview, seeds once, and opens in the background
+```
+
+`Pulse Preview` uses bundle ID `io.github.tommyent.pulse.preview`, executable name `Pulse Preview`, and its own folder (`~/Library/Application Support/Pulse Preview`). On the first run (or with `./scripts/preview.sh --reseed`), it copies your themes and `state.json` read-only from Pulse, switches break reminders and battery alerts off, and places the preview rail on the screen edge opposite your real rail. Its menu bar icon, app icon, rail caption, Settings title, and About panel are marked so it cannot be mistaken for Pulse.
+
+Switched off in Pulse Preview: live provider accounts, sign-ins, Keychain and CLI auth reads (uses built-in sample usage instead), Rex (uses stand-in agents instead), Sparkle update checks, Launch at login, global shortcuts, Pushover, and the Codex pet and live voice.
+
 ## Checks
 
 ```sh
