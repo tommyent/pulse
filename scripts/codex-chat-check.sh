@@ -7,6 +7,6 @@ DIR="$(mktemp -d)"
 trap 'rm -rf "$DIR"' EXIT
 OUT="$DIR/codex-chat-check"
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache"
-swiftc -O -o "$OUT" Sources/Pulse/CodexChat.swift Sources/Pulse/VoiceBridge.swift Sources/Pulse/PetApprovals.swift scripts/codex-chat/main.swift
+swiftc -O -o "$OUT" Sources/PulseCore/Models.swift Sources/Pulse/CodexChat.swift Sources/Pulse/VoiceBridge.swift Sources/Pulse/PetApprovals.swift scripts/codex-chat/main.swift
 codesign -s - "$OUT" 2>/dev/null || true
 "$OUT"
