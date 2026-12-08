@@ -3,6 +3,7 @@
 //! going down starts a new one, which waits a little and comes up as any start does.
 
 use std::ffi::OsString;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -22,6 +23,28 @@ pub enum End {
     /// It could not start.
     Failed,
     Panicked,
+}
+
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+/// The user quit. From here on nothing starts Pulse again, whatever the last frame or the cleanup after it does.
+pub fn quit() {
+    QUIT.store(true, Ordering::Relaxed);
+}
+
+pub fn has_quit() -> bool {
+    QUIT.load(Ordering::Relaxed)
+}
+
+/// How the app stopped, from what running it gave back: an error when it could not start, a caught panic when it
+/// crashed. After the user quit it is a quit, whichever of those came back.
+pub fn end<E>(result: &std::thread::Result<Result<(), E>>, quit: bool) -> End {
+    match result {
+        _ if quit => End::Quit,
+        Ok(Ok(())) => End::Quit,
+        Ok(Err(_)) => End::Failed,
+        Err(_) => End::Panicked,
+    }
 }
 
 /// Which relaunch this process is, from its arguments: 0 when the user started it.
@@ -122,6 +145,20 @@ mod tests {
         assert_eq!(after(End::Failed, 0, LONG), None);
         assert_eq!(after(End::Failed, 1, SHORT), Some(2));
         assert_eq!(after(End::Failed, 3, SHORT), None);
+    }
+
+    #[test]
+    fn after_the_user_quit_nothing_starts_pulse_again() {
+        type Ran = std::thread::Result<Result<(), ()>>;
+        let (clean, failed, panicked): (Ran, Ran, Ran) = (Ok(Ok(())), Ok(Err(())), Err(Box::new("the last frame")));
+        for attempt in 0..=3 {
+            assert_eq!(after(end(&panicked, true), attempt, SHORT), None);
+            assert_eq!(after(end(&panicked, true), attempt, LONG), None);
+            assert_eq!(after(end(&failed, true), attempt, SHORT), None);
+        }
+        assert_eq!([end(&clean, true), end(&failed, true), end(&panicked, true)], [End::Quit; 3]);
+        let without = [end(&clean, false), end(&failed, false), end(&panicked, false)];
+        assert_eq!(without, [End::Quit, End::Failed, End::Panicked]);
     }
 
     #[test]

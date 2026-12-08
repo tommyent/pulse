@@ -118,7 +118,6 @@ mod tests {
             alert: Arc::new(Mutex::new(alert)),
             about: false,
             preview_more: false,
-            quitting: false,
             hide_usage: false,
             tray_popup_focused: None,
             tray_anchor: None,

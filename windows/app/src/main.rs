@@ -210,14 +210,10 @@ fn main() -> eframe::Result {
     let started = std::time::Instant::now();
     relaunch::keep_panic_message();
     let result = std::panic::catch_unwind(|| run(attempt));
-    let end = match &result {
-        Ok(Ok(())) => relaunch::End::Quit,
-        Ok(Err(_)) => relaunch::End::Failed,
-        Err(_) => relaunch::End::Panicked,
-    };
-    if end == relaunch::End::Panicked {
+    if result.is_err() {
         relaunch::leave_note(attempt);
     }
+    let end = relaunch::end(&result, relaunch::has_quit());
     if let Some(next) = relaunch::after(end, attempt, started.elapsed()) {
         relaunch::start(next);
     }
@@ -367,7 +363,6 @@ fn run(attempt: u32) -> eframe::Result {
                 dispatch,
                 about: false,
                 preview_more: false,
-                quitting: false,
                 hide_usage: attempt > 0,
                 tray_popup_focused: None,
                 tray_anchor: None,
@@ -396,7 +391,6 @@ struct Pulse {
     alert: Arc<Mutex<alert::Alert>>,
     about: bool,
     preview_more: bool,
-    quitting: bool,
     /// A copy that started itself again after a crash brings back the rings only.
     hide_usage: bool,
     tray_popup_focused: Option<bool>,
@@ -668,14 +662,14 @@ impl eframe::App for Pulse {
                     self.alert.lock().unwrap().merge(id, windows);
                 }
                 Action::Quit => {
-                    self.quitting = true;
+                    relaunch::quit();
                     ctx.send_viewport_cmd(Cmd::Close);
                 }
             }
         }
         #[cfg(windows)]
         platform::sync_title_bar(ctx, USAGE_TITLE, self.rail.lock().unwrap().dock);
-        if !self.quitting && ctx.input(|i| i.viewport().close_requested()) {
+        if !relaunch::has_quit() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(Cmd::CancelClose);
             ctx.send_viewport_cmd(Cmd::Visible(false));
             self.tray_popup_focused = None;
