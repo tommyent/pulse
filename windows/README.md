@@ -19,11 +19,15 @@ Not in this version, though the Mac app has them: the Agents ring, the Codex pet
 
 ## Run it
 
-1. Download the Windows zip from the [Releases page](https://github.com/tommyent/pulse/releases), where Windows builds are marked **Pre-release**, and unzip it.
-2. Keep `pulse-app.exe` and `pulse.exe` in the same folder and open `pulse-app.exe`. Nothing is installed.
+1. On the [Releases page](https://github.com/tommyent/pulse/releases), where Windows builds are marked **Pre-release**, download the Setup file. Its name ends in `-Setup.exe`, and it is the same file for x64 and ARM64.
+2. Open it, then open Pulse from the Start menu.
 3. The rings appear at the right edge of the screen. Pulse's icon sits with the hidden icons: click the **^** beside the clock.
 
 To quit, right-click that icon and choose **Quit Pulse**.
+
+Setup installs Pulse for your Windows user and doesn't ask for an administrator. It adds Pulse to the Start menu and to Windows' list of installed apps, and it adds no desktop icon and no `PATH` entry. To run `pulse.exe usage`, use its full path: **Settings → Usage command** shows the line with it.
+
+**Without Setup.** The same release has a zip for x64 and one for ARM64. Unzip one, keep `pulse-app.exe` and `pulse.exe` in the same folder, and open `pulse-app.exe`.
 
 ### If Windows stops it
 
@@ -31,7 +35,7 @@ If Windows shows "Windows protected your PC", choose **Run anyway**: that is wha
 
 ### Remove it
 
-Turn off **Launch at login** in Settings if you turned it on, quit Pulse, then delete the folder you unzipped and `%LOCALAPPDATA%\Pulse`. If you set `PULSE_DATA_DIR`, that folder is yours to delete as well.
+Turn off **Launch at login** in Settings if you turned it on, and quit Pulse. Then uninstall Pulse from Windows' list of installed apps, which removes the programs and the Start menu entry; if you used a zip, delete the folder you unzipped. Pulse's data stays in `%LOCALAPPDATA%\Pulse`, and in the folder `PULSE_DATA_DIR` names if you set one: those are yours to delete.
 
 ## The two looks
 
