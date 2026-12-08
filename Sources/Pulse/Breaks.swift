@@ -86,7 +86,7 @@ struct BreakSettings: Codable, Equatable {
     }
 
     /// The sound a break event plays: one as a break starts, another when it runs its full length, so it can be taken
-    /// with the eyes closed. Nothing for Snooze, Escape or Back to Work: then you're looking already.
+    /// with the eyes closed. Nothing for Snooze, skipping or Back to Work: then you're looking already.
     func sound(for event: BreakSchedule.Event) -> String? {
         let name: String = switch event {
         case .start: startSound
@@ -351,7 +351,7 @@ struct BreakSchedule {
         }
     }
 
-    /// Escape, or the countdown's ×: dismisses the break without taking it. The next one keeps its grid.
+    /// The countdown's × (or quitting/turning breaks off): dismisses the break without taking it. The next one keeps its grid.
     mutating func skip(_ now: Date) -> Event? {
         guard let kind = activeKind else { return nil }
         return finish(kind, .skipped, now: now)

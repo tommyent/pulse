@@ -255,13 +255,6 @@ struct BreakOverlayView: View {
                 .buttonStyle(.borderedProminent)
                 .help("End the break early")
                 .perch(.button)
-                .background {
-                    // Escape skips the break; the history keeps it apart from ending it early
-                    Button("Skip this break") { controller.skip() }
-                        .keyboardShortcut(.cancelAction)
-                        .opacity(0)
-                        .accessibilityHidden(true)
-                }
             Button { paused ? controller.resume() : controller.pause() } label: {
                 Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
             }
@@ -1002,7 +995,7 @@ struct BreakHistorySection: View {
                     }
                 }
             }
-            Text("Kept on this Mac for 90 days. Skipped means dismissed with Escape or the countdown's ×, or breaks turned off during one.")
+            Text("Kept on this Mac for 90 days. Skipped means dismissed with the countdown's ×, or breaks turned off during one.")
                 .font(.caption).foregroundStyle(.pulseSecondary)
         }
     }

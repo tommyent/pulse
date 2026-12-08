@@ -27,6 +27,11 @@ enum SettingsStateChecks {
             print("Version checks passed: Settings line, About, and version copied for a bug report")
             return
         }
+        if CommandLine.arguments.contains("--break-only") {
+            checkBreakOverlayEscape()
+            print("Break overlay Escape check passed")
+            return
+        }
 
         // a state.json written before breaks existed: every value it holds survives, and breaks get their defaults
         let legacy = Data("""
@@ -192,8 +197,36 @@ enum SettingsStateChecks {
         checkSkins()
         ThemeChecks.run()
         checkSettingsPanes()
+        checkBreakOverlayEscape()
         checkAgentsCard()
         print("Settings state checks passed: saved values preserved, Tint migrated, unreadable values cost only themselves and are kept in a copy, plain track grey without keylines in both looks, the agents card by Mac with its keyboard row in view")
+    }
+
+    /// Pressing Escape on the break screen must not trigger a shortcut or close the break panel.
+    @MainActor private static func checkBreakOverlayEscape() {
+        let controller = BreakController()
+        let host = NSHostingView(rootView: BreakOverlayView(controller: controller, size: CGSize(width: 800, height: 600),
+                                                            agents: false, holidayScreen: false, showPet: false))
+        host.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let panel = BreakPanel(contentRect: NSRect(x: -30000, y: -30000, width: 800, height: 600),
+                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.contentView = host
+        panel.orderFront(nil)
+        for _ in 0 ..< 6 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            host.layoutSubtreeIfNeeded()
+        }
+        assert(panel.canBecomeKey, "BreakPanel takes keyboard focus while covering the screen")
+        assert(panel.isVisible, "BreakPanel must be visible before Escape is sent")
+        let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                   windowNumber: panel.windowNumber, context: nil,
+                                   characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                   isARepeat: false, keyCode: 53)!
+        assert(!panel.performKeyEquivalent(with: esc), "Escape must not trigger a shortcut on the break screen")
+        panel.sendEvent(esc)
+        panel.cancelOperation(nil)
+        assert(panel.isVisible, "Escape must not close the break panel")
+        panel.close()
     }
 
     /// The agents card as the app hosts it, with agents on two Macs and the other Mac's waiter far below the first 400

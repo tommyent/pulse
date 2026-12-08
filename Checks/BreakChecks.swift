@@ -133,7 +133,7 @@ enum BreakChecks {
             assert(next(s, 27) == (at(47), at(87)))
         }
 
-        // Escape skips: recorded apart, the grid holds; turning breaks off during one skips it too
+        // Skipping: recorded apart, the grid holds; turning breaks off during one skips it too
         s = BreakSchedule(settings: on, now: t0)
         assert(s.tick(now: at(20), idle: 0, voiceActive: false) == .countdown(.micro))
         assert(s.tick(now: at(20.5), idle: 0, voiceActive: false) == .start(.micro))
@@ -729,7 +729,7 @@ enum BreakChecks {
         var s = BreakSettings(); s.color = "#3FB8AF"; s.ideaLevel = 1; s.ownIdeas = "Hum\nTea"; s.longEnabled = false; s.waitForCalls = false
         assert(try! JSONDecoder().decode(BreakSettings.self, from: JSONEncoder().encode(s)) == s)
 
-        // sounds: one as a break starts, another when it runs its full length; none for Snooze, Escape, Back to Work
+        // sounds: one as a break starts, another when it runs its full length; none for Snooze, skipping, Back to Work
         // or an interruption; None is "" and survives a save
         let d = BreakSettings(), t = Date(timeIntervalSinceReferenceDate: 0)
         assert(d.startSound == "Blow" && d.endSound == "Glass" && empty.startSound == "Blow" && partial.endSound == "Glass")

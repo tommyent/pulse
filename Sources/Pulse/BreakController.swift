@@ -361,7 +361,7 @@ final class BreakController: ObservableObject {
         handle(e, why: why)
     }
     func backToWork() { if let e = schedule.backToWork(.now) { handle(e, why: "Back to Work") } }
-    func skip(why: String = "Escape") { if let e = schedule.skip(.now) { handle(e, why: why) } }
+    func skip(why: String) { if let e = schedule.skip(.now) { handle(e, why: why) } }
     func reroll() { requestIdea(surprise: false) }
     func surprise() { requestIdea(surprise: true) }
 
@@ -456,7 +456,7 @@ final class BreakController: ObservableObject {
             panels.append(panel)
         }
         rememberShownIdea()
-        // the keyboard, so Escape can end the break
+        // take the keyboard while the break covers the screen so keystrokes don't reach the app underneath
         let front = NSWorkspace.shared.frontmostApplication
         keyboardLender = front == .current ? nil : front
         NSApp.activate(ignoringOtherApps: true)
@@ -569,7 +569,9 @@ final class BreakController: ObservableObject {
     }
 }
 
-/// Borderless panels refuse key status by default; the overlay takes it for Escape.
-private final class BreakPanel: NSPanel {
+/// Borderless panels refuse key status by default; the overlay takes it so keys stay out of the app behind the break,
+/// while ignoring Escape (`cancelOperation`) so the break is dismissed only by clicking.
+final class BreakPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) {}
 }
