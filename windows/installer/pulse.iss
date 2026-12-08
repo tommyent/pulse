@@ -1,9 +1,8 @@
 ; Builds Pulse-Windows-<version>-Setup.exe: one Setup program for ARM64 and x64 PCs, installed for the current
-; user. Needs Inno Setup 6.3 or later, with rustc on PATH (for the Rust standard library's licence page).
-; From this folder:
+; user. Needs Inno Setup 6.3 or later, with rustc (for the Rust standard library's licence page) and Windows
+; PowerShell (powershell.exe, for the icon) on PATH. From this folder, on one line:
 ;
-;   ISCC.exe /DArm64Dir=..\target\aarch64-pc-windows-msvc\release /DX64Dir=..\target\x86_64-pc-windows-msvc\release
-;            /DOutDir=<folder for the Setup program> pulse.iss
+;   ISCC.exe "/DArm64Dir=..\target\aarch64-pc-windows-msvc\release" "/DX64Dir=..\target\x86_64-pc-windows-msvc\release" "/DOutDir=<folder for the Setup program>" pulse.iss
 ;
 ; Arm64Dir and X64Dir each hold one release build of pulse-app.exe and pulse.exe.
 
