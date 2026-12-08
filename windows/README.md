@@ -6,6 +6,13 @@ Pulse for Windows is an alpha. It is not signed and doesn't update itself yet.
 
 Windows 10 or later. x64 or ARM64.
 
+<table>
+  <tr>
+    <td width="50%" valign="top"><a href="screenshots/windows-look.png"><img src="screenshots/windows-look.png" width="100%" alt="The rings at the right edge of the desktop with Claude's usage card open beside them, in the Windows look"></a><br><b>The rings</b> with a usage card open, in the Windows look</td>
+    <td width="50%" valign="top"><a href="screenshots/settings.png"><img src="screenshots/settings.png" width="100%" alt="The Settings window: accounts, desktop rings, appearance, startup and the usage command"></a><br><b>Settings</b></td>
+  </tr>
+</table>
+
 ## What it does
 
 - **Rings on the desktop.** A rail with a ring for each plan, docked to a screen edge. It widens under the pointer to show percentages, can be dragged to another edge, and can stay on top of other windows.
@@ -20,12 +27,12 @@ Not in this version, though the Mac app has them: the Agents ring, the Codex pet
 ## Run it
 
 1. On the [Releases page](https://github.com/tommyent/pulse/releases), where Windows builds are marked **Pre-release**, download the Setup file. Its name ends in `-Setup.exe`, and it is the same file for x64 and ARM64.
-2. Open it, then open Pulse from the Start menu.
+2. Open it and choose **Install**. The last page offers to start Pulse, and from then on Pulse is in the Start menu.
 3. The rings appear at the right edge of the screen. Pulse's icon sits with the hidden icons: click the **^** beside the clock.
 
 To quit, right-click that icon and choose **Quit Pulse**.
 
-Setup installs Pulse for your Windows user and doesn't ask for an administrator. It adds Pulse to the Start menu and to Windows' list of installed apps, and it adds no desktop icon and no `PATH` entry. To run `pulse.exe usage`, use its full path: **Settings → Usage command** shows the line with it.
+Setup installs Pulse for your Windows user, in `%LOCALAPPDATA%\Programs\Pulse`, and doesn't ask for an administrator. It adds Pulse to the Start menu and to Windows' list of installed apps, and it adds no desktop icon and no `PATH` entry. Installing over an older copy closes a running Pulse first. To run `pulse.exe usage`, use its full path, `%LOCALAPPDATA%\Programs\Pulse\pulse.exe`: **Settings → Usage command** shows the line with it.
 
 **Without Setup.** The same release has a zip for x64 and one for ARM64. Unzip one, keep `pulse-app.exe` and `pulse.exe` in the same folder, and open `pulse-app.exe`.
 
@@ -35,7 +42,11 @@ If Windows shows "Windows protected your PC", choose **Run anyway**: that is wha
 
 ### Remove it
 
-Turn off **Launch at login** in Settings if you turned it on, and quit Pulse. Then uninstall Pulse from Windows' list of installed apps, which removes the programs and the Start menu entry; if you used a zip, delete the folder you unzipped. Pulse's data stays in `%LOCALAPPDATA%\Pulse`, and in the folder `PULSE_DATA_DIR` names if you set one: those are yours to delete.
+Uninstall Pulse from Windows' list of installed apps. That closes Pulse if it is running, and removes the programs, the Start menu entry and the **Launch at login** setting.
+
+If you used a zip: turn off **Launch at login** in Settings if you turned it on, quit Pulse, and delete the folder you unzipped.
+
+Either way, Pulse's data stays in `%LOCALAPPDATA%\Pulse`, and in the folder `PULSE_DATA_DIR` names if you set one: those are yours to delete.
 
 ## The two looks
 
