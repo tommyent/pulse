@@ -59,13 +59,7 @@ const WINDOWS_LIGHT: Palette = Palette {
     secondary: Color32::from_gray(96),
     track: Color32::from_gray(218),
     alert: Color32::from_rgb(177, 33, 22),
-    accents: [
-        Color32::from_rgb(191, 71, 17),
-        Color32::from_rgb(58, 102, 224),
-        Color32::from_rgb(152, 99, 0),
-        Color32::from_rgb(131, 84, 214),
-        Color32::from_rgb(35, 115, 171),
-    ],
+    accents: WINDOWS_DARK.accents,
     control: Color32::from_gray(251),
     control_hover: Color32::from_gray(246),
     toggle_on: Color32::from_rgb(0, 95, 184),
@@ -339,6 +333,15 @@ pub(crate) mod tests {
             assert_eq!(labels.len(), 2, "Look control and selected popup row for {look:?}, dark={dark}");
             let selected = smallest_frame_around(&shapes, labels[1]);
             assert_eq!(selected.fill, palette.track, "selected Look row fill for {look:?}, dark={dark}");
+        }
+    }
+
+    #[test]
+    fn every_look_carries_pulses_own_five_accents() {
+        let own = [(255, 87, 0), (0, 83, 255), (255, 180, 0), (128, 33, 255), (0, 208, 247)]
+            .map(|(r, g, b)| Color32::from_rgb(r, g, b));
+        for (look, dark) in LOOKS {
+            assert_eq!(Palette::of(look, dark).accents, own, "accents for {look:?}, dark={dark}");
         }
     }
 
