@@ -78,6 +78,11 @@ h1 em { font-style: normal; color: var(--bar); }
 .download:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgba(0,0,0,.45); text-decoration: none; }
 .download svg { width: 1.25rem; height: 1.25rem; }
 .download small { font-weight: 500; }
+/* second to the download: the pill the page's other secondary buttons use */
+.also { display: inline-flex; align-items: center; gap: .45rem; padding: .7rem 1.15rem; border-radius: 999px; text-decoration: none;
+  border: 1px solid rgba(255,255,255,.26); background: rgba(255,255,255,.06); color: var(--text); font: 600 1rem Geist; }
+.also:hover { background: rgba(255,255,255,.12); text-decoration: none; }
+.also small { font-size: .85em; font-weight: 500; color: var(--muted); }
 .textlink { font-weight: 600; }
 .badge { margin-top: 1.4rem; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; }
 .badge img { display: block; }
@@ -270,6 +275,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
   <p class="lede">Pulse puts floating usage rings for Claude, Codex, Grok and Antigravity at the edge of your screen, with a Codex pet you can talk to.</p>
   <div class="actions">
     <a class="download" href="https://github.com/tommyent/pulse/releases/download/v0.7.0/Pulse-0.7.0.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Mac <small>v0.7.0</small></a>
+    <a class="also" href="windows.html">Windows <small>alpha</small></a>
     <a class="textlink" href="https://github.com/tommyent/pulse">Source on GitHub</a>
     <a class="textlink" href="#intro">Watch the 30-second intro</a>
   </div>
@@ -430,6 +436,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
   <h2>Get Pulse for your Mac.</h2>
   <div class="actions">
     <a class="download" href="https://github.com/tommyent/pulse/releases/download/v0.7.0/Pulse-0.7.0.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download Pulse v0.7.0</a>
+    <a class="also" href="windows.html">Windows <small>alpha</small></a>
     <a class="textlink" href="https://github.com/tommyent/pulse/releases/tag/v0.7.0">Release notes</a>
     <a class="textlink" href="https://github.com/tommyent/pulse">Source</a>
   </div>
