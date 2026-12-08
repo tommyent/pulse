@@ -43,7 +43,10 @@ img { max-width: 100%; display: block; }
 .menubar .brand svg { width: 1.15rem; height: 1.15rem; }
 .menubar .get { color: var(--text); font-weight: 600; }
 
-.desktop { padding: 14vh 7vw 2vh; background: linear-gradient(180deg, var(--night-2), var(--night) 78%); }
+/* the first screen: the words, and the Windows look beside them at half its pixels (it is a 2x capture) */
+.desktop { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 457px); gap: 5vw; align-items: center;
+  padding: 8vh 7vw 2vh; background: linear-gradient(180deg, var(--night-2), var(--night) 78%); }
+.desktop .shot { width: auto; height: auto; max-width: min(100%, 457px); max-height: 78vh; margin-inline: auto; }
 h1 { font: 800 clamp(2.9rem, 7.2vw, 6rem)/0.95 Geist, sans-serif; letter-spacing: -0.035em; text-wrap: balance; max-width: 13ch; }
 h1 em { font-style: normal; color: var(--bar); }
 .lede { font-size: clamp(1.15rem, 1.6vw, 1.35rem); color: var(--muted); max-width: 40ch; margin-top: 1.4rem; }
@@ -63,13 +66,8 @@ section.band { padding: 16vh 7vw 0; scroll-margin-top: 2.4rem; }
 h2 { font: 800 clamp(2.2rem, 4.4vw, 3.6rem)/1 Geist, sans-serif; letter-spacing: -0.032em; text-wrap: balance; max-width: 16ch; }
 .feature p { color: var(--muted); max-width: 46ch; margin-top: 1.2rem; }
 .feature .shot { max-height: 84vh; width: auto; height: auto; max-width: 100%; margin-inline: auto; }
+/* the screenshots are 2x captures: each one's own max-width keeps it to half its pixels */
 .shot { border-radius: 18px; box-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 28px 60px rgba(0,0,0,.5); background: #0b0a10; }
-/* a marked box where a screenshot goes, in the screenshot's own shape */
-.feature .standin { width: 100%; display: grid; place-items: center; padding: 1.5rem; text-align: center; color: var(--muted); font-size: 1rem;
-  border: 2px dashed rgba(255,255,255,.34); box-shadow: none;
-  background: repeating-linear-gradient(135deg, rgba(255,255,255,.045) 0 14px, transparent 14px 28px), #0b0a10; }
-.standin b { display: block; color: var(--text); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: .85rem; }
-.standin small { display: block; margin-top: .35rem; color: var(--faint); font: 500 .85rem ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .closing { padding: 20vh 7vw 16vh; scroll-margin-top: 2.4rem; }
 .closing h2 { font-size: clamp(2.8rem, 6vw, 5rem); max-width: 12ch; }
@@ -82,6 +80,7 @@ footer { padding: 2.4rem 7vw 3rem; border-top: 1px solid rgba(255,255,255,.08); 
 
 /* one column sooner than the landing page: two columns of a tablet's width leave the pictures too small to read */
 @media (max-width: 980px) {
+  .desktop { grid-template-columns: 1fr; gap: 2.8rem; padding-top: 12vh; }
   .feature { grid-template-columns: 1fr; gap: 2.4rem; }
   .feature.flip > :first-child { order: 0; }
 }
@@ -100,15 +99,16 @@ footer { padding: 2.4rem 7vw 3rem; border-top: 1px solid rgba(255,255,255,.08); 
 <header class="menubar">
   <nav aria-label="Sections">
     <a class="brand" href="./"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2 12h4.2l1.6-3.8 2.4 9.6 2.2-12.4L15.2 16 17 12h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Pulse</a>
-    <a href="#rings">Rings</a><a href="#settings">Settings</a><a href="#looks">Looks</a>
+    <a href="#settings">Settings</a><a href="#looks">Looks</a>
   </nav>
   <div class="end"><a href="./">Pulse for Mac</a><a class="get" href="#get">Download</a></div>
 </header>
 
 <main id="main">
 <section class="desktop" id="top">
+  <div>
   <h1>Pulse for Windows. <em>An alpha.</em></h1>
-  <p class="lede">Usage rings for Claude, Codex, Grok and Antigravity at the edge of your screen, with a card of limits, reset times and a forecast behind each ring.</p>
+  <p class="lede">Usage rings for Claude, Codex, Grok and Antigravity at the edge of your screen. Click a ring for that plan's limits, when each one resets and a forecast.</p>
   <div class="actions">
     <a class="download" href="https://github.com/tommyent/pulse/releases/download/windows-v0.1.0/Pulse-Windows-0.1.0-Setup.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Windows <small>alpha</small></a>
     <a class="textlink" href="https://github.com/tommyent/pulse/releases/tag/windows-v0.1.0">Zip files</a>
@@ -116,27 +116,17 @@ footer { padding: 2.4rem 7vw 3rem; border-top: 1px solid rgba(255,255,255,.08); 
     <a class="textlink" href="./">Pulse for Mac</a>
   </div>
   <p class="specs">Windows 10 or later · x64 or ARM64 · not signed, and it doesn't update itself yet · free and open source</p>
-</section>
-
-<section class="band" id="rings">
-  <div class="feature">
-    <div>
-      <h2>Every limit, at the edge of your screen.</h2>
-      <p>A rail with a ring for each plan sits at a screen edge and widens under the pointer to show percentages. Click a ring for that plan's limits, when each one resets and a forecast. Drag the rail to another edge, or keep it on top of other windows.</p>
-    </div>
-    <!-- stand-in until the screenshot is here: assets/windows/windows-look.png, about 900 x 900 -->
-    <div class="shot standin" style="aspect-ratio: 900 / 900; max-width: calc(84vh * 900 / 900)" role="img" aria-label="Stand-in for a screenshot: the rings and a usage card in the Windows look"><span><b>Stand-in for a screenshot</b>The Windows look: the rings and a usage card<small>assets/windows/windows-look.png · about 900 × 900</small></span></div>
   </div>
+  <img class="shot" src="assets/windows/windows-look.png" width="914" height="1147" alt="The rings at the right edge of a Windows desktop, with Claude's usage card open beside them, in the Windows look">
 </section>
 
 <section class="band" id="settings">
   <div class="feature flip">
     <div>
       <h2>Set it up in one window.</h2>
-      <p>Settings has which accounts show and in what order, how the desktop rings behave, the look, and whether Pulse starts when you sign in. It also has the lines that let your coding agents read your usage with <code>pulse.exe usage</code>.</p>
+      <p>Settings has which accounts show and in what order, whether the rings stay on top of other windows and open under the pointer, the look, and whether Pulse starts when you sign in. It also has the lines that let your coding agents read your usage with <code>pulse.exe usage</code>.</p>
     </div>
-    <!-- stand-in until the screenshot is here: assets/windows/settings.png, about 1000 x 1470 -->
-    <div class="shot standin" style="aspect-ratio: 1000 / 1470; max-width: calc(84vh * 1000 / 1470)" role="img" aria-label="Stand-in for a screenshot: the Settings window"><span><b>Stand-in for a screenshot</b>The Settings window<small>assets/windows/settings.png · about 1000 × 1470</small></span></div>
+    <img class="shot" style="max-width: min(100%, 482px)" src="assets/windows/settings.png" width="964" height="1693" loading="lazy" alt="The Settings window: accounts with their order and switches, desktop rings, appearance, startup and the usage command">
   </div>
 </section>
 
@@ -144,10 +134,9 @@ footer { padding: 2.4rem 7vw 3rem; border-top: 1px solid rgba(255,255,255,.08); 
   <div class="feature">
     <div>
       <h2>Flat or glossy.</h2>
-      <p>The Windows look is flat, in light or dark. Gloss is glossy and dark. Choose one in Settings, under Appearance.</p>
+      <p>The Windows look, at the top of this page, is flat, in light or dark. Gloss is glossy and dark. Choose one in Settings, under Appearance.</p>
     </div>
-    <!-- stand-in until the screenshot is here: assets/windows/gloss-look.png, about 900 x 900 -->
-    <div class="shot standin" style="aspect-ratio: 900 / 900; max-width: calc(84vh * 900 / 900)" role="img" aria-label="Stand-in for a screenshot: the rings and a usage card in the Gloss look"><span><b>Stand-in for a screenshot</b>The Gloss look: the rings and a usage card<small>assets/windows/gloss-look.png · about 900 × 900</small></span></div>
+    <img class="shot" style="max-width: min(100%, 457px)" src="assets/windows/gloss-look.png" width="914" height="1128" loading="lazy" alt="The same rings and usage card in the Gloss look, dark and glossy">
   </div>
 </section>
 
@@ -161,13 +150,12 @@ footer { padding: 2.4rem 7vw 3rem; border-top: 1px solid rgba(255,255,255,.08); 
   </div>
   <div class="feature">
     <div>
-      <p class="meta">Windows 10 or later. x64 or ARM64. The download is Setup: it installs Pulse for your Windows user without asking for an administrator, and adds it to the Start menu. Open Pulse from there. The rings appear at the right edge of the screen, and Pulse's icon sits with the hidden icons beside the clock.</p>
+      <p class="meta">Windows 10 or later. x64 or ARM64. Open the download and choose <strong>Install</strong>. Setup installs Pulse for your Windows user without asking for an administrator, its last page offers to start Pulse, and from then on Pulse is in the Start menu. The rings appear at the right edge of the screen, and Pulse's icon sits with the hidden icons beside the clock.</p>
       <p class="meta"><strong>Without Setup.</strong> The <a href="https://github.com/tommyent/pulse/releases/tag/windows-v0.1.0">release page</a> has a zip for x64 and one for ARM64. Unzip one, keep <code>pulse-app.exe</code> and <code>pulse.exe</code> in the same folder, and open <code>pulse-app.exe</code>.</p>
       <p class="meta"><strong>If Windows stops it.</strong> If Windows shows “Windows protected your PC”, choose <strong>Run anyway</strong>: that is what <a href="https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation">Microsoft's page on SmartScreen</a> gives for a download that isn't signed. On Windows 11, Smart App Control can block an app that isn't signed, and <strong>Settings &gt; Windows Security &gt; App and Browser Control</strong> shows whether it is on (<a href="https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview">Microsoft's page on Smart App Control</a>).</p>
       <p class="meta">The <a href="https://github.com/tommyent/pulse/blob/main/windows/README.md">README</a> has the rest: where Pulse looks for your sign-ins, what it keeps on your PC, how to remove it, and how to build it from source.</p>
     </div>
-    <!-- stand-in until the screenshot is here: assets/windows/setup.png, about 1200 x 930 -->
-    <div class="shot standin" style="aspect-ratio: 1200 / 930; max-width: calc(84vh * 1200 / 930)" role="img" aria-label="Stand-in for a screenshot: the first page of Setup"><span><b>Stand-in for a screenshot</b>The first page of Setup<small>assets/windows/setup.png · about 1200 × 930</small></span></div>
+    <img class="shot" style="max-width: min(100%, 662px)" src="assets/windows/setup.png" width="1324" height="1030" loading="lazy" alt="Setup's page, Ready to Install, with Install and Cancel">
   </div>
 </section>
 </main>
