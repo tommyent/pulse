@@ -27,7 +27,7 @@ Not in this version, though the Mac app has them: the Agents ring, the Codex pet
 ## Run it
 
 1. On the [Releases page](https://github.com/tommyent/pulse/releases), where Windows builds are marked **Pre-release**, download the Setup file. Its name ends in `-Setup.exe`, and it is the same file for x64 and ARM64.
-2. Open it and choose **Install**. The last page offers to start Pulse, and from then on Pulse is in the Start menu.
+2. Open it and choose **Install**. When it is done, open Pulse from the Start menu.
 3. The rings appear at the right edge of the screen. Pulse's icon sits with the hidden icons: click the **^** beside the clock.
 
 To quit, right-click that icon and choose **Quit Pulse**.
