@@ -10,6 +10,7 @@ mod palette;
 mod platform;
 mod preview;
 mod rail;
+mod relaunch;
 mod ring;
 mod settings;
 #[cfg(any(windows, test))]
@@ -202,21 +203,62 @@ fn stub_scenario(windows: bool, choice: Option<&std::ffi::OsStr>) -> Option<Scen
     Some(choice.and_then(|value| value.to_str()).and_then(Scenario::from_name).unwrap_or(Scenario::Typical))
 }
 
+/// Runs the app, and starts it again when it stops on its own: see `relaunch`.
 fn main() -> eframe::Result {
+    let attempt = relaunch::attempt(std::env::args_os().skip(1));
+    std::thread::sleep(relaunch::wait(attempt));
+    let started = std::time::Instant::now();
+    relaunch::keep_panic_message();
+    let result = std::panic::catch_unwind(|| run(attempt));
+    let end = match &result {
+        Ok(Ok(())) => relaunch::End::Quit,
+        Ok(Err(_)) => relaunch::End::Failed,
+        Err(_) => relaunch::End::Panicked,
+    };
+    if end == relaunch::End::Panicked {
+        relaunch::leave_note(attempt);
+    }
+    if let Some(next) = relaunch::after(end, attempt, started.elapsed()) {
+        relaunch::start(next);
+    }
+    // A panic goes on as it would have without the catch, so this process ends with the exit code it always had.
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// The live service, or `None` when another Pulse is running. A copy that started itself again gives the copy that
+/// crashed ten seconds to go: that one holds the "Pulse is running" lock until Windows has closed its files.
+fn open_live(attempt: u32) -> Result<Option<pulse_core::LiveService>, pulse_core::OpenError> {
+    let mut tries = if attempt > 0 { 20 } else { 0 };
+    loop {
+        match pulse_core::LiveService::open(Arc::new(pulse_core::UreqClient::new())) {
+            Err(pulse_core::OpenError::AlreadyRunning) if tries > 0 => {
+                tries -= 1;
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(pulse_core::OpenError::AlreadyRunning) => return Ok(None),
+            other => return other.map(Some),
+        }
+    }
+}
+
+/// `attempt` is 0 for a start by the user and 1 to 3 for a copy that started itself again after a crash.
+fn run(attempt: u32) -> eframe::Result {
     #[cfg(windows)]
     platform::start_alert_trace();
     let choice = std::env::var_os("PULSE_STUB");
     let service: Arc<dyn UsageService> = match stub_scenario(cfg!(windows), choice.as_deref()) {
         Some(scenario) => Arc::new(StubService::new(scenario, Duration::from_secs(1))),
-        None => match pulse_core::LiveService::open(Arc::new(pulse_core::UreqClient::new())) {
-            Ok(service) => Arc::new(service),
-            Err(pulse_core::OpenError::AlreadyRunning) => return Ok(()),
+        None => match open_live(attempt) {
+            Ok(Some(service)) => Arc::new(service),
+            Ok(None) => return Ok(()),
             Err(error) => return Err(eframe::Error::AppCreation(Box::new(error))),
         },
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(USAGE_TITLE)
+            // A copy that started itself again must not take the keyboard from what the user is doing.
+            .with_active(attempt == 0)
             .with_transparent(true)
             .with_taskbar(false)
             .with_inner_size([380.0, 520.0])
@@ -326,6 +368,7 @@ fn main() -> eframe::Result {
                 about: false,
                 preview_more: false,
                 quitting: false,
+                hide_usage: attempt > 0,
                 tray_popup_focused: None,
                 tray_anchor: None,
                 repaint_children: false,
@@ -354,6 +397,8 @@ struct Pulse {
     about: bool,
     preview_more: bool,
     quitting: bool,
+    /// A copy that started itself again after a crash brings back the rings only.
+    hide_usage: bool,
     tray_popup_focused: Option<bool>,
     tray_anchor: Option<Rect>,
 }
@@ -524,6 +569,11 @@ impl eframe::App for Pulse {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if std::mem::take(&mut self.hide_usage) {
+            // eframe shows the root window after its first frame whatever its builder says, then runs the frame's
+            // commands. So this closes the Usage window in that same frame, as its close button would.
+            ctx.send_viewport_cmd(Cmd::Visible(false));
+        }
         self.repaint_children |= request_pending_layout(ctx);
         #[cfg(windows)]
         {

@@ -69,7 +69,7 @@ If Codex keeps its sign-in in Windows' credential store, Pulse cannot read it an
 
 ## What it keeps on your PC
 
-Pulse's own files are in `%LOCALAPPDATA%\Pulse`: the last usage readings (`snapshots.json`), your account settings (`state.json`), where the rings sit and how they look (`rail.settings`), and the marker that tells `pulse.exe` and a second copy that Pulse is running (`running.lock`, `running.json`). If the settings file holds something this version can't read, Pulse keeps a copy beside it as `state-unreadable-….json` before going on.
+Pulse's own files are in `%LOCALAPPDATA%\Pulse`: the last usage readings (`snapshots.json`), your account settings (`state.json`), where the rings sit and how they look (`rail.settings`), and the marker that tells `pulse.exe` and a second copy that Pulse is running (`running.lock`, `running.json`). If the settings file holds something this version can't read, Pulse keeps a copy beside it as `state-unreadable-….json` before going on. When Pulse closes on an error, it writes `last-crash.txt` there: the time, Pulse's version, how many times it had started itself again, and the error with the place in the program where it happened. Each one replaces the one before.
 
 Outside that folder:
 
@@ -77,7 +77,7 @@ Outside that folder:
 - When Pulse renews Grok's token, it writes Grok's `auth.json` and uses a lock file beside it, `auth.json.lock`, which stays there.
 - While it runs `agy`, Pulse works in a folder of its own in the temporary folder and removes it afterwards.
 
-With `PULSE_DATA_DIR` set, Pulse keeps its readings, settings and running marker in the folder you name; give it a folder of its own. What is already in `%LOCALAPPDATA%\Pulse` stays there, and `rail.settings` is always there.
+With `PULSE_DATA_DIR` set, Pulse keeps its readings, settings, running marker and `last-crash.txt` in the folder you name; give it a folder of its own. What is already in `%LOCALAPPDATA%\Pulse` stays there, and `rail.settings` is always there.
 
 ## Build and test from source
 
@@ -120,6 +120,7 @@ python3 tools/third-party-notices.py
 
 ## Known issues
 
+- When Windows resets its graphics, Pulse closes and starts again by itself a few seconds later, and its windows that were open stay closed.
 - After Windows' display scaling changes while Pulse runs, the rings keep their old size until the pointer next moves onto them.
 - When the pointer has not moved since a window covered it and was closed from the keyboard, Pulse ignores clicks, hover and the wheel until the pointer moves.
 - In the Gloss look, the limit alert can show white square corners.
