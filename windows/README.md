@@ -54,7 +54,7 @@ If Codex keeps its sign-in in Windows' credential store, Pulse cannot read it an
 
 ## What it keeps on your PC
 
-Pulse's own files are in `%LOCALAPPDATA%\Pulse`: the last usage readings (`snapshots.json`), your account settings (`state.json`), where the rings sit and how they look (`rail.settings`), and the marker that tells `pulse.exe` and a second copy that Pulse is running (`running.lock`, `running.json`). If Pulse finds a settings file it can't read, it keeps a copy beside it as `state-unreadable-….json` before going on.
+Pulse's own files are in `%LOCALAPPDATA%\Pulse`: the last usage readings (`snapshots.json`), your account settings (`state.json`), where the rings sit and how they look (`rail.settings`), and the marker that tells `pulse.exe` and a second copy that Pulse is running (`running.lock`, `running.json`). If the settings file holds something this version can't read, Pulse keeps a copy beside it as `state-unreadable-….json` before going on.
 
 Outside that folder:
 
@@ -62,7 +62,7 @@ Outside that folder:
 - When Pulse renews Grok's token, it writes Grok's `auth.json` and uses a lock file beside it, `auth.json.lock`, which stays there.
 - While it runs `agy`, Pulse works in a folder of its own in the temporary folder and removes it afterwards.
 
-Setting `PULSE_DATA_DIR` moves the readings and settings to a folder you name; give it a folder of its own. `rail.settings` stays in `%LOCALAPPDATA%\Pulse`.
+Setting `PULSE_DATA_DIR` moves these files, except `rail.settings`, to a folder you name. Give it a folder of its own.
 
 ## Build and test from source
 
@@ -107,7 +107,7 @@ python3 tools/third-party-notices.py
 
 - After Windows' display scaling changes while Pulse runs, the rings keep their old size until the pointer next moves onto them.
 - When the pointer has not moved since a window covered it and was closed from the keyboard, Pulse ignores clicks, hover and the wheel until the pointer moves.
-- In the Gloss look, the limit alert has appeared with white square corners around its rounded panel.
+- In the Gloss look, the limit alert can show white square corners.
 
 ## Licence
 
