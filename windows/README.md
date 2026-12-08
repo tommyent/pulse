@@ -49,7 +49,7 @@ Pulse has no sign-in of its own. It uses what each provider's own tool has saved
 | --- | --- | --- |
 | Claude | `%USERPROFILE%\.claude\.credentials.json` (Claude Code's file), or the folder `CLAUDE_CONFIG_DIR` names | Reads the token and asks `api.anthropic.com` for usage and plan. |
 | Codex | `%USERPROFILE%\.codex\auth.json`, or the folder `CODEX_HOME` names | Reads the token and asks `chatgpt.com` for usage. |
-| Grok | `%USERPROFILE%\.grok\auth.json`, or the folder `GROK_HOME` names | Reads the token and asks `cli-chat-proxy.grok.com` for usage. Shortly before the token expires, or after a request is rejected, Pulse renews it at `auth.x.ai` and writes the new one back to that file. |
+| Grok | `%USERPROFILE%\.grok\auth.json`, or the folder `GROK_HOME` names | Reads the token and asks `cli-chat-proxy.grok.com` for usage. Shortly before the token expires, or when the service rejects it, Pulse renews it at `auth.x.ai` and writes the new one back to that file. |
 | Antigravity | The `agy` program, on `PATH` or in `%LOCALAPPDATA%\agy\bin`, `%APPDATA%\npm`, `%USERPROFILE%\.local\bin` or `%USERPROFILE%\.codex\bin` | Runs `agy -p /usage` and reads its report. Pulse never reads the Google token. Before a run it checks that `oauth2.googleapis.com` answers. |
 
 Those are the hosts Pulse talks to. It refreshes every two minutes and when you press **Refresh**.
@@ -66,7 +66,7 @@ Outside that folder:
 - When Pulse renews Grok's token, it writes Grok's `auth.json` and uses a lock file beside it, `auth.json.lock`, which stays there.
 - While it runs `agy`, Pulse works in a folder of its own in the temporary folder and removes it afterwards.
 
-Setting `PULSE_DATA_DIR` moves these files, except `rail.settings`, to a folder you name. Give it a folder of its own.
+With `PULSE_DATA_DIR` set, Pulse keeps its readings, settings and running marker in the folder you name; give it a folder of its own. What is already in `%LOCALAPPDATA%\Pulse` stays there, and `rail.settings` is always there.
 
 ## Build and test from source
 
