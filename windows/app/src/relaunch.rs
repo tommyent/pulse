@@ -73,7 +73,11 @@ pub fn after(end: End, attempt: u32, alive: Duration) -> Option<u32> {
 }
 
 /// Starts this program again as relaunch `attempt`. It inherits the environment, so a test copy stays a test copy.
+/// On Windows only: elsewhere the app is a development copy, and a panic there should stay one failure.
 pub fn start(attempt: u32) {
+    if !cfg!(windows) {
+        return;
+    }
     let started =
         std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(format!("{FLAG}{attempt}")).spawn());
     if let Err(error) = started {
@@ -188,9 +192,12 @@ mod tests {
 
     #[test]
     fn the_hook_keeps_the_message_and_the_place_of_a_panic_on_its_thread() {
+        let earlier = std::panic::take_hook();
         keep_panic_message();
         let line = line!() + 1;
         let caught = std::panic::catch_unwind(|| panic!("graphics went {}", "away"));
+        drop(std::panic::take_hook());
+        std::panic::set_hook(earlier);
         assert!(caught.is_err());
         let kept = PANIC.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_default();
         let place = format!("{}:{line}:", file!());
