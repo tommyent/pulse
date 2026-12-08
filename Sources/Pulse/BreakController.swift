@@ -570,8 +570,10 @@ final class BreakController: ObservableObject {
 }
 
 /// Borderless panels refuse key status by default; the overlay takes it so keys stay out of the app behind the break,
-/// while ignoring Escape (`cancelOperation`) so the break is dismissed only by clicking.
-final class BreakPanel: NSPanel {
+/// while swallowing Escape (`keyCode == 53`) silently so habit presses neither dismiss the break nor beep.
+class BreakPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    override func cancelOperation(_ sender: Any?) {}
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode != 53 { super.keyDown(with: event) }
+    }
 }

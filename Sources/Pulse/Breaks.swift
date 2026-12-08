@@ -351,7 +351,7 @@ struct BreakSchedule {
         }
     }
 
-    /// The countdown's × (or quitting/turning breaks off): dismisses the break without taking it. The next one keeps its grid.
+    /// The countdown's × (or Pulse quitting during a break): dismisses the break without taking it. The next one keeps its grid.
     mutating func skip(_ now: Date) -> Event? {
         guard let kind = activeKind else { return nil }
         return finish(kind, .skipped, now: now)

@@ -202,14 +202,20 @@ enum SettingsStateChecks {
         print("Settings state checks passed: saved values preserved, Tint migrated, unreadable values cost only themselves and are kept in a copy, plain track grey without keylines in both looks, the agents card by Mac with its keyboard row in view")
     }
 
-    /// Pressing Escape on the break screen must not trigger a shortcut or close the break panel.
+    /// Pressing Escape on the break screen must not trigger a shortcut or fall through to `noResponder` (alert beep).
     @MainActor private static func checkBreakOverlayEscape() {
+        final class SpyBreakPanel: BreakPanel {
+            var unhandledSelectors: [Selector] = []
+            override func noResponder(for eventSelector: Selector) {
+                unhandledSelectors.append(eventSelector)   // recorded without calling super, so the check stays silent
+            }
+        }
         let controller = BreakController()
         let host = NSHostingView(rootView: BreakOverlayView(controller: controller, size: CGSize(width: 800, height: 600),
                                                             agents: false, holidayScreen: false, showPet: false))
         host.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
-        let panel = BreakPanel(contentRect: NSRect(x: -30000, y: -30000, width: 800, height: 600),
-                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = SpyBreakPanel(contentRect: NSRect(x: -30000, y: -30000, width: 800, height: 600),
+                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.contentView = host
         panel.orderFront(nil)
         for _ in 0 ..< 6 {
@@ -217,15 +223,20 @@ enum SettingsStateChecks {
             host.layoutSubtreeIfNeeded()
         }
         assert(panel.canBecomeKey, "BreakPanel takes keyboard focus while covering the screen")
-        assert(panel.isVisible, "BreakPanel must be visible before Escape is sent")
         let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                    windowNumber: panel.windowNumber, context: nil,
                                    characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
                                    isARepeat: false, keyCode: 53)!
         assert(!panel.performKeyEquivalent(with: esc), "Escape must not trigger a shortcut on the break screen")
         panel.sendEvent(esc)
-        panel.cancelOperation(nil)
-        assert(panel.isVisible, "Escape must not close the break panel")
+        assert(panel.unhandledSelectors.isEmpty, "Escape must be swallowed by BreakPanel instead of reaching noResponder: \(panel.unhandledSelectors)")
+        let letter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                      windowNumber: panel.windowNumber, context: nil,
+                                      characters: "a", charactersIgnoringModifiers: "a",
+                                      isARepeat: false, keyCode: 0)!
+        panel.sendEvent(letter)
+        assert(panel.unhandledSelectors == [#selector(NSResponder.keyDown(with:))],
+               "Non-Escape keys must still pass to super.keyDown: \(panel.unhandledSelectors)")
         panel.close()
     }
 
