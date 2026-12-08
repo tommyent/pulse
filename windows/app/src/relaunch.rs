@@ -143,6 +143,17 @@ mod tests {
     }
 
     #[test]
+    fn the_hook_keeps_the_message_and_the_place_of_a_panic_on_its_thread() {
+        keep_panic_message();
+        let line = line!() + 1;
+        let caught = std::panic::catch_unwind(|| panic!("graphics went {}", "away"));
+        assert!(caught.is_err());
+        let kept = PANIC.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_default();
+        let place = format!("{}:{line}:", file!());
+        assert!(kept.starts_with(&place) && kept.ends_with(": graphics went away"), "{kept}");
+    }
+
+    #[test]
     fn the_note_holds_the_time_the_version_the_attempt_and_the_panic() {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         assert_eq!(
