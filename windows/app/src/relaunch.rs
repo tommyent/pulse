@@ -37,12 +37,13 @@ pub fn wait(attempt: u32) -> Duration {
 }
 
 /// The relaunch to start now that the app has stopped after `alive`, or `None` to stay closed. A quit never starts
-/// one. An app that could not start gets one only when it was a relaunch itself: the device may still be away.
+/// one. An app that could not start gets one only when it was a relaunch itself: the device may still be away. It
+/// spends its try however long the failing took, or a start that fails slowly would be tried for ever.
 pub fn after(end: End, attempt: u32, alive: Duration) -> Option<u32> {
     let attempt = match end {
         End::Quit => return None,
         End::Failed if attempt == 0 => return None,
-        End::Failed | End::Panicked if alive >= SETTLED => 0,
+        End::Panicked if alive >= SETTLED => 0,
         End::Failed | End::Panicked => attempt,
     };
     (attempt < WAITS.len() as u32).then_some(attempt + 1)
@@ -121,6 +122,12 @@ mod tests {
         assert_eq!(after(End::Failed, 0, LONG), None);
         assert_eq!(after(End::Failed, 1, SHORT), Some(2));
         assert_eq!(after(End::Failed, 3, SHORT), None);
+    }
+
+    #[test]
+    fn a_start_that_fails_spends_its_try_however_long_it_took() {
+        assert_eq!([after(End::Failed, 3, LONG), after(End::Failed, 1, LONG)], [None, Some(2)]);
+        assert_eq!(after(End::Failed, 2, Duration::from_secs(60)), Some(3));
     }
 
     #[test]
