@@ -282,7 +282,7 @@ final class BreakController: ObservableObject {
         guard let event else {
             if previewsBackdrops && onScreen && !schedule.phase.isPaused {
                 let r = remaining(now)
-                let next = BreakBackdrop.preview(elapsed: r.total - r.left)
+                let next = settings.collection.preview(elapsed: r.total - r.left)
                 if backdrop != next { backdrop = next }
             }
             return publish()
@@ -470,11 +470,11 @@ final class BreakController: ObservableObject {
     }
 
     private func pickBackdrop() -> BreakBackdrop {
-        if previewsBackdrops { return .preview(elapsed: 0) }
+        if previewsBackdrops { return settings.collection.preview(elapsed: 0) }
         let defaults = UserDefaults.standard
         let last = defaults.string(forKey: "lastBreakBackdrop").flatMap(BreakBackdrop.init(rawValue:))
         var rng = SystemRandomNumberGenerator()
-        let chosen = defaults.simulatedBreakBackdrop ?? BreakBackdrop.pick(after: last, using: &rng)
+        let chosen = defaults.simulatedBreakBackdrop ?? settings.collection.pick(after: last, using: &rng)
         defaults.set(chosen.rawValue, forKey: "lastBreakBackdrop")
         return chosen
     }

@@ -22,14 +22,26 @@ enum BreakKind: String, Codable { case micro, long }
 
 enum BreakBackdrop: String, CaseIterable {
     case dusk, eclipse, ribbonCable, afterTheFerry, threeFolds, listeningRoom, nightHerbarium
+    case aurora, tidalPools, paperPeaks, planetarium, lanterns, kelpForest, stainedGlass
+}
 
-    static func pick(after last: Self?, using rng: inout some RandomNumberGenerator) -> Self {
-        allCases.filter { $0 != last }.randomElement(using: &rng)!
+enum BreakCollection: String, Codable, CaseIterable {
+    case v1 = "V1", v2 = "V2"
+
+    var backdrops: [BreakBackdrop] {
+        switch self {
+        case .v1: [.dusk, .eclipse, .ribbonCable, .afterTheFerry, .threeFolds, .listeningRoom, .nightHerbarium]
+        case .v2: [.aurora, .tidalPools, .paperPeaks, .planetarium, .lanterns, .kelpForest, .stainedGlass]
+        }
     }
 
-    static func preview(elapsed: TimeInterval) -> Self {
-        let backdrops = allCases
-        return backdrops[Int(max(0, elapsed) / 5) % backdrops.count]
+    func pick(after last: BreakBackdrop?, using rng: inout some RandomNumberGenerator) -> BreakBackdrop {
+        backdrops.filter { $0 != last }.randomElement(using: &rng)!
+    }
+
+    func preview(elapsed: TimeInterval) -> BreakBackdrop {
+        let scenes = backdrops
+        return scenes[Int(max(0, elapsed) / 5) % scenes.count]
     }
 }
 
@@ -45,6 +57,7 @@ struct BreakSettings: Codable, Equatable {
     var longEvery: TimeInterval = 60 * 60
     var longLength: TimeInterval = 5 * 60
     var color = BreakColor.standard.name   // a preset's name, or "#RRGGBB"
+    var collection = BreakCollection.v1
     var showAgents = true
     var partyMode = true  // hats, costumes and props on the agents
     var holidays = true   // a holiday's video behind the countdown, and its hats that week
@@ -73,6 +86,7 @@ struct BreakSettings: Codable, Equatable {
         longEvery = c.lenient(TimeInterval.self, forKey: .longEvery, in: decoder) ?? d.longEvery
         longLength = c.lenient(TimeInterval.self, forKey: .longLength, in: decoder) ?? d.longLength
         color = c.lenient(String.self, forKey: .color, in: decoder) ?? d.color
+        collection = c.lenient(BreakCollection.self, forKey: .collection, in: decoder) ?? d.collection
         showAgents = c.lenient(Bool.self, forKey: .showAgents, in: decoder) ?? d.showAgents
         partyMode = c.lenient(Bool.self, forKey: .partyMode, in: decoder) ?? d.partyMode
         holidays = c.lenient(Bool.self, forKey: .holidays, in: decoder) ?? d.holidays

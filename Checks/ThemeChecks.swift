@@ -11,6 +11,21 @@ enum ThemeChecks {
             return g.glass != true && (g.groove?.slab ?? g.surface).luminance > 0.18
         }.map(\.id)
         assert(light.isEmpty, "these themes' break screens are light under white words: \(light)")
+
+        // The countdown and ideas sit in the middle, even with a bright custom break colour.
+        for scene in BreakCollection.v2.backdrops {
+            let view = BreakBackdropView(backdrop: scene, colors: BreakColor.pair("#FFFFFF"), scale: 0.25,
+                                         glass: false, paused: true, remaining: { _ in (45, 60) })
+            let image = ImageRenderer(content: view.frame(width: 360, height: 225)).cgImage!
+            let pixels = NSBitmapImageRep(cgImage: image)
+            for y in stride(from: 44, through: 180, by: 4) {
+                for x in stride(from: 88, through: 272, by: 4) {
+                    let color = Color(pixels.colorAt(x: x, y: y)!).resolve(in: EnvironmentValues())
+                    let luma = 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
+                    assert(luma < 0.18, "Bright patch under break text on \(scene) at \(x), \(y)")
+                }
+            }
+        }
     }
 
     @MainActor static func run() {

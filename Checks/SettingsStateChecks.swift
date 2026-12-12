@@ -62,11 +62,13 @@ enum SettingsStateChecks {
         assert(reread.hiddenPools == ["antigravity.Claude and GPT"], "a switched-off pool stays off after a relaunch")
         // The finish and wallpapers survive a save. An unknown finish costs only itself.
         var levelled = AppState.Persisted()
+        levelled.breaks.collection = .v2
         levelled.glassLevel = .frosted; levelled.wallpaperLight = "light-1a2b3c4d.jpg"; levelled.wallpaperDark = "pulse"
         levelled.railFocusLight = CGPoint(x: 0.1, y: 0.4)
         levelled.railFocusDark = CGPoint(x: 0.8, y: 0.6)
         levelled.setRailCrop(WallpaperCrop(focus: levelled.railFocusDark!, zoom: 2, rotated: true), light: false)
         let levelledBack = try! JSONDecoder().decode(AppState.Persisted.self, from: JSONEncoder().encode(levelled))
+        assert(levelledBack.breaks.collection == .v2 && !levelledBack.breaks.enabled)
         assert(levelledBack.glassLevel == .frosted && levelledBack.wallpaperLight == "light-1a2b3c4d.jpg" && levelledBack.wallpaperDark == "pulse")
         let classicGlass = ThemeStore.shared.themes.first { $0.id == "classic-glass" }!
         let classicSolid = ThemeStore.shared.themes.first { $0.id == "classic-solid" }!

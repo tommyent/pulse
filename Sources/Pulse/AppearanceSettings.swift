@@ -149,6 +149,8 @@ struct AppearanceSettings: View {
                         Divider()
                         wallpaperRow(glass).padding(.vertical, 10)
                     }
+                    Divider()
+                    breakBackgrounds.padding(.vertical, 10)
                 }
                 .padding(.horizontal, 14)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
@@ -182,6 +184,32 @@ struct AppearanceSettings: View {
         .onChange(of: saved.themeChoice.mode) { editing = nil }
         .onChange(of: active) { editing = nil }
         .onChange(of: slot) { pictureError = nil; browsesThemes = false }
+    }
+
+    private var breakBackgrounds: some View {
+        let colors = BreakColor.pair(saved.breaks.color)
+        return VStack(spacing: 8) {
+            HStack {
+                Text("Break backgrounds")
+                Spacer()
+                Picker("Break backgrounds", selection: $saved.breaks.collection) {
+                    ForEach(BreakCollection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.menu).frame(width: 84)
+                .accessibilityLabel("Break backgrounds")
+            }
+            HStack(spacing: 5) {
+                ForEach(saved.breaks.collection.backdrops, id: \.self) { scene in
+                    GeometryReader { proxy in
+                        BreakBackdropView(backdrop: scene, colors: colors, scale: proxy.size.width / 1440,
+                                          glass: false, paused: true, remaining: { _ in (45, 60) })
+                    }
+                    .aspectRatio(1.6, contentMode: .fit)
+                    .background(.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
+            }
+        }
     }
 
     private func wallpaperRow(_ setting: GlassSetting) -> some View {

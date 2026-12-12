@@ -415,7 +415,7 @@ private extension BreakBackdropPlate {
             let bright = side > 0 ? mint : Color(rgb: 0x91DFFF)
             let tint = side > 0 ? blue : Color(rgb: 0xC17AFF)
             func hem(_ t: Double) -> (Double, Double) {
-                let x = -60 + t * 790 + 93 * sin(11 * t + side)
+                let x = -130 + t * 840 + 93 * sin(11 * t + side)
                 let y = (1 - t) * (350 + 68 * cos(12 * t) + 38 * side) + 48
                 return (x, y)
             }
@@ -423,7 +423,7 @@ private extension BreakBackdropPlate {
                 let t = Double(i) / 320
                 let (x, y) = hem(t), (u, v) = hem(t + 1.0 / 320)
                 let h = 225 + 80 * sin(t * 23) + 50 * random.unit()
-                let fade = min(1, max(0, (610 - x) / 260))
+                let fade = min(1, max(0, (385 - x) / 180))
                 let k = fade * (0.46 + 0.48 * random.unit())
                 let shaft = polygon([(x, y + 22), (u + 1, v + 22), (u + 46, v - h), (x + 45, y - h)])
                 sky.wash(shaft, [.clear, bright.opacity(0.76 * k), bright.opacity(0.28 * k),
@@ -594,7 +594,7 @@ private extension BreakBackdropPlate {
             dial.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(ink.light))
         }
 
-        var planet = g.placed(1254, 257, fit: fit)
+        var planet = g.placed(1275, 257, fit: fit, scale: 0.87)
         planet.rotate(by: .degrees(-27))
         planet.halo(at: .zero, x: 306, y: 306, colors: [violet.opacity(0.65), .clear])
         func rings(_ half: CGRect) {
@@ -726,7 +726,7 @@ private extension BreakBackdropPlate {
         stalk(1415, 891, -86, deep, Color(rgb: 0x72BF8A))
         stalk(56, 685, 141, deep, Color(rgb: 0x66B68D))
         stalk(6, 944, 41, near, deep)
-        stalk(265, 310, -49, near, jade)
+        stalk(216, 310, -49, near, jade)
         stalk(1217, 351, 13, near, jade)
         stalk(1398, 620, 16, near, deep)
 

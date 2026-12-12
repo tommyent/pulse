@@ -701,32 +701,39 @@ enum BreakChecks {
                 return seed
             }
         }
-        var rng = Seeded(), last: BreakBackdrop?, seen: Set<BreakBackdrop> = []
-        for _ in 0..<256 {
-            let next = BreakBackdrop.pick(after: last, using: &rng)
-            assert(next != last)
-            seen.insert(next)
-            last = next
+        let original: [BreakBackdrop] = [.dusk, .eclipse, .ribbonCable, .afterTheFerry, .threeFolds, .listeningRoom, .nightHerbarium]
+        let new: [BreakBackdrop] = [.aurora, .tidalPools, .paperPeaks, .planetarium, .lanterns, .kelpForest, .stainedGlass]
+        assert(Set(original + new) == Set(BreakBackdrop.allCases) && BreakBackdrop.allCases.count == 14)
+        var rng = Seeded(), last: BreakBackdrop?
+        for (collection, order) in [(BreakCollection.v1, original), (.v2, new)] {
+            var seen: Set<BreakBackdrop> = []
+            for _ in 0..<256 {
+                let next = collection.pick(after: last, using: &rng)
+                assert(next != last)
+                seen.insert(next)
+                last = next
+            }
+            assert(seen == Set(order))
+            assert(collection.preview(elapsed: -1) == order.first)
+            for (index, expected) in (order + order).enumerated() {
+                let start = Double(index * 5)
+                assert(collection.preview(elapsed: start) == expected)
+                assert(collection.preview(elapsed: start + 4.99) == expected)
+            }
         }
-        assert(seen.count == 7 && seen == Set(BreakBackdrop.allCases))
-
-        let order: [BreakBackdrop] = [.dusk, .eclipse, .ribbonCable, .afterTheFerry, .threeFolds, .listeningRoom, .nightHerbarium, .dusk, .eclipse]
-        for (index, expected) in order.enumerated() {
-            let start = Double(index * 5)
-            assert(BreakBackdrop.preview(elapsed: start) == expected)
-            assert(BreakBackdrop.preview(elapsed: start + 4.99) == expected)
-        }
-        assert(BreakBackdrop.preview(elapsed: -1) == .dusk)
     }
 
     static func settingsDecoding() {
         let empty = try! JSONDecoder().decode(BreakSettings.self, from: Data("{}".utf8))
-        assert(empty == BreakSettings())
+        assert(empty == BreakSettings() && empty.collection == .v1)
+        let future = try! JSONDecoder().decode(BreakSettings.self, from: Data(#"{"collection":"V3","color":"amber"}"#.utf8))
+        assert(future.collection == .v1 && future.color == "amber")
         // an older Pulse's level and interests are dropped
         let partial = try! JSONDecoder().decode(BreakSettings.self, from:
             Data(#"{"enabled":true,"ideaLevel":9,"ownIdeas":"Hum a tune","level":4,"interests":["tea"],"later":1}"#.utf8))
         assert(partial.enabled && partial.ideaLevel == 2 && partial.ownIdeas == "Hum a tune" && partial.microEvery == 1200)
         var s = BreakSettings(); s.color = "#3FB8AF"; s.ideaLevel = 1; s.ownIdeas = "Hum\nTea"; s.longEnabled = false; s.waitForCalls = false
+        s.collection = .v2
         assert(try! JSONDecoder().decode(BreakSettings.self, from: JSONEncoder().encode(s)) == s)
 
         // sounds: one as a break starts, another when it runs its full length; none for Snooze, skipping, Back to Work
