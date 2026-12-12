@@ -38,7 +38,7 @@ Click a picture to see it full size.
   </tr>
 </table>
 
-In **Settings → Appearance**, [preview the two sets of break backgrounds](docs/screenshots/break-backgrounds.png). With **Holiday surprises** on, a silent Christmas film plays on December 24 and 25. Escape leaves the break on screen. Click **Back to Work** to end it early.
+In **Settings → Appearance**, choose the original seven break backgrounds or [preview the seven new scenes in V2](docs/screenshots/break-backgrounds.png). With **Holiday surprises** on, a silent Christmas film plays on December 24 and 25. Escape leaves the break on screen. Click **Back to Work** to end it early.
 
 [All features →](docs/features.md)
 

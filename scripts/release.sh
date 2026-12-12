@@ -31,6 +31,12 @@ fi
 ./scripts/check.sh
 PULSE_RELEASE=1 ./package.sh --arch arm64 --only-use-versions-from-resolved-file
 BUNDLE=.build/Pulse.app
+check_access() {
+    local restricted
+    restricted="$(find "$1" \( -type d ! -perm -005 \) -o \( -type f ! -perm -004 \) -o \( -type f -perm -100 ! -perm -001 \))"
+    [[ -z "$restricted" ]] || fail "other accounts cannot access: $restricted"
+}
+check_access "$BUNDLE"
 PLIST="$BUNDLE/Contents/Info.plist"
 MINOS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
 SDK="$(xcrun --sdk macosx --show-sdk-version)"
@@ -59,6 +65,8 @@ NOTES="docs/releases/$VERSION.md"
 [[ "$("$SPARKLE_BIN/generate_keys" --account "$KEY_ACCOUNT" -p)" == "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$PLIST")" ]] \
     || fail "SUPublicEDKey in package.sh is not the public half of the Keychain's $KEY_ACCOUNT key"
 OUT="$(mktemp -d .build/release.XXXXXX)"
+# Keep the staging directory private but make new signatures and the DMG contents readable to all users.
+umask 022
 APP="$OUT/Pulse.app"
 ditto "$BUNDLE" "$APP"
 
@@ -111,6 +119,7 @@ gatekeeper --type execute "$APP"
 DMG="$OUT/Pulse-$VERSION.dmg"
 mkdir "$OUT/dmg"
 ditto "$APP" "$OUT/dmg/Pulse.app"
+check_access "$OUT/dmg/Pulse.app"
 ln -s /Applications "$OUT/dmg/Applications"
 hdiutil create -volname "Pulse $VERSION" -srcfolder "$OUT/dmg" -format UDZO -o "$DMG"
 codesign -s "$DEVELOPER_ID" --timestamp "$DMG"

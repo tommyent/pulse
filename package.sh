@@ -89,6 +89,9 @@ else
 fi
 # Sparkle with its symlinks and permissions; its XPC services are for sandboxed apps, so they stay out
 rsync -a --exclude XPCServices "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/"
+# A private build umask also applies to copied resources. Other accounts need to open the installed app.
+umask 022
+chmod -R a+rX,go-w "$APP"
 codesign -f -s "$SIGN_IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework"   # resealed without them
 
 ./scripts/stamp-sdk.sh "$APP/Contents/MacOS/$EXEC_NAME"
