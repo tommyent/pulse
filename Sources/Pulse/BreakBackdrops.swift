@@ -157,6 +157,9 @@ private struct BreakBackdropPlate: View, Equatable {
         Canvas { context, size in
             var g = context
             let sx = size.width / 1440, sy = size.height / 900
+            guard sx > 0, sy > 0 else { return }
+            // Let landscapes fill the screen, but keep individual objects in proportion.
+            let fit = CGSize(width: min(1, sy / sx), height: min(1, sx / sy))
             g.scaleBy(x: sx, y: sy)
             let screen = Path(CGRect(x: 0, y: 0, width: 1440, height: 900))
             g.fill(screen, with: .linearGradient(base, startPoint: .zero,
@@ -175,7 +178,14 @@ private struct BreakBackdropPlate: View, Equatable {
                 corner.scaleBy(x: scale, y: scale)
                 if backdrop == .threeFolds { folds(corner, width: size.width / scale, height: size.height / scale) }
                 else { herbarium(corner, width: size.width / scale, height: size.height / scale) }
-            default: break
+            case .aurora: aurora(g)
+            case .tidalPools: tidalPools(g, fit: fit)
+            case .paperPeaks: paperPeaks(g, fit: fit)
+            case .planetarium: planetarium(g, fit: fit)
+            case .lanterns: lanterns(g, fit: fit)
+            case .kelpForest: kelpForest(g, fit: fit)
+            case .stainedGlass: stainedGlass(g, fit: fit)
+            case .dusk, .eclipse: break
             }
         }
         .overlay {
@@ -197,6 +207,13 @@ private struct BreakBackdropPlate: View, Equatable {
         case .listeningRoom: [(0, Color(rgb: 0x17171C)), (1, Color(rgb: 0x17171C))]
         case .nightHerbarium: [(0, ink.shade(0.25, on: 0x0E1014)), (0.38, ink.shade(0.14)),
                                (0.72, ink.shade(0.13)), (1, ink.shade(0.26))]
+        case .aurora: [(0, ink.shade(0.21, on: 0x09152C)), (0.5, Color(rgb: 0x060F23)), (1, Color(rgb: 0x10344A))]
+        case .tidalPools: [(0, Color(rgb: 0x144B55)), (0.5, ink.shade(0.08, on: 0x041722)), (1, Color(rgb: 0x095059))]
+        case .paperPeaks: [(0, Color(rgb: 0x693F51)), (0.48, ink.shade(0.12, on: 0x24192B)), (1, Color(rgb: 0x432A41))]
+        case .planetarium: [(0, ink.shade(0.23, on: 0x0A1033)), (0.46, Color(rgb: 0x09091D)), (1, Color(rgb: 0x27173D))]
+        case .lanterns: [(0, Color(rgb: 0x41152B)), (0.48, ink.shade(0.07, on: 0x180E1C)), (1, Color(rgb: 0x300E21))]
+        case .kelpForest: [(0, Color(rgb: 0x0C525B)), (0.51, ink.shade(0.06, on: 0x031B23)), (1, Color(rgb: 0x032029))]
+        case .stainedGlass: [(0, Color(rgb: 0x25173D)), (0.5, ink.shade(0.09, on: 0x0B0D1C)), (1, Color(rgb: 0x11284A))]
         }
         return Gradient(stops: stops.map { .init(color: $0.1.opacity(glass ? 0.76 : 1), location: $0.0) })
     }
@@ -368,6 +385,430 @@ private struct BreakBackdropPlate: View, Equatable {
     }
 }
 
+// MARK: - V2
+
+private extension BreakBackdropPlate {
+    func stars(_ g: GraphicsContext, count: Int) {
+        var random = BackdropRandom(seed: 213)
+        for brightness in [0.18, 0.38, 0.75] {
+            var dust = Path()
+            for _ in 0..<count {
+                let x = random.unit() * 1440, y = random.unit() * 900
+                if x > 325 && x < 1115 && y > 100 && y < 805 { continue }
+                let r = 0.25 + random.unit() * brightness
+                dust.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+            }
+            g.fill(dust, with: .color(.white.opacity(brightness)))
+        }
+    }
+
+    func aurora(_ g: GraphicsContext) {
+        let mint = Color(rgb: 0x79FFD7), blue = Color(rgb: 0x5285FF)
+        g.halo(at: CGPoint(x: 200, y: 236), x: 510, y: 430, colors: [mint.opacity(0.27), .clear])
+        g.halo(at: CGPoint(x: 1330, y: 275), x: 480, y: 500, colors: [ink.light.opacity(0.34), .clear])
+        stars(g, count: 350)
+        var random = BackdropRandom(seed: 438)
+        // Fold the hem back on itself. Each shaft fades into the sky above its own point on the hem.
+        for side in [1.0, -1.0] {
+            var sky = g
+            if side < 0 { sky.translateBy(x: 1440, y: 0); sky.scaleBy(x: -1, y: 1) }
+            let bright = side > 0 ? mint : Color(rgb: 0x91DFFF)
+            let tint = side > 0 ? blue : Color(rgb: 0xC17AFF)
+            func hem(_ t: Double) -> (Double, Double) {
+                let x = -60 + t * 790 + 93 * sin(11 * t + side)
+                let y = (1 - t) * (350 + 68 * cos(12 * t) + 38 * side) + 48
+                return (x, y)
+            }
+            for i in 0..<320 {
+                let t = Double(i) / 320
+                let (x, y) = hem(t), (u, v) = hem(t + 1.0 / 320)
+                let h = 225 + 80 * sin(t * 23) + 50 * random.unit()
+                let fade = min(1, max(0, (610 - x) / 260))
+                let k = fade * (0.46 + 0.48 * random.unit())
+                let shaft = polygon([(x, y + 22), (u + 1, v + 22), (u + 46, v - h), (x + 45, y - h)])
+                sky.wash(shaft, [.clear, bright.opacity(0.76 * k), bright.opacity(0.28 * k),
+                                 tint.opacity(0.43 * k), .clear], from: (x, y + 22), to: (x, y - h))
+            }
+        }
+        g.halo(at: CGPoint(x: 640, y: 876), x: 1100, y: 260, colors: [blue.opacity(0.36), .clear])
+        for layer in 0...2 {
+            var ridge = Path()
+            ridge.move(to: CGPoint(x: 0, y: 900))
+            for x in stride(from: 0.0, through: 1440, by: 6) {
+                let edge = pow(abs(x / 720 - 1), 3)
+                let y = 820 + Double(layer) * 32 - edge * (151 + 40 * cos(x / 88 + Double(layer)))
+                let top = y + 12 * sin(x / 49 + Double(layer)) + 9 * random.unit()
+                ridge.addLine(to: CGPoint(x: x, y: top))
+                if layer == 2 {
+                    let h = (12 + 88 * edge) * random.unit()
+                    ridge.addLine(to: CGPoint(x: x + 3, y: top - h))
+                    ridge.addLine(to: CGPoint(x: x + 6, y: top))
+                }
+            }
+            ridge.addLine(to: CGPoint(x: 1440, y: 900))
+            g.fill(ridge, with: .color(ink.shade(0.18 - 0.09 * Double(layer), on: 0x030912)))
+        }
+    }
+
+    func tidalPools(_ g: GraphicsContext, fit: CGSize) {
+        let foam = Color(rgb: 0xA1FFE4), turquoise = Color(rgb: 0x1BB8AF)
+        var random = BackdropRandom(seed: 762)
+        func pool(_ x: Double, _ y: Double, _ rx: Double, _ ry: Double, phase: Double) {
+            func point(_ angle: Double, _ scale: Double) -> CGPoint {
+                let swell = 1 + 0.11 * cos(3 * angle + phase)
+                let r = scale * (swell + 0.055 * sin(7 * angle) + 0.026 * sin(13 * angle + phase))
+                return CGPoint(x: x + rx * r * cos(angle), y: y + ry * r * sin(angle))
+            }
+            let stone = ink.shade(0.19, on: 0x27313E)
+            let strata = [stone, Color(rgb: 0x101924), turquoise, Color(rgb: 0x127782), Color(rgb: 0x083340)]
+            for (i, scale) in [1.18, 1.07, 1.0, 0.96, 0.81, 0.69, 0.58, 0.51, 0.35].enumerated() {
+                var rim = Path()
+                rim.addLines((0...180).map { point(Double($0) * .pi / 90, scale) })
+                rim.closeSubpath()
+                if i < strata.count {
+                    g.wash(rim, [strata[i], ink.shade(0.08, on: 0x04151F)], from: (x, y - ry), to: (x, y + ry))
+                }
+                g.stroke(rim, with: .color(foam.opacity(i == 2 ? 0.77 : 0.19)), lineWidth: i == 2 ? 2 : 0.8)
+            }
+            var spray = Path()
+            for _ in 0..<240 {
+                let p = point(random.unit() * 2 * .pi, 1 - pow(random.unit(), 3) * 0.16)
+                let d = random.unit() * 3.6
+                spray.addEllipse(in: CGRect(x: p.x, y: p.y, width: d, height: d))
+            }
+            g.fill(spray, with: .color(foam.opacity(0.61)))
+        }
+        pool(64, 49, 331, 150, phase: 2)
+        pool(1419, 639, 225, 300, phase: 5)
+        pool(122, 708, 165, 248, phase: 4)
+        pool(1309, 96, 165, 180, phase: 1)
+        pool(-35, 359, 157, 121, phase: 3)
+        pool(1115, 918, 171, 105, phase: 0)
+
+        func starfish(_ x: Double, _ y: Double, _ scale: Double) {
+            var local = g.placed(x, y, fit: fit, scale: scale)
+            local.rotate(by: .radians(scale))
+            let coral = Color(rgb: 0xFF906D)
+            var star = Path(), beads = Path()
+            for i in 0..<5 {
+                let a = Double(i) * .pi * 0.4
+                let start = polar(a - .pi / 5, 33, .zero), tip = polar(a + 0.12, 85 + random.unit() * 18, .zero)
+                if i == 0 { star.move(to: start) }
+                star.addQuadCurve(to: tip, control: polar(a - 0.10, 99, .zero))
+                star.addQuadCurve(to: polar(a + .pi / 5, 33, .zero), control: polar(a + 0.29, 87, .zero))
+                for j in 1...9 {
+                    let p = polar(a + 0.012 * Double(j), 9 * Double(j), .zero)
+                    let r = 3 - 0.22 * Double(j)
+                    beads.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
+                }
+            }
+            star.closeSubpath()
+            local.stroke(star, with: .color(.black.opacity(0.3)), lineWidth: 8)
+            local.wash(star, [Color(rgb: 0xFFD392), coral, Color(rgb: 0xA93651)], from: (-40, -70), to: (55, 79))
+            local.fill(beads, with: .color(.white.opacity(0.69)))
+        }
+        starfish(147, 635, 0.95)
+        starfish(1302, 164, 0.65)
+        starfish(1356, 726, 0.44)
+    }
+
+    func paperPeaks(_ g: GraphicsContext, fit: CGSize) {
+        let apricot = Color(rgb: 0xFFC087), rust = Color(rgb: 0xC85D59)
+        let sun = g.placed(211, 257, fit: fit)
+        sun.halo(at: .zero, x: 355, y: 355, colors: [rust.opacity(0.79), rust.opacity(0.32), .clear])
+        let disc = Path(ellipseIn: CGRect(x: -113, y: -113, width: 226, height: 226))
+        sun.wash(disc, [Color(rgb: 0xFFF0BA), apricot, rust], from: (0, -113), to: (0, 97))
+        let clouds: [(Double, Double, Double)] = [(-188, 4, 165), (18, 31, 171), (-145, 56, 226)]
+        for (x, y, width) in clouds {
+            sun.fill(polygon([(x, y), (x + width * 0.6, y - 8), (x + width, y), (x + 32, y + 3)]),
+                     with: .color(Color(rgb: 0xAB5053).opacity(0.59)))
+        }
+        let bird = polygon([(-21, -7), (-6, -5), (0, 0), (7, -8), (22, -12), (8, -5), (0, 5), (-8, -2)])
+        let flock: [(Double, Double, Double)] = [(43, -48, 1), (18, -63, 0.66), (72, -67, 0.48)]
+        for (x, y, s) in flock {
+            sun.placed(x, y, scale: s).fill(bird, with: .color(ink.shade(0.13)))
+        }
+
+        let plum = ink.shade(0.19, on: 0x281729), shadow = Color(rgb: 0x130F20)
+        func peak(_ x: Double, _ y: Double, _ span: Double, _ lean: Double, _ light: Color, _ dark: Color) {
+            var paper = g
+            paper.translateBy(x: x, y: y)
+            paper.scaleBy(x: span, y: 901 - y)
+            paper.wash(polygon([(0, 0), (-1, 1), (1, 1)]), [dark, shadow], from: (0, 0), to: (0, 1))
+            paper.wash(polygon([(0, 0), (-1, 1), (lean, 1)]), [light, dark, shadow], from: (0, 0), to: (0, 0.96))
+            paper.fill(polygon([(0, 0), (lean, 1), (0.64, 1)]), with: .color(.black.opacity(0.21)))
+            paper.fill(polygon([(0, 0), (-0.24, 0.24), (-0.08, 0.12), (-0.09, 0.22),
+                                (0.02, 0.13), (0.07, 0.18), (0.06, 0.10), (0.2, 0.2)]),
+                       with: .color(apricot.opacity(0.43)))
+        }
+        peak(1170, 440, 384, 0.14, rust, plum)
+        peak(277, 485, 356, -0.15, rust, plum)
+        peak(1330, 234, 365, -0.14, apricot, plum)
+        peak(73, 306, 532, 0.22, rust, plum)
+        peak(1404, 418, 374, 0.17, rust, shadow)
+        peak(245, 616, 316, -0.18, plum, shadow)
+        peak(-27, 521, 401, 0.21, plum, shadow)
+        peak(1201, 677, 315, 0.22, plum, shadow)
+        g.halo(at: CGPoint(x: 720, y: 655), x: 650, y: 520, colors: [shadow, shadow.opacity(0.69), .clear])
+        g.fill(polygon([(0, 777), (284, 818), (494, 872), (803, 858), (1120, 841),
+                        (1440, 716), (1440, 900), (0, 900)]), with: .color(shadow))
+    }
+
+    func planetarium(_ g: GraphicsContext, fit: CGSize) {
+        let gold = Color(rgb: 0xFFDFA0), violet = Color(rgb: 0xA18AFF)
+        g.halo(at: CGPoint(x: 88, y: 647), x: 475, y: 576, colors: [ink.glow.opacity(0.51), .clear])
+        stars(g, count: 620)
+        func constellation(_ points: [CGPoint]) {
+            var line = Path()
+            line.addLines(points)
+            g.stroke(line, with: .color(gold.opacity(0.39)), lineWidth: 1)
+            for p in points {
+                let star = g.placed(p.x, p.y, fit: fit)
+                star.halo(at: .zero, x: 17, y: 17, colors: [gold.opacity(0.59), .clear])
+                star.fill(polygon([(0, -9), (1.6, -1.6), (7, 0), (1.6, 1.6), (0, 9), (-1.6, 1.6),
+                                   (-7, 0), (-1.6, -1.6)]), with: .color(gold))
+            }
+        }
+        constellation([CGPoint(x: 65, y: 153), CGPoint(x: 158, y: 116), CGPoint(x: 173, y: 206),
+                       CGPoint(x: 259, y: 171), CGPoint(x: 284, y: 248)])
+        constellation([CGPoint(x: 1150, y: 681), CGPoint(x: 1208, y: 607), CGPoint(x: 1314, y: 572),
+                       CGPoint(x: 1284, y: 692), CGPoint(x: 1208, y: 607)])
+        let dial = g.placed(119, 654, fit: fit)
+        for r in [104.0, 182, 190, 211, 270] {
+            dial.stroke(Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)),
+                        with: .color(gold.opacity(r == 270 ? 0.17 : 0.42)), lineWidth: 1)
+        }
+        var ticks = Path()
+        for i in 0..<120 {
+            let a = Double(i) * .pi / 60
+            ticks.move(to: polar(a, i % 5 == 0 ? 190 : 203, .zero))
+            ticks.addLine(to: polar(a, 211, .zero))
+        }
+        dial.stroke(ticks, with: .color(gold.opacity(0.69)), lineWidth: 1.3)
+        dial.halo(at: .zero, x: 126, y: 126, colors: [gold.opacity(0.57), .clear])
+        dial.fill(Path(ellipseIn: CGRect(x: -58, y: -58, width: 116, height: 116)), with: .color(gold))
+        dial.fill(Path(ellipseIn: CGRect(x: -37, y: -69, width: 116, height: 116)), with: .color(Color(rgb: 0x201B42)))
+        let satellites: [(Double, Double)] = [(104, 0.4), (182, 1.8), (270, 0.62)]
+        for (r, angle) in satellites {
+            let p = polar(angle, r, .zero)
+            dial.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(ink.light))
+        }
+
+        var planet = g.placed(1254, 257, fit: fit)
+        planet.rotate(by: .degrees(-27))
+        planet.halo(at: .zero, x: 306, y: 306, colors: [violet.opacity(0.65), .clear])
+        func rings(_ half: CGRect) {
+            var layer = planet
+            layer.clip(to: Path(half))
+            let bands: [(Double, Double)] = [(151, 2), (167, 19), (182, 4), (194, 11), (210, 1.6), (229, 1)]
+            for (r, w) in bands {
+                let ring = Path(ellipseIn: CGRect(x: -r, y: -r * 0.24, width: 2 * r, height: r * 0.48))
+                layer.stroke(ring, with: .color(gold.opacity(r == 167 ? 0.45 : 0.79)), lineWidth: w)
+            }
+        }
+        rings(CGRect(x: -240, y: -70, width: 480, height: 70))
+        let orb = Path(ellipseIn: CGRect(x: -116, y: -116, width: 232, height: 232))
+        planet.wash(orb, [gold, Color(rgb: 0xED997D), violet, ink.glow], from: (0, -116), to: (0, 116))
+        var clouds = planet
+        clouds.clip(to: orb)
+        var random = BackdropRandom(seed: 902)
+        for _ in 0..<35 {
+            let y = random.unit() * 232 - 116
+            let band = Path { path in
+                path.move(to: CGPoint(x: -120, y: y))
+                path.addQuadCurve(to: CGPoint(x: 120, y: y), control: CGPoint(x: 0, y: y + 50))
+            }
+            clouds.stroke(band, with: .color(gold.opacity(0.21)), lineWidth: 1 + random.unit() * 6)
+        }
+        planet.fill(orb, with: .radialGradient(Gradient(colors: [.clear, .clear, Color(rgb: 0x120E33).opacity(0.97)]),
+                                               center: CGPoint(x: -79, y: -52), startRadius: 0, endRadius: 188))
+        rings(CGRect(x: -240, y: 0, width: 480, height: 70))
+    }
+
+    func lanterns(_ g: GraphicsContext, fit: CGSize) {
+        let gold = Color(rgb: 0xFFCB77), red = Color(rgb: 0xE73A29), lacquer = Color(rgb: 0x460E26)
+        var random = BackdropRandom(seed: 527)
+        for _ in 0..<95 {
+            let inset = random.unit() * 349, y = random.unit() * 920
+            let x = random.unit() < 0.5 ? inset : 1440 - inset
+            let r = 1 + pow(random.unit(), 5) * 20
+            let spark = g.placed(x, y, fit: fit)
+            spark.halo(at: .zero, x: r * 3, y: r * 3, colors: [red.opacity(0.39), .clear])
+            spark.fill(Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)),
+                       with: .color(gold.opacity(r > 4 ? 0.12 : 0.64)))
+        }
+        func lantern(_ x: Double, _ y: Double, _ scale: Double, _ angle: Double) {
+            let thread = Path(CGRect(x: x - scale, y: 0, width: 2 * scale, height: y))
+            g.fill(thread, with: .color(gold.opacity(0.53)))
+            var lamp = g.placed(x, y, fit: fit, scale: scale)
+            lamp.halo(at: .zero, x: 215, y: 262, colors: [red.opacity(0.93), red.opacity(0.25), .clear])
+            lamp.rotate(by: .degrees(angle))
+            let silk = Path(ellipseIn: CGRect(x: -83, y: -98, width: 166, height: 196))
+            lamp.fill(silk, with: .radialGradient(Gradient(colors: [Color(rgb: 0xFFF5B8), gold, red, lacquer]),
+                                                  center: CGPoint(x: -6, y: 17), startRadius: 0, endRadius: 111))
+            var ribs = lamp
+            ribs.clip(to: silk)
+            for i in -6...6 {
+                let y = Double(i) * 14
+                let rib = Path { path in
+                    path.move(to: CGPoint(x: -85, y: y))
+                    path.addQuadCurve(to: CGPoint(x: 85, y: y), control: CGPoint(x: 0, y: y * 1.17 + 6))
+                }
+                ribs.stroke(rib, with: .color(lacquer.opacity(0.43)), lineWidth: 2)
+            }
+            for side in [-1.0, 1.0] {
+                let cap = Path(roundedRect: CGRect(x: -43, y: 91 * side - 8, width: 86, height: 16), cornerRadius: 4)
+                lamp.wash(cap, [lacquer, Color(rgb: 0x933127), lacquer], from: (-42, 0), to: (42, 0))
+                lamp.stroke(cap, with: .color(gold.opacity(0.87)), lineWidth: 1.7)
+            }
+            lamp.fill(Path(CGRect(x: -1, y: 99, width: 2, height: 31)), with: .color(gold))
+            lamp.fill(polygon([(0, 104), (10, 115), (0, 126), (-10, 115)]), with: .color(gold))
+            for i in -5...5 {
+                let x = Double(i)
+                let fringe = Path { path in
+                    path.move(to: CGPoint(x: x, y: 130))
+                    path.addQuadCurve(to: CGPoint(x: x * 2.8 + 10, y: 201 + random.unit() * 8),
+                                      control: CGPoint(x: 2 * x - 6, y: 177))
+                }
+                lamp.stroke(fringe, with: .color(i % 3 == 0 ? gold : red), lineWidth: 2)
+            }
+        }
+        lantern(300, 155, 0.43, 4)
+        lantern(1147, 248, 0.46, -3)
+        lantern(232, 502, 0.88, 5)
+        lantern(83, 224, 1.32, -4)
+        lantern(1405, 133, 0.93, -6)
+        lantern(1269, 422, 1.42, 4)
+    }
+
+    func kelpForest(_ g: GraphicsContext, fit: CGSize) {
+        let light = Color(rgb: 0x93FFE6), jade = Color(rgb: 0x188678)
+        g.halo(at: CGPoint(x: 1180, y: -50), x: 713, y: 565, colors: [jade.opacity(0.88), .clear])
+        var random = BackdropRandom(seed: 88)
+        for _ in 0..<20 {
+            let x = 918 + 580 * random.unit(), w = 3 + 51 * random.unit()
+            let shaft = polygon([(x, 0), (x + w, 0), (x - 250 + w * 2, 660), (x - 250, 660)])
+            g.wash(shaft, [light.opacity(random.unit() * 0.15), .clear], from: (x, 0), to: (x - 250, 540))
+        }
+        for _ in 0..<120 {
+            let x = random.unit() * 1440, y = pow(random.unit(), 2) * 65
+            g.halo(at: CGPoint(x: x, y: y), x: 12 + random.unit() * 89, y: 1 + random.unit() * 4,
+                   colors: [light.opacity(0.28), .clear])
+        }
+        func stalk(_ x: Double, _ height: Double, _ reach: Double, _ color: Color, _ tip: Color) {
+            let phase = random.unit() * 6
+            func stem(_ t: Double) -> CGPoint {
+                CGPoint(x: x + reach * t + 32 * sin(10 * t + phase), y: 921 - height * t)
+            }
+            var spine = Path()
+            spine.addLines((0...80).map { stem(Double($0) / 80) })
+            g.stroke(spine, with: .color(color), lineWidth: 5)
+            let n = Int(height / 36)
+            for i in 0..<n {
+                let t = Double(i) / Double(n), root = stem(t)
+                let side = i % 2 == 0 ? 1.0 : -1.0
+                var leaf = g
+                leaf.translateBy(x: root.x, y: root.y)
+                leaf.scaleBy(x: side * (0.56 + 0.56 * random.unit()), y: 0.62 + 0.55 * random.unit())
+                let blade = Path { path in
+                    path.move(to: .zero)
+                    path.addCurve(to: CGPoint(x: 84, y: -130), control1: CGPoint(x: 57, y: -27),
+                                  control2: CGPoint(x: 24, y: -97))
+                    path.addCurve(to: .zero, control1: CGPoint(x: 57, y: -87), control2: CGPoint(x: 98, y: -48))
+                }
+                leaf.wash(blade, [color, tip], from: (0, 0), to: (84, -130))
+                leaf.fill(Path(ellipseIn: CGRect(x: -1, y: -16, width: 10, height: 17)), with: .color(tip))
+            }
+        }
+        let deep = Color(rgb: 0x03242B), near = Color(rgb: 0x041619)
+        stalk(1274, 670, 7, deep, jade.opacity(0.63))
+        stalk(154, 792, -48, deep, jade.opacity(0.52))
+        stalk(1415, 891, -86, deep, Color(rgb: 0x72BF8A))
+        stalk(56, 685, 141, deep, Color(rgb: 0x66B68D))
+        stalk(6, 944, 41, near, deep)
+        stalk(265, 310, -49, near, jade)
+        stalk(1217, 351, 13, near, jade)
+        stalk(1398, 620, 16, near, deep)
+
+        for _ in 0..<65 {
+            let x = 26 + 261 * random.unit(), y = 900 * random.unit()
+            let bubble = g.placed(random.unit() > 0.5 ? x : 1440 - x, y, fit: fit)
+            let r = 1 + 6 * pow(random.unit(), 4)
+            bubble.stroke(Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)),
+                          with: .color(light.opacity(0.45)), lineWidth: 0.85)
+            bubble.fill(Path(ellipseIn: CGRect(x: -r * 0.61, y: -r * 0.65, width: r * 0.52, height: r * 0.43)),
+                        with: .color(.white.opacity(0.74)))
+        }
+        let school: [(Double, Double, Double)] = [(1029, 97, 0.65), (1111, 127, 1), (1135, 81, 0.71), (1197, 156, 0.52),
+                                                  (1247, 109, 0.57), (1187, 207, 0.79), (1258, 193, 0.44)]
+        for (x, y, s) in school {
+            var fish = g.placed(x, y, fit: fit, scale: s)
+            fish.rotate(by: .degrees(13))
+            let body = Path { path in
+                path.move(to: CGPoint(x: -36, y: 0))
+                path.addQuadCurve(to: CGPoint(x: 22, y: 0), control: CGPoint(x: -12, y: -27))
+                path.addQuadCurve(to: CGPoint(x: -36, y: 0), control: CGPoint(x: -10, y: 28))
+            }
+            fish.fill(polygon([(16, 0), (40, -14), (34, 0), (40, 14)]), with: .color(deep))
+            fish.wash(body, [deep, jade, light], from: (0, -7), to: (0, 14))
+            fish.fill(Path(ellipseIn: CGRect(x: -25, y: -4, width: 4, height: 4)), with: .color(light))
+        }
+    }
+
+    func stainedGlass(_ g: GraphicsContext, fit: CGSize) {
+        let lead = Color(rgb: 0x090D1B), brass = Color(rgb: 0xE9B870)
+        let panes = [Color(rgb: 0x137D98), Color(rgb: 0x5151BA), Color(rgb: 0xAD3B70), ink.shade(0.61, on: 0x71239B)]
+        let highlights = [Color(rgb: 0x79FFE4), Color(rgb: 0x96B7FF), Color(rgb: 0xFFAD67), ink.light]
+        func rose(_ x: Double, _ y: Double, _ scale: Double, _ offset: Int) {
+            var glass = g.placed(x, y, fit: fit, scale: scale)
+            glass.halo(at: .zero, x: 505, y: 505, colors: [panes[offset], .clear])
+            for r in [350.0, 334, 312] {
+                let rim = Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r))
+                glass.fill(rim, with: .color(r == 334 ? panes[offset] : lead))
+                glass.stroke(rim, with: .color(brass.opacity(0.78)), lineWidth: 2)
+            }
+            let petal = Path { path in
+                path.move(to: CGPoint(x: 0, y: -84))
+                path.addCurve(to: CGPoint(x: 0, y: -292), control1: CGPoint(x: -12, y: -154),
+                              control2: CGPoint(x: -82, y: -222))
+                path.addCurve(to: CGPoint(x: 0, y: -84), control1: CGPoint(x: 82, y: -222),
+                              control2: CGPoint(x: 12, y: -154))
+            }
+            let shard = polygon([(0, -73), (-18, -111), (0, -223), (18, -111)])
+            let wedge = polygon([(0, 0), (-61, -305), (61, -305)])
+            for i in 0..<16 {
+                let k = (i + offset) % 4, j = (k + 1) % 4
+                glass.wash(wedge, [lead, panes[j], lead], from: (0, -305), to: (0, -60))
+                glass.stroke(wedge, with: .color(lead), lineWidth: 5)
+                glass.wash(petal, [highlights[k], panes[k], lead], from: (-34, -288), to: (40, -139))
+                glass.stroke(petal, with: .color(lead), lineWidth: 8)
+                glass.stroke(petal, with: .color(brass.opacity(0.77)), lineWidth: 1.3)
+                glass.wash(shard, [brass, panes[k]], from: (0, -80), to: (0, -227))
+                glass.stroke(shard, with: .color(lead), lineWidth: 4)
+                glass.rotate(by: .degrees(22.5))
+            }
+            let jewel = Path(ellipseIn: CGRect(x: -13, y: -292, width: 26, height: 26))
+            glass.rotate(by: .degrees(11.25))
+            for i in 0..<16 {
+                let j = (i + offset + 1) % 4
+                glass.wash(jewel, [highlights[j], panes[j]], from: (-8, -290), to: (8, -268))
+                glass.stroke(jewel, with: .color(brass), lineWidth: 2)
+                glass.rotate(by: .degrees(22.5))
+            }
+            for r in [71.0, 56, 39] {
+                let center = Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r))
+                glass.wash(center, [highlights[offset], panes[offset], lead], from: (-r, -r), to: (r, r))
+                glass.stroke(center, with: .color(lead), lineWidth: 7)
+                glass.stroke(center, with: .color(brass), lineWidth: 1.6)
+            }
+        }
+        rose(-23, 849, 0.65, 1)
+        rose(1463, 51, 0.65, 2)
+        rose(-12, 281, 1, 0)
+        rose(1452, 619, 1, 3)
+    }
+}
+
 private struct BreakBackdropInk: Equatable {
     let glowRGB, bar: UInt32
 
@@ -419,6 +860,18 @@ private func polar(_ angle: Double, _ radius: Double, _ center: CGPoint) -> CGPo
 }
 
 private extension GraphicsContext {
+    func placed(_ x: Double, _ y: Double, fit: CGSize = CGSize(width: 1, height: 1), scale: Double = 1) -> GraphicsContext {
+        var local = self
+        local.translateBy(x: x, y: y)
+        local.scaleBy(x: fit.width * scale, y: fit.height * scale)
+        return local
+    }
+
+    func wash(_ shape: Path, _ colors: [Color], from a: (Double, Double), to b: (Double, Double)) {
+        fill(shape, with: .linearGradient(Gradient(colors: colors), startPoint: CGPoint(x: a.0, y: a.1),
+                                         endPoint: CGPoint(x: b.0, y: b.1)))
+    }
+
     func halo(at center: CGPoint, x: Double, y: Double, colors: [Color], clip: CGRect? = nil) {
         var g = self
         if let clip { g.clip(to: Path(clip)) }
