@@ -122,6 +122,12 @@ enum SettingsStateChecks {
         assert(Wallpaper.isFileName("dark-1a2b3c4d.jpeg") && !Wallpaper.isFileName("../state.json") && !Wallpaper.isFileName(".hidden.jpg"))
         assert(Bundle.pulseResources.url(forResource: "Resources/wallpapers/default-dark", withExtension: "jpg") != nil
                && Bundle.pulseResources.url(forResource: "Resources/wallpapers/default-light", withExtension: "jpg") != nil, "Pulse's own two pictures ship")
+        for holiday in BreakHoliday.all {
+            let base = "Resources/\(holiday.video)"
+            assert(Bundle.pulseResources.url(forResource: base, withExtension: "mp4") != nil, "Missing \(holiday.name) film")
+            let poster = Bundle.pulseResources.url(forResource: base + "-poster", withExtension: "jpg")
+            assert(poster.flatMap(NSImage.init(contentsOf:))?.isValid == true, "Missing or unreadable \(holiday.name) still")
+        }
 
         // Saving migrates Tint to Appearance, drops obsolete appearance keys, and preserves unrelated settings.
         let again = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as! [String: Any]

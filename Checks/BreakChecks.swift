@@ -400,6 +400,15 @@ enum BreakChecks {
         assert(BreakHoliday.on(day(2025, 11, 27), calendar: cal)?.name == "thanksgiving")
         assert(BreakHoliday.on(day(2026, 11, 19), calendar: cal) == nil && BreakHoliday.on(day(2026, 11, 27), calendar: cal) == nil)
         assert(BreakHoliday.on(day(2026, 3, 3), calendar: cal, simulated: "thanksgiving")?.name == "thanksgiving")
+        for year in [2026, 2027] {
+            let eve = cal.startOfDay(for: day(year, 12, 24))
+            let after = cal.startOfDay(for: day(year, 12, 26))
+            assert(BreakHoliday.on(eve.addingTimeInterval(-1), calendar: cal) == nil)
+            assert(BreakHoliday.on(eve, calendar: cal)?.video == "holiday-christmas")
+            assert(BreakHoliday.on(after.addingTimeInterval(-1), calendar: cal)?.video == "holiday-christmas")
+            assert(BreakHoliday.on(after, calendar: cal) == nil)
+        }
+        assert(BreakHoliday.on(day(2026, 3, 3), calendar: cal, simulated: "christmas")?.video == "holiday-christmas")
         assert(BreakHoliday.on(day(2026, 10, 31), calendar: cal, simulated: "nope") == nil)
         assert(BreakHoliday.start(duration: 25.8, left: 20) == 25.8 - 20 && BreakHoliday.start(duration: 25.8, left: 300) == 0)
         assert(BreakHoliday.start(duration: 25.8, left: 14.5) == 25.8 - 14.5)   // the video loaded late: still the ending

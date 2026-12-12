@@ -19,6 +19,7 @@ enum BreakHatChecks {
         assert(BreakHatWeek.on(day(2026, 12, 1)) == .december && BreakHatWeek.on(day(2026, 12, 31)) == .december)
         assert(BreakHatWeek.on(day(2027, 1, 1)) == nil)
         assert(BreakHatWeek.on(day(2026, 5, 5), simulated: "halloween") == .halloween)
+        assert(BreakHatWeek.on(day(2026, 5, 5), simulated: "christmas") == .december)
         assert(BreakHatWeek.on(day(2026, 5, 5), simulated: "nope") == nil)
 
         // sleepers and finished agents always look the part; everyone keeps their look for the break

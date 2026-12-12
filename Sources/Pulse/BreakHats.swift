@@ -58,13 +58,13 @@ struct BreakOutfit: Hashable {
 }
 
 /// The weeks the floor dresses up: Halloween's (October 25 to 31), Thanksgiving's (Monday to Sunday around the fourth
-/// Thursday of November) and all of December. Longer than the holiday films, which play on the day itself.
+/// Thursday of November) and all of December. The holiday films run on fewer days.
 enum BreakHatWeek: String, CaseIterable {
     case halloween, thanksgiving, december
 
     /// `simulated`: a holiday name for testing on any day, as `simulatedHoliday` gives it.
     static func on(_ date: Date, calendar: Calendar = Calendar(identifier: .gregorian), simulated: String? = nil) -> BreakHatWeek? {
-        if let simulated { return BreakHatWeek(rawValue: simulated) }
+        if let simulated { return simulated == "christmas" ? .december : BreakHatWeek(rawValue: simulated) }
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         guard let month = c.month, let day = c.day else { return nil }
         switch month {

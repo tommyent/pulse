@@ -125,6 +125,9 @@ struct BreakHoliday: Equatable {
         BreakHoliday(name: "thanksgiving", video: "holiday-thanksgiving", glow: 0xC8553D, bar: 0xE8B04A) {
             $0.month == 11 && $0.weekday == 5 && $0.weekdayOrdinal == 4
         },
+        BreakHoliday(name: "christmas", video: "holiday-christmas", glow: 0x526EA8, bar: 0xFFD68B) {
+            $0.month == 12 && ($0.day == 24 || $0.day == 25)
+        },
     ]
 
     /// The holiday on `date`, or the one named by `simulated` (for testing on any day).
