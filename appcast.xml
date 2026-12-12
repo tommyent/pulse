@@ -3,15 +3,15 @@
     <channel>
         <title>Pulse</title>
         <item>
-            <title>0.7.0</title>
-            <pubDate>Mon, 07 Dec 2026 15:59:46 -0500</pubDate>
+            <title>0.8.0</title>
+            <pubDate>Fri, 11 Dec 2026 22:38:33 -0500</pubDate>
             <link>https://tommyent.github.io/pulse/</link>
-            <sparkle:version>16</sparkle:version>
-            <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
+            <sparkle:version>17</sparkle:version>
+            <sparkle:shortVersionString>0.8.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <sparkle:releaseNotesLink>https://tommyent.github.io/pulse/notes/Pulse-0.7.0.md</sparkle:releaseNotesLink>
-            <enclosure url="https://github.com/tommyent/pulse/releases/download/v0.7.0/Pulse-0.7.0.dmg" length="17064481" type="application/octet-stream" sparkle:edSignature="wRGCWxvYdHceEJo1FrUpb64Jpw/Lbfuo2XWbEsooZ9jtdl219XyDhOHDd/13TKZcPStnsQV7Nqqkep3U8yTkBw=="/>
+            <sparkle:releaseNotesLink>https://tommyent.github.io/pulse/notes/Pulse-0.8.0.md</sparkle:releaseNotesLink>
+            <enclosure url="https://github.com/tommyent/pulse/releases/download/v0.8.0/Pulse-0.8.0.dmg" length="23614210" type="application/octet-stream" sparkle:edSignature="gkIb9ymLbRe2gtAixk0fRpxqjVj+mHBeOYTp0ODIUb62ToYp/WQg+rAR7lOQhG3TaFeRP+ig5o9OoFiDCTp1Ag=="/>
         </item>
     </channel>
 </rss>
