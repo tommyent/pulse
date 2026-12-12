@@ -190,7 +190,10 @@ struct AppearanceSettings: View {
         let colors = BreakColor.pair(saved.breaks.color)
         return VStack(spacing: 8) {
             HStack {
-                Text("Break backgrounds")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Break backgrounds")
+                    Text("Applies to light and dark looks.").font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Picker("Break backgrounds", selection: $saved.breaks.collection) {
                     ForEach(BreakCollection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
