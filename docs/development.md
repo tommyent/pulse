@@ -27,7 +27,7 @@ For UI work, you can run a separate preview copy beside your real Pulse without 
 
 `Pulse Preview` uses bundle ID `io.github.tommyent.pulse.preview`, executable name `Pulse Preview`, and its own folder (`~/Library/Application Support/Pulse Preview`). It starts fresh, like a new install, with its own settings (break reminders and battery alerts off, rail on the left edge); neither the app nor `./scripts/preview.sh` reads or writes `~/Library/Application Support/Pulse`. Its menu bar icon, app icon, rail caption, Settings title, and About panel are marked so it cannot be mistaken for Pulse.
 
-Switched off in Pulse Preview: live provider accounts, sign-ins, Keychain and CLI auth reads (uses built-in sample usage instead), Rex (uses stand-in agents instead), Sparkle update checks, Launch at login, global shortcuts, Pushover, and the Codex pet and live voice.
+Switched off in Pulse Preview: live provider accounts, sign-ins, Keychain and CLI auth reads (uses built-in sample usage instead), Rex (uses stand-in agents instead), Sparkle update checks, Launch at login, global shortcuts, Pushover, and the interactive rail pet and live voice. The break screen can still show the animated pet alongside the stand-in agents.
 
 ## Checks
 

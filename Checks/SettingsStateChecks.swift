@@ -28,8 +28,9 @@ enum SettingsStateChecks {
             return
         }
         if CommandLine.arguments.contains("--break-only") {
+            checkBreakPet()
             checkBreakOverlayEscape()
-            print("Break overlay Escape check passed")
+            print("Break pet and overlay Escape checks passed")
             return
         }
 
@@ -205,9 +206,18 @@ enum SettingsStateChecks {
         checkSkins()
         ThemeChecks.run()
         checkSettingsPanes()
+        checkBreakPet()
         checkBreakOverlayEscape()
         checkAgentsCard()
         print("Settings state checks passed: saved values preserved, Tint migrated, unreadable values cost only themselves and are kept in a copy, plain track grey without keylines in both looks, the agents card by Mac with its keyboard row in view")
+    }
+
+    @MainActor private static func checkBreakPet() {
+        let layer = BreakAgentsLayer(rex: RexAgents(flavor: .preview), size: CGSize(width: 1440, height: 900),
+                                     start: .now, petOnRight: true, still: true)
+        assert(layer.actors([]).map(\.kind) == [.pet], "Show agents includes the large pet even without Rex")
+        let cast = layer.actors([BreakAgent(id: "worker", app: .codex, blocked: false)])
+        assert(cast.map(\.kind) == [.pet, .codex] && cast[0].width > cast[1].width)
     }
 
     /// Pressing Escape on the break screen must not trigger a shortcut or fall through to `noResponder` (alert beep).
@@ -219,8 +229,7 @@ enum SettingsStateChecks {
             }
         }
         let controller = BreakController()
-        let host = NSHostingView(rootView: BreakOverlayView(controller: controller, size: CGSize(width: 800, height: 600),
-                                                            agents: false, holidayScreen: false, showPet: false))
+        let host = NSHostingView(rootView: BreakOverlayView(controller: controller, size: CGSize(width: 800, height: 600)))
         host.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         let panel = SpyBreakPanel(contentRect: NSRect(x: -30000, y: -30000, width: 800, height: 600),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

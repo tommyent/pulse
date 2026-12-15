@@ -152,7 +152,7 @@ To try it without Rex, run `defaults write io.github.tommyent.pulse simulatedAge
 
 Turn on **Settings → Breaks → Remind me to take breaks** for regular breaks from the screen: by default a 20-second micro break every 20 minutes and a 5-minute long break every hour, which takes the place of a micro break due within two minutes of it. Both are set there, and the long break can be turned off. Breaks keep to their times: each is due one interval after the previous one was due, however long that one took, so every 20 minutes means every 20 minutes. The menu bar menu shows when the next ones come.
 
-**Settings → Breaks → Show agents** puts the Codex pet on the break screen. Claude Code, Codex, Antigravity and Grok agents need [Rex](https://www.superlogical.com/rex), Superlogical's terminal in beta for Mac. Without Rex running, only the Codex pet walks out; when Pulse doesn't find Rex on this Mac, the switch says so and links to Rex's page.
+**Settings → Breaks → Show agents** puts the large Codex pet on the break screen even when the rail pet is hidden. Claude Code, Codex, Antigravity and Grok agents need [Rex](https://www.superlogical.com/rex), Superlogical's terminal in beta for Mac. Without Rex running, only the Codex pet walks out; when Pulse doesn't find Rex on this Mac, the switch says so and links to Rex's page.
 
 <p align="center">
   <img src="screenshots/break-screen.png" width="600" alt="The break screen in violet: Time to take a break, 0:15 left with a violet bar, the idea Mix two teas in a cup and name the blend aloud with Reroll and Surprise me, then Back to Work, Pause and Snooze 5 min; the Codex pet, a small Codex agent and two Claude crabs along the bottom, and Grok and Antigravity floating at the top">

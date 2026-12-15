@@ -449,7 +449,7 @@ final class BreakController: ObservableObject {
             panel.animationBehavior = .none
             panel.contentView = OverlayHostingView(rootView: BreakOverlayView(
                 controller: self, size: screen.frame.size,
-                agents: agents && screen == main, holidayScreen: screen == main, showPet: state.showsPet,
+                agents: agents && screen == main, holidayScreen: screen == main,
                 petOnRight: petOnRight).pulsePresentation(state))
             panel.setFrame(screen.frame, display: false)
             panel.orderFrontRegardless()

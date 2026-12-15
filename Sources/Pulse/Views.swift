@@ -1707,13 +1707,13 @@ struct SettingsView: View {
                 Section {
                     Toggle("Show the Codex pet", isOn: preview ? .constant(false) : state.showPetBinding)
                         .accessibilityLabel("Show the Codex pet")
-                        .help("Chat and live voice with Codex, separate from the Codex usage ring. Off hides the pet, ends a call, frees the shortcut and starts nothing new; work already running finishes, then Codex stops.")
+                        .help("Turning this off hides the rail pet, ends a call and frees the shortcut. No new work starts. Codex stops when current work finishes. The usage ring stays independent. Show agents in Breaks controls the break-screen pet.")
                         .disabled(preview)
                         .opacity(preview ? 0.45 : 1)
                     LabeledContent("Shortcut") { HotKeyRecorder(combo: state.voiceHotKeyBinding) }
                         .disabled(preview || !state.showsPet)
                         .opacity(preview || !state.showsPet ? 0.45 : 1)
-                    Text(preview ? "Codex pet, live voice and global shortcuts are off in Pulse Preview."
+                    Text(preview ? "The rail pet, live voice and global shortcuts are off in Pulse Preview."
                          : "Tap to start hands-free voice; tap again to pause or resume the microphone. Hold to talk; letting go pauses the microphone while replies keep playing. Double-tap to end the call; Escape also ends it and closes the card.")
                         .font(.caption).foregroundStyle(.pulseSecondary)
                     PetApprovalsResetRow()

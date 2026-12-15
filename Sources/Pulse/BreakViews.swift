@@ -122,7 +122,6 @@ struct BreakOverlayView: View {
     let size: CGSize
     var agents = false   // this screen shows the agents (the main one)
     var holidayScreen = false   // a holiday's video plays here (the main screen)
-    var showPet = true
     var petOnRight = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pulseSkin) private var skin
@@ -173,7 +172,7 @@ struct BreakOverlayView: View {
             }
             if agents {
                 BreakAgentsLayer(rex: controller.rex, size: size, start: controller.breakStarted,
-                                 showPet: showPet, petOnRight: petOnRight, still: reduceMotion, perches: perches,
+                                 petOnRight: petOnRight, still: reduceMotion, perches: perches,
                                  week: controller.settings.holidays
                                      ? BreakHatWeek.on(controller.breakStarted, simulated: UserDefaults.standard.simulatedHoliday) : nil,
                                  dressed: controller.settings.partyMode,
@@ -408,7 +407,6 @@ struct BreakAgentsLayer: View {
     @ObservedObject private var pet = CodexPetSession.shared
     let size: CGSize
     let start: Date
-    let showPet: Bool
     let petOnRight: Bool
     let still: Bool
     var perches: [BreakPerch] = []
@@ -428,7 +426,7 @@ struct BreakAgentsLayer: View {
 
     var body: some View {
         let (spots, shown, helpers, more) = cast()
-        let cast = actors(shown.walkers), first = showPet ? 1 : 0
+        let cast = actors(shown.walkers)
         let seed = UInt64(bitPattern: Int64(start.timeIntervalSinceReferenceDate * 1000))   // new tricks each break
         let outfits = shown.walkers.map {
             !dressed ? BreakOutfit() : BreakOutfit.pick(asleep: $0.idle && !$0.done, finished: $0.done, crowd: shown.walkers.count, week: week,
@@ -450,11 +448,11 @@ struct BreakAgentsLayer: View {
                                               width: size.width, perches: perches, seed: seed)
                 ZStack(alignment: .topLeading) {
                     ladders(cast, poses)
-                    if showPet { petView(t, poses[0], cast[0]) }
+                    petView(t, poses[0], cast[0])
                     ForEach(Array(shown.walkers.enumerated()), id: \.element.id) { i, agent in
-                        walkerView(agent, cast[first + i], poses[first + i], t: t, outfit: outfits[i]).zIndex(Self.stagger(i))
+                        walkerView(agent, cast[i + 1], poses[i + 1], t: t, outfit: outfits[i]).zIndex(Self.stagger(i))
                     }
-                    snores(cast, poses, first: first, t: t).zIndex(2)
+                    snores(cast, poses, t: t).zIndex(2)
                     ForEach(moving, id: \.element.id) { i, agent in floaterView(agent, at: spots[i], slot: i, t: t) }
                     ForEach(0..<helpers, id: \.self) { i in helperView(at: spots[shown.floaters.count + i], slot: shown.floaters.count + i, t: t) }
                 }
@@ -498,13 +496,10 @@ struct BreakAgentsLayer: View {
 
     /// The pet first, then Claude and Codex agents in their lanes on the side away from it. Idle and blocked agents
     /// stand still.
-    private func actors(_ walkers: [BreakAgent]) -> [TrickActor] {
-        var out: [TrickActor] = []
-        if showPet {
-            let w = 7 * unit
-            out.append(TrickActor(kind: .pet, home: (petOnRight ? 82 : 18) * u, span: -6 * u, width: w, height: w * 208 / 192,
-                                  footMargin: CodexPetSprite.footMargin(.idle), delay: 4.8, still: still))
-        }
+    func actors(_ walkers: [BreakAgent]) -> [TrickActor] {
+        let w = 7 * unit
+        var out = [TrickActor(kind: .pet, home: (petOnRight ? 82 : 18) * u, span: -6 * u, width: w, height: w * 208 / 192,
+                              footMargin: CodexPetSprite.footMargin(.idle), delay: 4.8, still: still)]
         for (lane, agent) in walkers.enumerated() {
             let codex = agent.app == .codex, w = (codex ? 5 : 5.6) * unit * Self.stagger(lane)
             out.append(TrickActor(kind: codex ? .codex : .crab, home: laneStart(lane, of: walkers.count) * u, span: 8 * u, width: w,
@@ -654,11 +649,11 @@ struct BreakAgentsLayer: View {
     }
 
     /// The sleepers' Zs, drifting up beside where a hat would go.
-    private func snores(_ cast: [TrickActor], _ poses: [TrickPose], first: Int, t: Double) -> some View {
+    private func snores(_ cast: [TrickActor], _ poses: [TrickPose], t: Double) -> some View {
         Canvas { context, _ in
             let clear = perches.map(\.rect)
             let z = context.resolve(Text("Z").font(.system(size: 20, weight: .heavy, design: .rounded)).foregroundStyle(Color(white: 0.86)))
-            for (i, (a, p)) in zip(cast, poses).enumerated() where i >= first {
+            for (i, (a, p)) in zip(cast, poses).enumerated().dropFirst() {
                 for s in BreakTricks.snores(a, p, index: i, t: t, clear: clear) {
                     var c = context
                     c.opacity = s.opacity
