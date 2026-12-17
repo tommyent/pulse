@@ -928,6 +928,7 @@ struct OverlayView: View {
     @ObservedObject private var battery = BatteryMonitor.shared
     @ObservedObject private var breaks = BreakController.shared
     @ObservedObject private var agents = AgentsMonitor.shared
+    @ObservedObject private var inbox = InboxMonitor.shared
     @ObservedObject private var themes = ThemeStore.shared
     @Environment(\.colorSchemeContrast) private var contrast   // for the tuck ticks' colours, read here above the presentation
     @Environment(\.openSettings) private var openSettings
@@ -939,6 +940,8 @@ struct OverlayView: View {
     private var expanded: Bool { !state.tuckedAway && (state.hoveringOverlay || state.cardVisible || state.petVisible) }
     /// The agents ring is on the rail: switched on, and Rex is on this Mac.
     private var showsAgents: Bool { state.persisted.agents.onRail(rexFound: agents.rexFound) }
+    /// The Plannotator Inbox ring is on the rail: switched on, and Plannotator is on this Mac.
+    private var showsInbox: Bool { state.persisted.showInbox == true && inbox.found }
     /// The agents pop-up beside the ring: someone needs you, and no card is open (one would list the same agents).
     private var popupShown: Bool { showsAgents && !agents.popup.isEmpty && !state.cardVisible && !state.petVisible }
     @State private var itemFrames: [String: CGRect] = [:]   // the pet and each ring, so a card's tail points at its own
@@ -1167,6 +1170,30 @@ struct OverlayView: View {
                 .accessibilityLabel("Agents")
                 .accessibilityValue(board.spoken + (agents.hold.map { $0.holdsAll ? "; the pop-up, sounds and alerts are waiting" : "; the sound is waiting" } ?? ""))
                 .accessibilityHint("Shows the agents open in Rex")
+            }
+            // the Plannotator Inbox: the threads waiting on you
+            if showsInbox {
+                let board = inbox.board
+                Button { inbox.open() } label: {
+                    InboxRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames["inbox"] = $0 }
+                // on the minimized rail: a tick while a thread waits on you, longer for each one, in the ring's colour
+                .overlay(alignment: tuckBand.alignment) {
+                    let tick = board?.tick ?? 0
+                    Capsule().fill(board?.tone == .stopped ? Color.red : board?.tone == .holding ? Color.orange : Color.gray)
+                        .frame(width: vertical ? 3 : tick, height: vertical ? tick : 3)
+                        .offset(tuckBand.offset)
+                        .opacity(state.tuckedAway && tick > 0 ? 1 : 0)
+                        .animation(state.tuckedAway ? .easeOut(duration: 0.16).delay(0.18) : .easeOut(duration: 0.1), value: state.tuckedAway)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityLabel("Plannotator Inbox")
+                .accessibilityValue(board?.spoken ?? "Can't read the Inbox")
+                .accessibilityHint("Opens the Plannotator Inbox")
             }
             ForEach(state.enabledAccounts) { id in
                 let shown = state.displayedSnapshot(for: id)
@@ -1597,6 +1624,7 @@ struct CopyPromptButton: View {
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var agents = AgentsMonitor.shared
+    @ObservedObject private var inbox = InboxMonitor.shared
     let preview: Bool
     // owned by macOS, not state.json, so a change in System Settings → Login Items shows here too
     @StateObject private var loginItem: LoginItemController
@@ -1621,6 +1649,7 @@ struct SettingsView: View {
         .onAppear {
             loginItem.refresh()
             agents.findRex()   // a Rex installed since launch
+            inbox.findInbox()  // and Plannotator
         }
     }
     /// A pane's content, as it was in its tab.
@@ -1728,6 +1757,8 @@ struct SettingsView: View {
                 AgentSettingsSection(settings: $state.persisted.agents, rexFound: preview ? true : agents.rexFound,
                                      shortcut: state.agentsHotKeyBinding, shortcutNote: preview ? nil : agents.shortcutNote,
                                      preview: preview)
+                InboxSettingsSection(on: Binding(get: { state.persisted.showInbox == true }, set: { state.persisted.showInbox = $0 }),
+                                     found: inbox.found, preview: preview)
             }
         case .breaks:
             form {

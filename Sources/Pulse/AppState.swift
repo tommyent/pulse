@@ -80,6 +80,7 @@ final class AppState: ObservableObject {
         }
 
         var agentSettings: AgentSettings?   // nil = defaults
+        var showInbox: Bool?   // nil = off: the Plannotator Inbox ring
         var agyHold: AgyPause.Hold?   // nil = none: Antigravity polling held back by a sign-out or failed runs
         var agents: AgentSettings {
             get { agentSettings ?? AgentSettings() }
@@ -131,6 +132,7 @@ final class AppState: ObservableObject {
             batterySettings = c.lenient(BatterySettings.self, forKey: .batterySettings, in: decoder)
             breakSettings = c.lenient(BreakSettings.self, forKey: .breakSettings, in: decoder)
             agentSettings = c.lenient(AgentSettings.self, forKey: .agentSettings, in: decoder)
+            showInbox = c.lenient(Bool.self, forKey: .showInbox, in: decoder)
             agyHold = c.lenient(AgyPause.Hold.self, forKey: .agyHold, in: decoder)
         }
 

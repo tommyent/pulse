@@ -33,6 +33,8 @@ swiftc Sources/PulseCore/Models.swift Sources/Pulse/Breaks.swift Sources/Pulse/B
 "$OUT/break"
 swiftc Sources/PulseCore/Models.swift Sources/Pulse/Breaks.swift Sources/Pulse/RexAgents.swift Sources/Pulse/Agents.swift Sources/Pulse/AgentContext.swift Sources/Pulse/MicrophoneWatch.swift Checks/AgentChecks.swift -o "$OUT/agents"
 "$OUT/agents"
+swiftc Sources/Pulse/Inbox.swift Checks/InboxChecks.swift -o "$OUT/inbox"
+"$OUT/inbox"
 swiftc Sources/Pulse/BreakHats.swift Sources/Pulse/BreakTricks.swift Sources/Pulse/CodexPetSprite.swift Checks/BreakHatChecks.swift -o "$OUT/hats"
 "$OUT/hats"
 SPARKLE="$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64"

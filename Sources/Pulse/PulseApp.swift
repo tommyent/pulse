@@ -75,6 +75,7 @@ struct PulseApp: App {
         batteryAlerts = BatteryAlerts(state: state)
         BreakController.shared.attach(state)
         AgentsMonitor.shared.attach(state)
+        InboxMonitor.shared.attach(state)
         Updates.shared.startIfAllowed()
         NSApplication.shared.setActivationPolicy(.accessory)   // no Dock icon
     }
