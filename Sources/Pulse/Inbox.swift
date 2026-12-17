@@ -21,7 +21,7 @@ struct InboxBoard: Equatable {
         /// What waits on you: the open question, else the thread's subject or name.
         let title: String
         let project: String?
-        /// The agent's latest message in it.
+        /// When its oldest open question was asked, else the agent's latest message in it.
         let since: Date?
         /// The linked Mac it's on; nil for this Mac's.
         let mac: String?
@@ -62,7 +62,9 @@ struct InboxBoard: Equatable {
                         ?? Self.text(row["thread_name"]) ?? "A thread"
                     threads.append(Thread(id: thread, tone: tone, title: title,
                                           project: Self.text((row["project"] as? [String: Any])?["name"]),
-                                          since: Self.date(row["last_agent_at"]), mac: (row["machine"] as? String).flatMap { macs[$0] }))
+                                          // how long it has waited: since its oldest open question, else the agent's last word
+                                          since: Self.date(row["waiting_since"]) ?? Self.date(row["last_agent_at"]),
+                                          mac: (row["machine"] as? String).flatMap { macs[$0] }))
                 }
             }
         }

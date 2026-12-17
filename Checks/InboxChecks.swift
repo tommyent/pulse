@@ -73,10 +73,10 @@ enum InboxChecks {
          "machines":[{"id":"ibx_here","name":"air","self":true},{"id":"ibx_mini","name":"Mac  mini"}],
          "sections":[
           {"id":"holding","threads":[{"thread_id":"h1","subject":"Beta","thread_name":"Beta release","machine":"ibx_mini",
-            "project":{"id":"p1","name":"meantime"},"last_agent_at":"2026-12-17T14:08:15.673Z",
+            "project":{"id":"p1","name":"meantime"},"waiting_since":"2026-12-17T14:08:15.673Z","last_agent_at":"2026-12-17T16:00:00Z",
             "questions":{"open":1,"prompt":"Which version\\nshould the beta be?","holds_up":["the beta"]}}]},
           {"id":"waiting","threads":[
-            {"thread_id":"w1","subject":"  ","thread_name":"Plan","machine":"ibx_here","last_agent_at":"2026-12-17T14:00:00Z",
+            {"thread_id":"w1","subject":"  ","thread_name":"Plan","machine":"ibx_here","waiting_since":null,"last_agent_at":"2026-12-17T14:00:00Z",
              "questions":{"open":1,"prompt":null}},
             {"thread_id":"w2","machine":"ibx_gone","project":{"name":""},"last_agent_at":"yesterday"},
             {"thread_id":"h1","subject":"listed twice"}]},
@@ -90,8 +90,9 @@ enum InboxChecks {
         assert(rows.threads.map(\.project) == ["meantime", nil, nil])
         assert(rows.threads.map(\.mac) == ["Mac mini", nil, nil], "linked Mac named, this Mac and an unknown one not")
         let asked = Date(timeIntervalSince1970: 1_797_516_495.673)   // 2026-12-17T14:08:15.673Z
+        // since the oldest open question, not the agent's later messages
         assert(abs((rows.threads[0].since ?? .distantPast).timeIntervalSince(asked)) < 0.001, "\(String(describing: rows.threads[0].since))")
-        assert(rows.threads[1].since == Date(timeIntervalSince1970: 1_797_516_000), "without fractional seconds too")
+        assert(rows.threads[1].since == Date(timeIntervalSince1970: 1_797_516_000), "no open question: the agent's last message, without fractional seconds too")
         assert(rows.threads[2].since == nil)
         assert(rows.threads[0].detail(now: asked.addingTimeInterval(4 * 60 + 59)) == "meantime · 4 min · on Mac mini")
         assert(rows.threads[2].detail(now: asked) == "")

@@ -311,10 +311,10 @@ struct InboxRing: View, Animatable {
 }
 
 /// The Inbox ring's card, in the usage cards' bubble: each thread waiting on you, in the Inbox's order, with what it
-/// asks, its project, how long since the agent wrote, and the linked Mac it's on. A click on a row shows that thread in
-/// the Inbox. Plain values, not the monitor, so it can be rendered on its own.
+/// asks, its project, how long it has waited, and the linked Mac it's on. A click on a row shows that thread in the
+/// Inbox. Plain values, not the monitor, so it can be rendered on its own.
 struct InboxCard: View {
-    private static let most = 8
+    private static let most = 8   // past this many rows the list scrolls
     let board: InboxBoard?
     let openThread: (String) -> Void
     let openInbox: () -> Void
@@ -335,8 +335,12 @@ struct InboxCard: View {
                 }
                 .foregroundStyle(Color.primary)
                 if let board, !board.threads.isEmpty {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(board.threads.prefix(Self.most)) { InboxThreadRow(thread: $0, now: context.date, open: openThread) }
+                    let rows = VStack(alignment: .leading, spacing: 1) {
+                        ForEach(board.threads) { InboxThreadRow(thread: $0, now: context.date, open: openThread) }
+                    }
+                    Group {
+                        // more than fit a small screen: they scroll, as the agents card's do
+                        if board.threads.count > Self.most { ScrollView { rows }.frame(height: 400) } else { rows }
                     }
                     .padding(.horizontal, -8)   // a row's highlight reaches past the text's edges
                 } else {
@@ -344,8 +348,7 @@ struct InboxCard: View {
                         .font(.caption).foregroundStyle(.pulseSecondary)
                 }
                 Button(action: openInbox) {
-                    let more = (board?.threads.count ?? 0) - Self.most
-                    Text(more > 0 ? "Open the Inbox for \(more) more" : "Open the Inbox")
+                    Text("Open the Inbox")
                         .font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                         .contentShape(Rectangle())
                 }
@@ -412,7 +415,7 @@ struct InboxSettingsSection: View {
             } label: {
                 Text("Show the Plannotator Inbox on the rail")
                 Text(preview ? "Preview shows sample threads, not your Inbox, and pulses the ring every 30 seconds as if one arrived."
-                     : "Counts the threads waiting on you, on this Mac and the Macs its Inbox links to: red when one is stopped on you, orange when one holds up work. Click the ring to see them, and a thread to open it in the Inbox. Pulse follows the Inbox’s changes as they happen and keeps only the waiting threads’ titles and counts, in memory.")
+                     : "Counts the threads waiting on you, on this Mac and the Macs its Inbox links to: red when one is stopped on you, orange when one holds up work. Click the ring to see them, and a thread on this Mac to open it in the Inbox. Pulse follows the Inbox’s changes as they happen and keeps only what the card shows of the waiting threads, and the ids that open them, in memory.")
             }
         }
     }
