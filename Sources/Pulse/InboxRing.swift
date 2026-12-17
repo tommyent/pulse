@@ -108,21 +108,18 @@ final class InboxMonitor: ObservableObject {
     }
 
     /// A click on the ring: the Inbox comes forward, in its own window when it's installed as a web app, else in a new
-    /// browser tab by `plannotator inbox --open` (`InboxBoard.click`). Never `--open <thread>`: that only switches a
-    /// window already open, without bringing it forward, and refuses a thread from a linked Mac.
+    /// browser tab by `plannotator inbox --open`. Never `--open <thread>`: that only switches a window already open,
+    /// without bringing it forward, and refuses a thread from a linked Mac.
     func open() {
         state?.collapseOverlay()
         guard PulseFlavor.current.isRealApp else { return }
-        switch InboxBoard.click(hasApp: Self.inboxApp() != nil, answering: board != nil) {
-        case .app:
-            Self.inboxApp().map(Self.show)
-        case .startThenApp:
-            // matched again after the start, which can move the port: with no match, or no start, a browser tab instead
-            Self.plannotator(["inbox", "--background"]) { status in
-                if status == 0, let app = Self.inboxApp() { Self.show(app) } else { Self.plannotator(["inbox", "--open"]) }
-            }
-        case .browser:
-            Self.plannotator(["inbox", "--open"])
+        // never the run that turns the Inbox on, which connects agents: turned off since Pulse looked, the ring goes
+        guard Self.turnedOn() else { return findInbox() }
+        guard Self.inboxApp() != nil else { return Self.plannotator(["inbox", "--open"]) }
+        // a web app is only a window on an address that outlives the Inbox: start it first (about 50 ms when it runs),
+        // then match again, as a start can move the port; with no start or no match, a browser tab
+        Self.plannotator(["inbox", "--background"]) { status in
+            if status == 0, let app = Self.inboxApp() { Self.show(app) } else { Self.plannotator(["inbox", "--open"]) }
         }
     }
 
