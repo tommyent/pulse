@@ -66,6 +66,12 @@ enum InboxChecks {
         assert(!InboxBoard.isInboxApp(start: "https://localhost:64846/", port: 64846))
         assert(!InboxBoard.isInboxApp(start: "http://localhost/", port: 64846))
 
-        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app")
+        // a click: the web app while the Inbox answers; after a stop the record (and the app's match) remains, so start it first
+        assert(InboxBoard.click(hasApp: true, answering: true) == .app)
+        assert(InboxBoard.click(hasApp: true, answering: false) == .startThenApp, "a stale record must not open a dead window")
+        assert(InboxBoard.click(hasApp: false, answering: true) == .browser)
+        assert(InboxBoard.click(hasApp: false, answering: false) == .browser)
+
+        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app, what a click does")
     }
 }

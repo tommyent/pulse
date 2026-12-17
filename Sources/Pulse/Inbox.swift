@@ -69,6 +69,15 @@ struct InboxBoard: Equatable {
         return ((try? JSONSerialization.jsonObject(with: mark)) as? [String: Any])?["on"] as? Bool != false
     }
 
+    /// What a click does. A web app is only a window on the Inbox's address, and the address's record outlives the
+    /// Inbox: unless the Inbox has just answered, it is started first (`plannotator inbox --background`). With no web
+    /// app, `plannotator inbox --open` starts it if need be and opens it in a browser tab.
+    enum Click: Equatable { case app, startThenApp, browser }
+
+    static func click(hasApp: Bool, answering: Bool) -> Click {
+        hasApp ? (answering ? .app : .startThenApp) : .browser
+    }
+
     /// Whether a Chromium web app's start address (its shim's `CrAppModeShortcutURL`) is this Inbox: the app comes
     /// forward on a click, where `plannotator inbox --open` would open another browser tab.
     static func isInboxApp(start: String, port: Int) -> Bool {

@@ -108,25 +108,47 @@ final class InboxMonitor: ObservableObject {
     }
 
     /// A click on the ring: the Inbox comes forward, in its own window when it's installed as a web app, else in a new
-    /// browser tab by `plannotator inbox --open`. Never `--open <thread>`: that only switches a window already open,
-    /// without bringing it forward, and refuses a thread from a linked Mac.
+    /// browser tab by `plannotator inbox --open` (`InboxBoard.click`). Never `--open <thread>`: that only switches a
+    /// window already open, without bringing it forward, and refuses a thread from a linked Mac.
     func open() {
         state?.collapseOverlay()
         guard PulseFlavor.current.isRealApp else { return }
-        if let record = try? Data(contentsOf: Self.folder.appending(path: "inbox.json")),
-           let port = InboxBoard.port(fromRecord: record), let app = Self.webApp(port: port) {
-            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
-            return
+        switch InboxBoard.click(hasApp: Self.inboxApp() != nil, answering: board != nil) {
+        case .app:
+            Self.inboxApp().map(Self.show)
+        case .startThenApp:
+            // matched again after the start, which can move the port: with no match, or no start, a browser tab instead
+            Self.plannotator(["inbox", "--background"]) { status in
+                if status == 0, let app = Self.inboxApp() { Self.show(app) } else { Self.plannotator(["inbox", "--open"]) }
+            }
+        case .browser:
+            Self.plannotator(["inbox", "--open"])
         }
-        guard let plannotator = Self.executable() else { return }
+    }
+
+    private static func show(_ app: URL) {
+        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Runs Plannotator with only the environment it needs; `then`, on the main actor, once it has exited.
+    private static func plannotator(_ arguments: [String], then: (@MainActor @Sendable (Int32) -> Void)? = nil) {
+        guard let executable = executable() else { return }
         let p = Process()
-        p.executableURL = plannotator
-        p.arguments = ["inbox", "--open"]
+        p.executableURL = executable
+        p.arguments = arguments
         let allowed: Set = ["HOME", "PATH", "TMPDIR", "LANG", "USER", "LOGNAME"]
         p.environment = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) || $0.key.hasPrefix("LC_") }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
+        if let then { p.terminationHandler = { p in let status = p.terminationStatus; Task { @MainActor in then(status) } } }
         do { try p.run() } catch { log.error("inbox: couldn't run plannotator: \(error.localizedDescription, privacy: .public)") }
+    }
+
+    /// The Inbox's web app for the port in its record, if one is installed.
+    nonisolated private static func inboxApp() -> URL? {
+        guard let record = try? Data(contentsOf: folder.appending(path: "inbox.json")), let port = InboxBoard.port(fromRecord: record)
+        else { return nil }
+        return webApp(port: port)
     }
 
     /// Plannotator's Inbox folder: its running Inbox's record and its turned-on mark.
