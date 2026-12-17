@@ -20,20 +20,19 @@ enum InboxChecks {
         // waiting on you = stopped + holding + waiting, each thread once (t2 again in waiting), rows without an id left out
         assert(board.stopped == 1 && board.holding == 2 && board.waiting == 1, "\(board)")
         assert(board.number == 4)
-        assert(board.first == "t1", "the top of the person's list")
         assert(board.tone == .stopped)
         assert(board.tick == 20)
         assert(board.spoken == "1 stopped on you, 2 holding up work, 1 waiting on you", board.spoken)
 
         // colour: red only for a stop, orange for a hold, plain for waiting alone
         let holding = InboxBoard(list: Data(#"{"sections":[{"id":"stopped","threads":[]},{"id":"holding","threads":[{"thread_id":"a"}]}]}"#.utf8))
-        assert(holding?.tone == .holding && holding?.number == 1 && holding?.first == "a" && holding?.tick == 8)
+        assert(holding?.tone == .holding && holding?.number == 1 && holding?.tick == 8)
         let waiting = InboxBoard(list: Data(#"{"sections":[{"id":"waiting","threads":[{"thread_id":"a"},{"thread_id":"b"}]}]}"#.utf8))
         assert(waiting?.tone == .quiet && waiting?.number == 2 && waiting?.tick == 12)
 
-        // nothing waiting: 0, no tick, no thread to open
+        // nothing waiting: 0, no tick
         let empty = InboxBoard(list: Data(#"{"sections":[{"id":"stopped","threads":[]},{"id":"holding","threads":[]},{"id":"waiting","threads":[]},{"id":"quiet","threads":[{"thread_id":"q"}]}]}"#.utf8))
-        assert(empty == InboxBoard() && empty?.number == 0 && empty?.tick == 0 && empty?.first == nil)
+        assert(empty == InboxBoard() && empty?.number == 0 && empty?.tick == 0)
         assert(empty?.spoken == "Nothing waiting on you")
 
         // a format Pulse doesn't know is unreadable, never a quiet 0
@@ -50,7 +49,23 @@ enum InboxChecks {
         assert(InboxBoard.listURL(fromRecord: Data(#"{"port":70000}"#.utf8)) == nil)
         assert(InboxBoard.listURL(fromRecord: Data(#"{"port":"64846"}"#.utf8)) == nil)
         assert(InboxBoard.listURL(fromRecord: Data("{}".utf8)) == nil)
+        assert(InboxBoard.port(fromRecord: record) == 64846 && InboxBoard.port(fromRecord: Data("{}".utf8)) == nil)
 
-        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL")
+        // offered only where the person turned the Inbox on (Plannotator's rule), so a click never turns it on and connects agents
+        assert(!InboxBoard.turnedOn(mark: nil, ran: false), "never run here, no mark: off")
+        assert(InboxBoard.turnedOn(mark: nil, ran: true), "an Inbox ran here: on")
+        assert(!InboxBoard.turnedOn(mark: Data(#"{"on":false,"by":"settings"}"#.utf8), ran: true), "turned off: off, though it ran")
+        assert(InboxBoard.turnedOn(mark: Data(#"{"on":true,"by":"update-existing","at":"2026-11-19T22:27:00Z"}"#.utf8), ran: false))
+        assert(InboxBoard.turnedOn(mark: Data("not json".utf8), ran: false), "an unreadable mark counts as on, as Plannotator reads it")
+
+        // the Inbox installed as a web app: its shim's start address is this Inbox's port on this Mac
+        assert(InboxBoard.isInboxApp(start: "http://localhost:64846/", port: 64846))
+        assert(InboxBoard.isInboxApp(start: "http://127.0.0.1:64846/#thread=t1", port: 64846))
+        assert(!InboxBoard.isInboxApp(start: "http://localhost:64847/", port: 64846), "another port")
+        assert(!InboxBoard.isInboxApp(start: "http://mini.example.ts.net:64846/", port: 64846), "another Mac's Inbox")
+        assert(!InboxBoard.isInboxApp(start: "https://localhost:64846/", port: 64846))
+        assert(!InboxBoard.isInboxApp(start: "http://localhost/", port: 64846))
+
+        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app")
     }
 }

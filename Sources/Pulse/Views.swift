@@ -1757,8 +1757,10 @@ struct SettingsView: View {
                 AgentSettingsSection(settings: $state.persisted.agents, rexFound: preview ? true : agents.rexFound,
                                      shortcut: state.agentsHotKeyBinding, shortcutNote: preview ? nil : agents.shortcutNote,
                                      preview: preview)
-                InboxSettingsSection(on: Binding(get: { state.persisted.showInbox == true }, set: { state.persisted.showInbox = $0 }),
-                                     found: inbox.found, preview: preview)
+                if inbox.found {
+                    InboxSettingsSection(on: Binding(get: { state.persisted.showInbox == true }, set: { state.persisted.showInbox = $0 }),
+                                         preview: preview)
+                }
             }
         case .breaks:
             form {

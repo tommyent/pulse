@@ -8,8 +8,6 @@ import Foundation
 struct InboxBoard: Equatable {
     /// Threads in the Inbox's "Stopped on you", "Holding up work" and "Waiting on you", each thread once.
     var stopped = 0, holding = 0, waiting = 0
-    /// The thread at the top of the person's list, which a click opens.
-    var first: String?
 
     enum Tone { case quiet, holding, stopped }
 
@@ -25,7 +23,6 @@ struct InboxBoard: Equatable {
             for section in sections where section["id"] as? String == id {
                 for row in section["threads"] as? [[String: Any]] ?? [] {
                     guard let thread = row["thread_id"] as? String, !thread.isEmpty, seen.insert(thread).inserted else { continue }
-                    if first == nil { first = thread }
                     switch id {
                     case "stopped": stopped += 1
                     case "holding": holding += 1
@@ -54,8 +51,28 @@ struct InboxBoard: Equatable {
     /// (`machines=1`). `localhost`, never 127.0.0.1: since macOS 14, App Transport Security refuses plain HTTP to an IP
     /// address but not to an unqualified name.
     static func listURL(fromRecord data: Data) -> URL? {
+        port(fromRecord: data).flatMap { URL(string: "http://localhost:\($0)/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1") }
+    }
+
+    static func port(fromRecord data: Data) -> Int? {
         guard let port = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["port"] as? Int,
               (1...65535).contains(port) else { return nil }
-        return URL(string: "http://localhost:\(port)/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1")
+        return port
+    }
+
+    /// Whether the person has turned the Inbox on here, by Plannotator's own rule: its `inbox/turned-on` mark (`mark`;
+    /// nil when there is none) unless it says `"on": false`, and with no mark, whether an Inbox has run here
+    /// (`inbox/inbox.json`). Pulse offers the ring only then, so its click is never the run that turns the Inbox on,
+    /// which connects the agents Plannotator finds.
+    static func turnedOn(mark: Data?, ran: Bool) -> Bool {
+        guard let mark else { return ran }
+        return ((try? JSONSerialization.jsonObject(with: mark)) as? [String: Any])?["on"] as? Bool != false
+    }
+
+    /// Whether a Chromium web app's start address (its shim's `CrAppModeShortcutURL`) is this Inbox: the app comes
+    /// forward on a click, where `plannotator inbox --open` would open another browser tab.
+    static func isInboxApp(start: String, port: Int) -> Bool {
+        guard let url = URL(string: start), url.scheme == "http" else { return false }
+        return ["localhost", "127.0.0.1"].contains(url.host ?? "") && url.port == port
     }
 }

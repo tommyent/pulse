@@ -15,7 +15,7 @@ final class InboxMonitor: ObservableObject {
 
     /// nil while the ring is off, before the first read, and while the Inbox isn't running or its list can't be read.
     @Published private(set) var board: InboxBoard?
-    /// Whether Plannotator is on this Mac: the switch needs it.
+    /// Whether Plannotator is on this Mac with its Inbox turned on: the switch is offered only then.
     @Published private(set) var found = false
 
     private weak var state: AppState?
@@ -46,10 +46,10 @@ final class InboxMonitor: ObservableObject {
             .store(in: &cancellables)
     }
 
-    /// Looks for Plannotator again: at launch, and when Settings opens, where one installed since should show.
+    /// Looks for the Inbox again: at launch, and when Settings opens, where one turned on since should show.
     func findInbox() {
         let found: Bool = switch PulseFlavor.current {
-        case .real: Self.executable() != nil
+        case .real: Self.executable() != nil && Self.turnedOn()
         case .preview: true
         case .inert: false
         }
@@ -97,8 +97,8 @@ final class InboxMonitor: ObservableObject {
     /// One read of the running Inbox's list. `unknownFormat`: it answered, but not with a list Pulse can read.
     // shortcut: the whole list (about 0.5 MB) each time; the window's `since=` delta would cut that if it ever matters.
     nonisolated private static func fetch() async -> (InboxBoard?, unknownFormat: Bool) {
-        let record = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".plannotator/inbox/inbox.json")
-        guard let data = try? Data(contentsOf: record), let url = InboxBoard.listURL(fromRecord: data) else { return (nil, false) }
+        guard let data = try? Data(contentsOf: folder.appending(path: "inbox.json")), let url = InboxBoard.listURL(fromRecord: data)
+        else { return (nil, false) }
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (body, response) = try? await session.data(for: request),
@@ -107,20 +107,51 @@ final class InboxMonitor: ObservableObject {
         return (board, board == nil)
     }
 
-    /// A click on the ring: Plannotator opens the Inbox, at the thread on top of the list when one waits (in the Inbox
-    /// window used last, as `plannotator inbox --open <thread>` does).
+    /// A click on the ring: the Inbox comes forward, in its own window when it's installed as a web app, else in a new
+    /// browser tab by `plannotator inbox --open`. Never `--open <thread>`: that only switches a window already open,
+    /// without bringing it forward, and refuses a thread from a linked Mac.
     func open() {
         state?.collapseOverlay()
-        guard PulseFlavor.current.isRealApp, let plannotator = Self.executable() else { return }
+        guard PulseFlavor.current.isRealApp else { return }
+        if let record = try? Data(contentsOf: Self.folder.appending(path: "inbox.json")),
+           let port = InboxBoard.port(fromRecord: record), let app = Self.webApp(port: port) {
+            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+            return
+        }
+        guard let plannotator = Self.executable() else { return }
         let p = Process()
         p.executableURL = plannotator
-        let thread = board?.first.flatMap { $0.hasPrefix("-") ? nil : $0 }   // an id, never an option
-        p.arguments = ["inbox", "--open"] + (thread.map { [$0] } ?? [])
+        p.arguments = ["inbox", "--open"]
         let allowed: Set = ["HOME", "PATH", "TMPDIR", "LANG", "USER", "LOGNAME"]
         p.environment = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) || $0.key.hasPrefix("LC_") }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { log.error("inbox: couldn't run plannotator: \(error.localizedDescription, privacy: .public)") }
+    }
+
+    /// Plannotator's Inbox folder: its running Inbox's record and its turned-on mark.
+    nonisolated private static let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".plannotator/inbox")
+
+    nonisolated private static func turnedOn() -> Bool {
+        let mark = folder.appending(path: "turned-on")
+        // a mark that is there but can't be read counts as on, as Plannotator reads it
+        let text = FileManager.default.fileExists(atPath: mark.path) ? (try? Data(contentsOf: mark)) ?? Data() : nil
+        return InboxBoard.turnedOn(mark: text, ran: FileManager.default.fileExists(atPath: folder.appending(path: "inbox.json").path))
+    }
+
+    /// The Inbox installed as a Chromium web app (Chrome, Edge, Brave…): a shim in `~/Applications` or one of its
+    /// browsers' `… Apps.localized` folders whose start address is this Inbox.
+    nonisolated private static func webApp(port: Int) -> URL? {
+        let fm = FileManager.default
+        let apps = fm.homeDirectoryForCurrentUser.appending(path: "Applications")
+        let list = { (folder: URL) in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
+        let folders = [apps] + list(apps).filter { $0.pathExtension == "localized" }
+        return folders.lazy.flatMap(list).first { app in
+            guard app.pathExtension == "app",
+                  let start = NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist"))?["CrAppModeShortcutURL"] as? String
+            else { return false }
+            return InboxBoard.isInboxApp(start: start, port: port)
+        }
     }
 
     nonisolated static func executable(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
@@ -179,32 +210,23 @@ struct InboxRing: View, Animatable {
     }
 }
 
-/// Settings › Agents: the Plannotator Inbox ring's switch.
+/// Settings › Agents: the Plannotator Inbox ring's switch, shown once the Inbox has been turned on here.
 struct InboxSettingsSection: View {
     @Binding var on: Bool
-    let found: Bool
     var preview: Bool = PulseStorage.isPreview
 
     var body: some View {
         Section("Plannotator Inbox") {
-            // the caption is outside the switch: a link in a disabled control couldn't be clicked
             LabeledContent {
-                Toggle("Show the Plannotator Inbox on the rail", isOn: Binding(get: { on && found }, set: { on = $0 }))
+                Toggle("Show the Plannotator Inbox on the rail", isOn: $on)
                     .labelsHidden().toggleStyle(.switch)
                     .accessibilityRepresentation {
-                        Toggle("Show the Plannotator Inbox on the rail", isOn: Binding(get: { on && found }, set: { on = $0 }))
-                            .toggleStyle(.checkbox)
+                        Toggle("Show the Plannotator Inbox on the rail", isOn: $on).toggleStyle(.checkbox)
                     }
-                    .disabled(!found)
             } label: {
                 Text("Show the Plannotator Inbox on the rail")
-                if preview {
-                    Text("Preview shows sample numbers, not your Inbox.")
-                } else if found {
-                    Text("Counts the threads waiting on you, on this Mac and the Macs its Inbox links to: red when one is stopped on you, orange when one holds up work. Click the ring to open the Inbox. Pulse reads the Inbox’s thread list every 30 seconds and keeps only the counts and which thread is on top, in memory.")
-                } else {
-                    Text("Needs Plannotator, which Pulse didn't find on this Mac. [Get Plannotator…](https://github.com/backnotprop/plannotator)")
-                }
+                Text(preview ? "Preview shows sample numbers, not your Inbox."
+                     : "Counts the threads waiting on you, on this Mac and the Macs its Inbox links to: red when one is stopped on you, orange when one holds up work. Click the ring to open the Inbox. Pulse reads the Inbox’s thread list every 30 seconds and keeps only the counts, in memory.")
             }
         }
     }
