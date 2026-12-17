@@ -37,13 +37,14 @@ struct AgentsRing: View, Animatable {
     var showCount = true
     var beside = false   // the number to the ring's right, not under it
     var held = false     // a quiet rule the ring explains is holding something back (`AgentHold.explained`)
+    var arrived: Date?   // a new wait or failure: the ring pulses (`ArrivalPulse`)
 
     var body: some View {
         let layout = ringItemLayout(beside: beside)
+        let tone: Color? = switch board.tone { case .quiet: nil; case .waiting: .orange; case .failed: .red }
         layout {
             ZStack {
                 if let groove = skin.groove {
-                    let tone: Color? = switch board.tone { case .quiet: nil; case .waiting: .orange; case .failed: .red }
                     GrooveRing(groove: groove, size: size, colour: tone, outer: tone == nil ? nil : 100, hub: false) { EmptyView() }
                 } else {
                     switch board.tone {
@@ -57,6 +58,7 @@ struct AgentsRing: View, Animatable {
             .frame(width: size, height: size)
             .overlay(alignment: .topTrailing) { if board.justFinished { badge("checkmark") } }
             .overlay(alignment: .bottomTrailing) { if held { badge("bell.slash.fill") } }
+            .modifier(ArrivalPulse(since: arrived, colour: tone, size: size))
             if showCount {
                 PercentText(text: "\(board.number)", beside: beside)
                     .foregroundStyle(skin.primary)

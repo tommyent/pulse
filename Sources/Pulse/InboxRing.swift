@@ -27,6 +27,7 @@ final class InboxMonitor: ObservableObject {
     private var reading = false
     private var readAgain = false   // a change came in during a read: it may not be in that read's list
     private var loggedFormat = false
+    private var arrivals = Arrivals()   // the waiting threads last read: one that joins makes the ring pulse
     private var cancellables: Set<AnyCancellable> = []
     nonisolated private static let session = URLSession(configuration: .ephemeral)
 
@@ -78,6 +79,11 @@ final class InboxMonitor: ObservableObject {
             feed = Task { await listen() }
         case .preview:
             board = InboxBoard.sample(now: .now)   // one holding up work, two waiting: an orange 3
+            // as if a thread arrived now and every 30 s, so the pulse can be seen
+            state?.arrived("inbox")
+            let t = Timer(timeInterval: 30, repeats: true) { _ in MainActor.assumeIsolated { InboxMonitor.shared.state?.arrived("inbox") } }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
         case .inert:
             board = nil
         }
@@ -96,6 +102,7 @@ final class InboxMonitor: ObservableObject {
             }
             guard on else { return }
             if fresh != board { board = fresh }
+            if arrivals.update(fresh.map { Set($0.threads.map(\.id)) }) { state?.arrived("inbox") }
             if readAgain {
                 readAgain = false
                 read()
@@ -268,6 +275,7 @@ struct InboxRing: View, Animatable {
     var size: CGFloat = 52
     var showCount = true
     var beside = false   // the number to the ring's right, not under it
+    var arrived: Date?   // a thread joined the ones waiting on you: the ring pulses (`ArrivalPulse`)
 
     var body: some View {
         let tone: Color? = switch board?.tone ?? .quiet { case .quiet: nil; case .holding: .orange; case .stopped: .red }
@@ -292,6 +300,7 @@ struct InboxRing: View, Animatable {
                 }
             }
             .frame(width: size, height: size)
+            .modifier(ArrivalPulse(since: arrived, colour: tone, size: size))
             if showCount {
                 PercentText(text: board.map { "\($0.number)" } ?? "–", beside: beside)
                     .foregroundStyle(skin.primary)
@@ -402,8 +411,28 @@ struct InboxSettingsSection: View {
                     }
             } label: {
                 Text("Show the Plannotator Inbox on the rail")
-                Text(preview ? "Preview shows sample threads, not your Inbox."
+                Text(preview ? "Preview shows sample threads, not your Inbox, and pulses the ring every 30 seconds as if one arrived."
                      : "Counts the threads waiting on you, on this Mac and the Macs its Inbox links to: red when one is stopped on you, orange when one holds up work. Click the ring to see them, and a thread to open it in the Inbox. Pulse follows the Inbox’s changes as they happen and keeps only the waiting threads’ titles and counts, in memory.")
+            }
+        }
+    }
+}
+
+/// Settings › Agents: whether the agents and Inbox rings pulse for something new (`ArrivalPulse`). On by default.
+struct PulseRingsSettingsSection: View {
+    @Binding var on: Bool
+
+    var body: some View {
+        Section("When something new needs you") {
+            LabeledContent {
+                Toggle("Pulse the ring", isOn: $on)
+                    .labelsHidden().toggleStyle(.switch)
+                    .accessibilityRepresentation {
+                        Toggle("Pulse the ring when something new needs you", isOn: $on).toggleStyle(.checkbox)
+                    }
+            } label: {
+                Text("Pulse the ring")
+                Text("The agents ring when an agent starts waiting or fails, and the Inbox ring when a thread starts waiting on you: it pulses for 15 seconds, then stays solid. Opening its card stops it. Never with Reduce Motion on.")
             }
         }
     }

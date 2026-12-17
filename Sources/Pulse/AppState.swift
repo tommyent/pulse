@@ -81,6 +81,7 @@ final class AppState: ObservableObject {
 
         var agentSettings: AgentSettings?   // nil = defaults
         var showInbox: Bool?   // nil = off: the Plannotator Inbox ring
+        var pulseRings: Bool?   // nil = on: the agents and Inbox rings pulse for something new (`AppState.arrival`)
         var agyHold: AgyPause.Hold?   // nil = none: Antigravity polling held back by a sign-out or failed runs
         var agents: AgentSettings {
             get { agentSettings ?? AgentSettings() }
@@ -133,6 +134,7 @@ final class AppState: ObservableObject {
             breakSettings = c.lenient(BreakSettings.self, forKey: .breakSettings, in: decoder)
             agentSettings = c.lenient(AgentSettings.self, forKey: .agentSettings, in: decoder)
             showInbox = c.lenient(Bool.self, forKey: .showInbox, in: decoder)
+            pulseRings = c.lenient(Bool.self, forKey: .pulseRings, in: decoder)
             agyHold = c.lenient(AgyPause.Hold.self, forKey: .agyHold, in: decoder)
         }
 
@@ -220,6 +222,9 @@ final class AppState: ObservableObject {
     /// The agents card was opened by its shortcut and holds the keyboard (↑ ↓ Return Esc) until it closes. Like the
     /// pet's card it then stays open when the pointer passes over it and leaves.
     @Published private(set) var agentsByKeyboard = false
+    /// "agents" or "inbox" → when something new there started needing you: that ring pulses for a while
+    /// (`ArrivalPulse`). Opening its card stops it, and nothing pulses on a ring whose card is open.
+    @Published private(set) var arrivals: [String: Date] = [:]
     @Published var hoveringOverlay = false
     @Published var petVisible = false   // the Codex pet's chat/voice card (mutually exclusive with a usage card)
     @Published var snapshots: [AccountID: AccountSnapshot]
@@ -371,8 +376,18 @@ final class AppState: ObservableObject {
         } else {
             sideCard = card
             cardVisible = true
+            if arrivals[card] != nil { arrivals[card] = nil }
         }
     }
+
+    /// Something new needs you on the "agents" or "inbox" ring (`Arrivals`): it pulses, unless its card is open.
+    func arrived(_ ring: String) {
+        guard !(cardVisible && sideCard == ring) else { return }
+        arrivals[ring] = .now
+    }
+
+    /// When the ring's pulse started, while the pulse switch is on: turning it off stops a pulse at once.
+    func arrival(_ ring: String) -> Date? { persisted.pulseRings == false ? nil : arrivals[ring] }
 
     /// The agents shortcut: opens the agents card with the keyboard in it, its first row selected, or closes that
     /// card if it's the one open. A tucked rail comes out for it, as for any card.
@@ -382,6 +397,7 @@ final class AppState: ObservableObject {
         petVisible = false
         sideCard = "agents"
         cardVisible = true
+        if arrivals["agents"] != nil { arrivals["agents"] = nil }
         AgentsMonitor.shared.resetSelection()
         agentsByKeyboard = true
     }

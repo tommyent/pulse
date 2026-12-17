@@ -44,6 +44,7 @@ final class AgentsMonitor: ObservableObject {
     private weak var state: AppState?
     private var settings = AgentSettings()
     private var notifier = AgentNotifier()
+    private var arrivals = Arrivals()   // the waits and failures last seen, each as itself: a new one makes the ring pulse
     private var alertState = AgentAlert()
     private var timer: Timer?
     private var panel: NSPanel?
@@ -127,6 +128,7 @@ final class AgentsMonitor: ObservableObject {
         let fresh = onRail ? AgentBoard(agents, dismissed: dismissed, now: now) : AgentBoard()
         if fresh != board { board = fresh }
         let needing = fresh.needing
+        if arrivals.update(Set(needing.map { "\($0.id) \($0.wait)" })) { state?.arrived("agents") }
         let rule = needing.isEmpty ? nil : currentHold(now)
         let holding = AgentHold.explained(rule, sound: !settings.sound.isEmpty)
         if holding != hold { hold = holding }

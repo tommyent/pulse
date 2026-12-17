@@ -204,6 +204,33 @@ struct PercentText: View {
     }
 }
 
+/// The agents or Inbox ring when something new needs you (`AppState.arrivals`): it swells and glows in its colour
+/// (`Arrivals.swell`) for `Arrivals.length` after `since`, then rests. Redrawn about 30 times a second only while it
+/// pulses; still with Reduce Motion, where the ring's colour alone says it.
+struct ArrivalPulse: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let since: Date?
+    let colour: Color?
+    let size: CGFloat
+    @State private var running = false
+
+    func body(content: Content) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running)) { context in
+            let swell = running ? Arrivals.swell(at: context.date.timeIntervalSince(since ?? context.date)) : 0
+            content
+                .scaleEffect(1 + 0.08 * swell)
+                .shadow(color: (colour ?? .primary).opacity(0.8 * swell), radius: size * 0.2 * swell)
+        }
+        .task(id: since) {
+            let left = since.map { $0.addingTimeInterval(Arrivals.length).timeIntervalSinceNow } ?? 0
+            guard left > 0, !reduceMotion else { return running = false }
+            running = true
+            try? await Task.sleep(for: .seconds(left))
+            if !Task.isCancelled { running = false }
+        }
+    }
+}
+
 /// A ring's badge in its frame's corner: the near-limit mark, the paused mic, the agents ring's tick. Flat in flat themes,
 /// a raised disc in Groove.
 struct RingBadge: View {
@@ -1158,7 +1185,8 @@ struct OverlayView: View {
             if showsAgents {
                 let board = agents.board
                 Button { state.toggleSide("agents") } label: {
-                    AgentsRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside, held: agents.hold != nil)
+                    AgentsRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside, held: agents.hold != nil,
+                               arrived: state.arrival("agents"))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1181,7 +1209,8 @@ struct OverlayView: View {
             if showsInbox {
                 let board = inbox.board
                 Button { state.toggleSide("inbox") } label: {
-                    InboxRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside)
+                    InboxRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside,
+                              arrived: state.arrival("inbox"))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1766,6 +1795,9 @@ struct SettingsView: View {
                 if inbox.found {
                     InboxSettingsSection(on: Binding(get: { state.persisted.showInbox == true }, set: { state.persisted.showInbox = $0 }),
                                          preview: preview)
+                }
+                if agents.rexFound || inbox.found {
+                    PulseRingsSettingsSection(on: Binding(get: { state.persisted.pulseRings != false }, set: { state.persisted.pulseRings = $0 }))
                 }
             }
         case .breaks:

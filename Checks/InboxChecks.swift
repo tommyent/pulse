@@ -110,6 +110,22 @@ enum InboxChecks {
         assert(InboxBoard.isThreadID("msg_01MA210M2EB6SWRDRJWQMRZBKF") && InboxBoard.isThreadID("thr-1"))
         for id in ["", "--open", "-x", "a b", "a;b", "ä", String(repeating: "a", count: 129)] { assert(!InboxBoard.isThreadID(id), id) }
 
-        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app, the card's rows, the live feed, thread ids")
+        // the pulse: only something that joins counts, an unreadable source keeps the last reading, and it ends at rest
+        var arrivals = Arrivals()
+        assert(arrivals.update(["a"]))                   // the first waiting thread
+        assert(!arrivals.update(["a"]))                  // still the same one
+        assert(!arrivals.update(nil))                    // the Inbox can't be read: no change
+        assert(!arrivals.update(["a"]))                  // back, as it was
+        assert(arrivals.update(["a", "b"]))              // another joins
+        assert(!arrivals.update(["b"]))                  // one leaves
+        assert(arrivals.update(["c"]))                   // one leaves as another joins: the count stays, still new
+        assert(!arrivals.update([]))
+        assert(arrivals.update(["c"]))                   // answered, then asked again
+        assert(Arrivals.swell(at: 0) == 0 && Arrivals.swell(at: -1) == 0 && Arrivals.swell(at: Arrivals.length + 1) == 0)
+        assert(abs(Arrivals.swell(at: Arrivals.period / 2) - 1) < 1e-9)
+        assert(Arrivals.swell(at: Arrivals.length - 0.001) < 0.001)   // no jump as it stops
+        assert(Arrivals.length / Arrivals.period == (Arrivals.length / Arrivals.period).rounded())
+
+        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app, the card's rows, the live feed, thread ids, arrivals and the pulse")
     }
 }
