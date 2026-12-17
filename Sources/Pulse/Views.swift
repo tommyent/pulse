@@ -945,7 +945,7 @@ struct OverlayView: View {
     /// The agents pop-up beside the ring: someone needs you, and no card is open (one would list the same agents).
     private var popupShown: Bool { showsAgents && !agents.popup.isEmpty && !state.cardVisible && !state.petVisible }
     @State private var itemFrames: [String: CGRect] = [:]   // the pet and each ring, so a card's tail points at its own
-    /// "battery" or "agents": the open card is that ring's. In AppState, where the agents shortcut can open it too.
+    /// "battery", "agents" or "inbox": the open card is that ring's. In AppState, where the agents shortcut can open it too.
     private var sideCard: String? {
         get { state.sideCard }
         nonmutating set { state.sideCard = newValue }
@@ -1099,6 +1099,12 @@ struct OverlayView: View {
                            tailEdge: tail, tailAt: tailAt("agents"))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0; onCardFrame?($0) }
             }
+        } else if state.cardVisible, sideCard == "inbox" {
+            if showsInbox {
+                InboxCard(board: inbox.board, openThread: inbox.open(thread:), openInbox: inbox.open,
+                          tailEdge: tail, tailAt: tailAt("inbox"))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0; onCardFrame?($0) }
+            }
         } else if state.cardVisible, state.persisted.enabled.contains(state.selected) {
             let snapshot = state.displayedSnapshot(for: state.selected) ?? .checking(state.selected)
             let pools = snapshot.shownWindows().pools
@@ -1174,7 +1180,7 @@ struct OverlayView: View {
             // the Plannotator Inbox: the threads waiting on you
             if showsInbox {
                 let board = inbox.board
-                Button { inbox.open() } label: {
+                Button { state.toggleSide("inbox") } label: {
                     InboxRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside)
                         .contentShape(Rectangle())
                 }
@@ -1193,7 +1199,7 @@ struct OverlayView: View {
                 }
                 .accessibilityLabel("Plannotator Inbox")
                 .accessibilityValue(board?.spoken ?? "Can't read the Inbox")
-                .accessibilityHint("Opens the Plannotator Inbox")
+                .accessibilityHint("Shows the threads waiting on you")
             }
             ForEach(state.enabledAccounts) { id in
                 let shown = state.displayedSnapshot(for: id)

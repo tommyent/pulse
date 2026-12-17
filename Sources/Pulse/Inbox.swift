@@ -3,34 +3,104 @@ import Foundation
 /// The Plannotator Inbox ring without any UI or system calls: what it shows, read from the Inbox window's own thread
 /// list. The checks compile this file alone.
 ///
-/// The list is the window's, not a published API: only the section ids and each row's `thread_id` are read, and a
-/// list without any of the three sections below is unreadable, never a quiet 0.
+/// The list is the window's, not a published API: the section ids, each row's `thread_id`, and for the card its
+/// question, subject, project, time and Mac are read, each only if it's there. A list without any of the three sections
+/// below is unreadable, never a quiet 0.
 struct InboxBoard: Equatable {
     /// Threads in the Inbox's "Stopped on you", "Holding up work" and "Waiting on you", each thread once.
     var stopped = 0, holding = 0, waiting = 0
+    /// Those threads, in the Inbox's order: the card's rows.
+    var threads: [Thread] = []
 
     enum Tone { case quiet, holding, stopped }
+
+    /// One thread waiting on you, as the card lists it. Its words are the agents': shown as plain text, never Markdown.
+    struct Thread: Equatable, Identifiable {
+        let id: String
+        let tone: Tone
+        /// What waits on you: the open question, else the thread's subject or name.
+        let title: String
+        let project: String?
+        /// The agent's latest message in it.
+        let since: Date?
+        /// The linked Mac it's on; nil for this Mac's.
+        let mac: String?
+
+        /// "pulse · 4 min · on Mac mini": the card's line under the title.
+        func detail(now: Date) -> String {
+            [project, since.map { InboxBoard.age(now.timeIntervalSince($0)) }, mac.map { "on \($0)" }]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
+    }
 
     init() {}
 
     init?(list data: Data) {
-        guard let sections = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["sections"] as? [[String: Any]]
+        guard let list = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let sections = list["sections"] as? [[String: Any]]
         else { return nil }
         let known = ["stopped", "holding", "waiting"]
         guard sections.contains(where: { known.contains($0["id"] as? String ?? "") }) else { return nil }
+        // the linked Macs' names, by their Inbox's id; this Mac's threads carry none
+        let here = list["self"] as? String
+        var macs: [String: String] = [:]
+        for mac in list["machines"] as? [[String: Any]] ?? [] {
+            if let id = mac["id"] as? String, id != here, let name = Self.text(mac["name"]) { macs[id] = name }
+        }
         var seen = Set<String>()
         for id in known {   // the window's order, so a thread listed twice counts where it shows first
             for section in sections where section["id"] as? String == id {
                 for row in section["threads"] as? [[String: Any]] ?? [] {
                     guard let thread = row["thread_id"] as? String, !thread.isEmpty, seen.insert(thread).inserted else { continue }
+                    let tone: Tone
                     switch id {
-                    case "stopped": stopped += 1
-                    case "holding": holding += 1
-                    default: waiting += 1
+                    case "stopped": stopped += 1; tone = .stopped
+                    case "holding": holding += 1; tone = .holding
+                    default: waiting += 1; tone = .quiet
                     }
+                    let title = Self.text((row["questions"] as? [String: Any])?["prompt"]) ?? Self.text(row["subject"])
+                        ?? Self.text(row["thread_name"]) ?? "A thread"
+                    threads.append(Thread(id: thread, tone: tone, title: title,
+                                          project: Self.text((row["project"] as? [String: Any])?["name"]),
+                                          since: Self.date(row["last_agent_at"]), mac: (row["machine"] as? String).flatMap { macs[$0] }))
                 }
             }
         }
+    }
+
+    /// A string worth showing, on one line; nil for anything else.
+    private static func text(_ value: Any?) -> String? {
+        let words = (value as? String)?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        return words.isEmpty ? nil : words
+    }
+
+    private static func date(_ value: Any?) -> Date? {
+        guard let text = value as? String else { return nil }
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)) ?? (try? Date.ISO8601FormatStyle().parse(text))
+    }
+
+    /// How long, as the agents card words it: "4 min", "1 hr 20 min", "2 days 3 hr".
+    static func age(_ seconds: TimeInterval) -> String {
+        let minutes = max(0, Int(seconds / 60)), hours = minutes / 60, days = hours / 24
+        return minutes < 60 ? "\(minutes) min"
+            : days < 1 ? (minutes % 60 == 0 ? "\(hours) hr" : "\(hours) hr \(minutes % 60) min")
+            : "\(days) day\(days == 1 ? "" : "s")" + (hours % 24 == 0 ? "" : " \(hours % 24) hr")
+    }
+
+    /// Pulse Preview's board: one thread holding up work, two waiting, an orange 3; sample words, no one's Inbox.
+    static func sample(now: Date) -> InboxBoard {
+        var board = InboxBoard()
+        board.holding = 1
+        board.waiting = 2
+        board.threads = [
+            Thread(id: "sample-1", tone: .holding, title: "Ship the new icon in this build?", project: "sample-app",
+                   since: now.addingTimeInterval(-4 * 60), mac: nil),
+            Thread(id: "sample-2", tone: .quiet, title: "Which of the two landing page layouts?", project: "sample-site",
+                   since: now.addingTimeInterval(-38 * 60), mac: nil),
+            Thread(id: "sample-3", tone: .quiet, title: "Keep the old settings file after the move?", project: "sample-app",
+                   since: now.addingTimeInterval(-3 * 3600), mac: "Mac mini"),
+        ]
+        return board
     }
 
     /// The number under the ring: every thread waiting on you.
@@ -52,6 +122,27 @@ struct InboxBoard: Equatable {
     /// address but not to an unqualified name.
     static func listURL(fromRecord data: Data) -> URL? {
         port(fromRecord: data).flatMap { URL(string: "http://localhost:\($0)/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1") }
+    }
+
+    /// The Inbox's live feed, the one its window listens to: every change here, and on the linked Macs (`machines=1`),
+    /// and snoozes starting and ending (`snoozes=1`: they write no record). No `window`: the Inbox counts only a stream
+    /// that names one as an open window, for its notifications and for `--open <thread>`.
+    static func feedURL(fromRecord data: Data) -> URL? {
+        port(fromRecord: data).flatMap { URL(string: "http://localhost:\($0)/api/inbox/events?machines=1&snoozes=1") }
+    }
+
+    /// Whether a feed event can move a thread in or out of the waiting sections, so the list is read again: a record
+    /// here or on a linked Mac, the linked Macs' snapshot, a snooze, and `hello`, which opens every stream (a reconnect
+    /// catches up). Not the Inbox's own status, the linked Macs' outbox or their delivery states.
+    static func refreshes(on event: some StringProtocol) -> Bool {
+        ["hello", "record", "machine", "machines", "snoozes"].contains(String(event))
+    }
+
+    /// A thread id Pulse may hand to `plannotator inbox --open`: Plannotator's own pattern (letters, digits, `_`, `-`,
+    /// up to 128), and never starting with `-`, which would read as an option.
+    static func isThreadID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 128 && !id.hasPrefix("-")
+            && id.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }
     }
 
     static func port(fromRecord data: Data) -> Int? {

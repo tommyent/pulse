@@ -66,6 +66,50 @@ enum InboxChecks {
         assert(!InboxBoard.isInboxApp(start: "https://localhost:64846/", port: 64846))
         assert(!InboxBoard.isInboxApp(start: "http://localhost/", port: 64846))
 
-        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app")
+        // the card's rows: in the Inbox's order, each once; the open question first, then the subject, then the name;
+        // the project, the agent's last message, and a linked Mac's name (this Mac's threads carry none)
+        let rows = InboxBoard(list: Data("""
+        {"self":"ibx_here",
+         "machines":[{"id":"ibx_here","name":"air","self":true},{"id":"ibx_mini","name":"Mac  mini"}],
+         "sections":[
+          {"id":"holding","threads":[{"thread_id":"h1","subject":"Beta","thread_name":"Beta release","machine":"ibx_mini",
+            "project":{"id":"p1","name":"meantime"},"last_agent_at":"2026-12-17T14:08:15.673Z",
+            "questions":{"open":1,"prompt":"Which version\\nshould the beta be?","holds_up":["the beta"]}}]},
+          {"id":"waiting","threads":[
+            {"thread_id":"w1","subject":"  ","thread_name":"Plan","machine":"ibx_here","last_agent_at":"2026-12-17T14:00:00Z",
+             "questions":{"open":1,"prompt":null}},
+            {"thread_id":"w2","machine":"ibx_gone","project":{"name":""},"last_agent_at":"yesterday"},
+            {"thread_id":"h1","subject":"listed twice"}]},
+          {"id":"new","threads":[{"thread_id":"n1","subject":"a report: not on the card"}]}
+         ]}
+        """.utf8))
+        guard let rows else { fatalError("a list with rows must parse") }
+        assert(rows.threads.map(\.id) == ["h1", "w1", "w2"], "\(rows.threads.map(\.id))")
+        assert(rows.threads.map(\.tone) == [.holding, .quiet, .quiet])
+        assert(rows.threads.map(\.title) == ["Which version should the beta be?", "Plan", "A thread"], "\(rows.threads.map(\.title))")
+        assert(rows.threads.map(\.project) == ["meantime", nil, nil])
+        assert(rows.threads.map(\.mac) == ["Mac mini", nil, nil], "linked Mac named, this Mac and an unknown one not")
+        let asked = Date(timeIntervalSince1970: 1_797_516_495.673)   // 2026-12-17T14:08:15.673Z
+        assert(abs((rows.threads[0].since ?? .distantPast).timeIntervalSince(asked)) < 0.001, "\(String(describing: rows.threads[0].since))")
+        assert(rows.threads[1].since == Date(timeIntervalSince1970: 1_797_516_000), "without fractional seconds too")
+        assert(rows.threads[2].since == nil)
+        assert(rows.threads[0].detail(now: asked.addingTimeInterval(4 * 60 + 59)) == "meantime · 4 min · on Mac mini")
+        assert(rows.threads[2].detail(now: asked) == "")
+        assert(InboxBoard.age(-30) == "0 min" && InboxBoard.age(3600) == "1 hr" && InboxBoard.age(4800) == "1 hr 20 min")
+        assert(InboxBoard.age(86_400) == "1 day" && InboxBoard.age(2 * 86_400 + 3 * 3600 + 59) == "2 days 3 hr")
+        let sample = InboxBoard.sample(now: asked)
+        assert(sample.number == sample.threads.count && sample.tone == .holding)
+
+        // the live feed: same port, never a window; the events that can move a thread, and only those
+        assert(InboxBoard.feedURL(fromRecord: record)?.absoluteString == "http://localhost:64846/api/inbox/events?machines=1&snoozes=1")
+        assert(InboxBoard.feedURL(fromRecord: Data(#"{"port":0}"#.utf8)) == nil)
+        for event in ["hello", "record", "machine", "machines", "snoozes"] { assert(InboxBoard.refreshes(on: event), event) }
+        for event in ["status", "outbox", "deliveries", "heartbeat", "reach", "", "Record"] { assert(!InboxBoard.refreshes(on: event), event) }
+
+        // a thread id handed to `plannotator inbox --open`: Plannotator's pattern, never an option
+        assert(InboxBoard.isThreadID("msg_01MA210M2EB6SWRDRJWQMRZBKF") && InboxBoard.isThreadID("thr-1"))
+        for id in ["", "--open", "-x", "a b", "a;b", "ä", String(repeating: "a", count: 129)] { assert(!InboxBoard.isThreadID(id), id) }
+
+        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app, the card's rows, the live feed, thread ids")
     }
 }

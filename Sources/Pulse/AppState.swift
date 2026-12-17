@@ -215,7 +215,7 @@ final class AppState: ObservableObject {
     @Published var selected: AccountID = .claude { didSet { selectedPool = 0 } }
     @Published var selectedPool = 0   // which of the selected account's rings opened the card (`[UsageWindow].pools`)
     @Published var cardVisible = false { didSet { if !cardVisible, agentsByKeyboard { agentsByKeyboard = false } } }
-    /// "battery" or "agents": the open card is that ring's, not the selected account's.
+    /// "battery", "agents" or "inbox": the open card is that ring's, not the selected account's.
     @Published var sideCard: String? { didSet { if sideCard != "agents", agentsByKeyboard { agentsByKeyboard = false } } }
     /// The agents card was opened by its shortcut and holds the keyboard (↑ ↓ Return Esc) until it closes. Like the
     /// pet's card it then stays open when the pointer passes over it and leaves.
@@ -362,7 +362,7 @@ final class AppState: ObservableObject {
         return snapshots[id]?.displaySnapshot(now: now)
     }
 
-    /// The battery's card or the agents': a second click on the same ring closes it.
+    /// The battery's, the agents' or the Inbox's card: a second click on the same ring closes it.
     func toggleSide(_ card: String) {
         guard !dragging else { return }
         petVisible = false
