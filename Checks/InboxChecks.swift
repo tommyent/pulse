@@ -67,7 +67,7 @@ enum InboxChecks {
         assert(!InboxBoard.isInboxApp(start: "http://localhost/", port: 64846))
 
         // the card's rows: in the Inbox's order, each once; the open question first, then the subject, then the name;
-        // the project, the agent's last message, and a linked Mac's name (this Mac's threads carry none)
+        // the project, when its oldest open question was asked, and a linked Mac's name (this Mac's threads carry none)
         let rows = InboxBoard(list: Data("""
         {"self":"ibx_here",
          "machines":[{"id":"ibx_here","name":"air","self":true},{"id":"ibx_mini","name":"Mac  mini"}],
@@ -76,24 +76,26 @@ enum InboxChecks {
             "project":{"id":"p1","name":"meantime"},"waiting_since":"2026-12-17T14:08:15.673Z","last_agent_at":"2026-12-17T16:00:00Z",
             "questions":{"open":1,"prompt":"Which version\\nshould the beta be?","holds_up":["the beta"]}}]},
           {"id":"waiting","threads":[
-            {"thread_id":"w1","subject":"  ","thread_name":"Plan","machine":"ibx_here","waiting_since":null,"last_agent_at":"2026-12-17T14:00:00Z",
-             "questions":{"open":1,"prompt":null}},
-            {"thread_id":"w2","machine":"ibx_gone","project":{"name":""},"last_agent_at":"yesterday"},
+            {"thread_id":"w1","subject":"  ","thread_name":"Plan","machine":"ibx_here","waiting_since":null,"plan_waiting":true,
+             "last_agent_at":"2026-12-17T14:00:00Z","questions":{"open":0,"prompt":null}},
+            {"thread_id":"w2","machine":"ibx_gone","project":{"name":""},"waiting_since":"yesterday"},
+            {"thread_id":"w3","waiting_since":"2026-12-17T14:00:00Z"},
             {"thread_id":"h1","subject":"listed twice"}]},
           {"id":"new","threads":[{"thread_id":"n1","subject":"a report: not on the card"}]}
          ]}
         """.utf8))
         guard let rows else { fatalError("a list with rows must parse") }
-        assert(rows.threads.map(\.id) == ["h1", "w1", "w2"], "\(rows.threads.map(\.id))")
-        assert(rows.threads.map(\.tone) == [.holding, .quiet, .quiet])
-        assert(rows.threads.map(\.title) == ["Which version should the beta be?", "Plan", "A thread"], "\(rows.threads.map(\.title))")
-        assert(rows.threads.map(\.project) == ["meantime", nil, nil])
-        assert(rows.threads.map(\.mac) == ["Mac mini", nil, nil], "linked Mac named, this Mac and an unknown one not")
+        assert(rows.threads.map(\.id) == ["h1", "w1", "w2", "w3"], "\(rows.threads.map(\.id))")
+        assert(rows.threads.map(\.tone) == [.holding, .quiet, .quiet, .quiet])
+        assert(rows.threads.map(\.title) == ["Which version should the beta be?", "Plan", "A thread", "A thread"], "\(rows.threads.map(\.title))")
+        assert(rows.threads.map(\.project) == ["meantime", nil, nil, nil])
+        assert(rows.threads.map(\.mac) == ["Mac mini", nil, nil, nil], "linked Mac named, this Mac and an unknown one not")
         let asked = Date(timeIntervalSince1970: 1_797_516_495.673)   // 2026-12-17T14:08:15.673Z
         // since the oldest open question, not the agent's later messages
         assert(abs((rows.threads[0].since ?? .distantPast).timeIntervalSince(asked)) < 0.001, "\(String(describing: rows.threads[0].since))")
-        assert(rows.threads[1].since == Date(timeIntervalSince1970: 1_797_516_000), "no open question: the agent's last message, without fractional seconds too")
-        assert(rows.threads[2].since == nil)
+        assert(rows.threads[1].since == nil, "a plan waits with no question: no age, not the agent's last message")
+        assert(rows.threads[2].since == nil, "an unreadable date")
+        assert(rows.threads[3].since == Date(timeIntervalSince1970: 1_797_516_000), "without fractional seconds too")
         assert(rows.threads[0].detail(now: asked.addingTimeInterval(4 * 60 + 59)) == "meantime · 4 min · on Mac mini")
         assert(rows.threads[2].detail(now: asked) == "")
         assert(InboxBoard.age(-30) == "0 min" && InboxBoard.age(3600) == "1 hr" && InboxBoard.age(4800) == "1 hr 20 min")
