@@ -1,4 +1,4 @@
-// Run: swiftc Sources/Pulse/Inbox.swift Checks/InboxChecks.swift -o /tmp/pulse-inbox-check && /tmp/pulse-inbox-check
+// Run: swiftc Sources/Pulse/Inbox.swift Sources/Pulse/Arrivals.swift Checks/InboxChecks.swift -o /tmp/pulse-inbox-check && /tmp/pulse-inbox-check
 import Foundation
 
 @main
