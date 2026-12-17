@@ -522,7 +522,6 @@ struct GrooveRing<Mark: View>: View {
     var twoTracks = false
     var hub = true
     var disc: Double? = nil      // the cap disc's level, 0 to 1; nil = none
-    var raiseMark = true         // the mark stands on the hub; false = drawn flat
     @ViewBuilder var mark: Mark
 
     var body: some View {
@@ -576,22 +575,18 @@ struct GrooveRing<Mark: View>: View {
                     for s in groove.pressInner { ctx.innerShadow(well, s, u) }
                 }
                 if let symbol = ctx.resolveSymbol(id: 0) {
-                    if raiseMark {
-                        for s in groove.logoDrop {
-                            var shade = ctx
-                            shade.addFilter(.shadow(color: s.color(), radius: s.blur * u / 2, x: s.x * u, y: s.y * u, options: .shadowOnly))
-                            shade.draw(symbol, at: c)
-                        }
+                    for s in groove.logoDrop {
+                        var shade = ctx
+                        shade.addFilter(.shadow(color: s.color(), radius: s.blur * u / 2, x: s.x * u, y: s.y * u, options: .shadowOnly))
+                        shade.draw(symbol, at: c)
                     }
                     ctx.draw(symbol, at: c)
-                    if raiseMark {
-                        ctx.drawLayer { layer in
-                            layer.clipToLayer { $0.draw(symbol, at: c) }
-                            for s in groove.logoInner {
-                                var edge = layer
-                                edge.addFilter(.shadow(color: s.color(), radius: s.blur * u / 2, x: s.x * u, y: s.y * u, options: [.invertsAlpha, .shadowOnly]))
-                                edge.draw(symbol, at: c)
-                            }
+                    ctx.drawLayer { layer in
+                        layer.clipToLayer { $0.draw(symbol, at: c) }
+                        for s in groove.logoInner {
+                            var edge = layer
+                            edge.addFilter(.shadow(color: s.color(), radius: s.blur * u / 2, x: s.x * u, y: s.y * u, options: [.invertsAlpha, .shadowOnly]))
+                            edge.draw(symbol, at: c)
                         }
                     }
                 }

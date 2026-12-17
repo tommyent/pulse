@@ -81,6 +81,8 @@ private struct PoolIcon: View {
                     claude.offset(x: -size * 0.23, y: -size * 0.24)
                     gpt.offset(x: size * 0.23, y: size * 0.23)
                 }
+                // one layer: beside the tinted logo, Groove's lit edge otherwise takes the colour logo for empty and greys it
+                .compositingGroup()
             }
         } else {
             BrandIcon(account: account, size: size, ink: ink)
@@ -257,7 +259,7 @@ struct RingView: View, Animatable {
                     let mark = PoolIcon(account: account, pool: poolName, size: size * (secondary == nil ? 0.4 : 0.38), ink: groove.onFace.color)
                     GrooveRing(groove: groove, size: size, colour: skin.accent(account, pool: pool),
                                outer: percent.map(shown), inner: secondary.map(shown), twoTracks: secondary != nil,
-                               disc: hasDisc ? discLevel : nil, raiseMark: !mark.isPair) {
+                               disc: hasDisc ? discLevel : nil) {
                         mark
                     }
                 } else {
@@ -555,7 +557,7 @@ struct UsageCard: View {
             HStack(spacing: 8) {
                 let name = windows.first?.pool
                 let mark = PoolIcon(account: snapshot.id, pool: name, size: 17, ink: skin.primary, header: true)
-                if mark.isPair { mark } else { mark.raised(skin) }
+                mark.raised(skin)
                 Text(name.map { "\(snapshot.displayName) · \($0.replacingOccurrences(of: " and ", with: " & "))" } ?? "\(snapshot.displayName) Usage").font(.headline).embossed(skin, size: 13)
                 Spacer()
                 Text(snapshot.planLabel).font(.caption).foregroundStyle(.pulseSecondary).embossed(skin, size: 10)
