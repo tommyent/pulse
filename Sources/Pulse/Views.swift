@@ -1218,7 +1218,7 @@ struct OverlayView: View {
                 // on the minimized rail: a tick while a thread waits on you, longer for each one, in the ring's colour
                 .overlay(alignment: tuckBand.alignment) {
                     let tick = board?.tick ?? 0
-                    Capsule().fill(board?.tone == .stopped ? Color.red : board?.tone == .holding ? Color.orange : Color.gray)
+                    Capsule().fill(board?.tone.colour ?? .gray)
                         .frame(width: vertical ? 3 : tick, height: vertical ? tick : 3)
                         .offset(tuckBand.offset)
                         .opacity(state.tuckedAway && tick > 0 ? 1 : 0)

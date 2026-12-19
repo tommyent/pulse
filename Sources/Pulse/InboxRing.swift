@@ -78,15 +78,23 @@ final class InboxMonitor: ObservableObject {
             timer = t
             feed = Task { await listen() }
         case .preview:
-            board = InboxBoard.sample(now: .now)   // one holding up work, two waiting: an orange 3
-            // as if a thread arrived now and every 30 s, so the pulse can be seen
-            state?.arrived("inbox")
-            let t = Timer(timeInterval: 30, repeats: true) { _ in MainActor.assumeIsolated { InboxMonitor.shared.state?.arrived("inbox") } }
+            // as if a thread arrived now and every 30 s, so the pulse can be seen: on the sample's teal 3, then on its two
+            // plain waiting threads alone, an orange 2, so both colours can be seen
+            previewArrival()
+            let t = Timer(timeInterval: 30, repeats: true) { _ in MainActor.assumeIsolated { InboxMonitor.shared.previewArrival() } }
             RunLoop.main.add(t, forMode: .common)
             timer = t
         case .inert:
             board = nil
         }
+    }
+
+    private var previewHolding = false
+
+    private func previewArrival() {
+        previewHolding.toggle()
+        board = InboxBoard.sample(now: .now, holding: previewHolding)
+        state?.arrived("inbox")
     }
 
     private func read() {
@@ -266,8 +274,19 @@ final class InboxMonitor: ObservableObject {
 /// about 80 ms to draw at each new size, too slow while the rail grows.
 private let inboxMark = Bundle.pulseResources.url(forResource: "Resources/inbox", withExtension: "png").flatMap(NSImage.init(contentsOf:))
 
-/// The rail's Plannotator Inbox ring: red while a thread is stopped on you, orange while one holds up work, and under it
-/// (grown) how many threads wait on you; "–" while the Inbox can't be read.
+extension InboxBoard.Tone {
+    /// The Inbox's colours on the ring, the tucked rail's tick and the card's rows (the owner's pick, 2026-12-19).
+    var colour: Color {
+        switch self {
+        case .stopped: .red
+        case .holding: .teal
+        case .quiet: .orange   // waiting on you, neither stopped nor holding up work
+        }
+    }
+}
+
+/// The rail's Plannotator Inbox ring: filled while a thread waits on you, in its `Tone.colour`, and under it (grown) how
+/// many threads wait on you; "–" while the Inbox can't be read.
 struct InboxRing: View, Animatable {
     var animatableData: CGFloat { get { size } set { size = newValue } }   // as RingView's
     @Environment(\.pulseSkin) private var skin
@@ -278,7 +297,8 @@ struct InboxRing: View, Animatable {
     var arrived: Date?   // a thread joined the ones waiting on you: the ring pulses (`ArrivalPulse`)
 
     var body: some View {
-        let tone: Color? = switch board?.tone ?? .quiet { case .quiet: nil; case .holding: .orange; case .stopped: .red }
+        let waits = (board?.number ?? 0) > 0
+        let tone: Color? = waits ? board?.tone.colour : nil
         let layout = ringItemLayout(beside: beside)
         layout {
             let mark = Group {
@@ -289,7 +309,7 @@ struct InboxRing: View, Animatable {
                     Image(systemName: "tray.fill").font(.system(size: size * 0.3)).foregroundStyle(.primary)
                 }
             }
-            .opacity((board?.number ?? 0) > 0 ? 1 : 0.5)
+            .opacity(waits ? 1 : 0.5)
             ZStack {
                 if let groove = skin.groove {
                     // on the hub, raised, as the usage rings' logos
@@ -300,7 +320,8 @@ struct InboxRing: View, Animatable {
                 }
             }
             .frame(width: size, height: size)
-            .modifier(ArrivalPulse(since: arrived, colour: tone, size: size))
+            // answered while it pulses, with nothing left waiting: the pulse ends there, never a glow round an empty ring
+            .modifier(ArrivalPulse(since: waits ? arrived : nil, colour: tone, size: size))
             if showCount {
                 PercentText(text: board.map { "\($0.number)" } ?? "–", beside: beside)
                     .foregroundStyle(skin.primary)
@@ -374,7 +395,7 @@ private struct InboxThreadRow: View {
         Button { open(thread.id) } label: {
             HStack(alignment: .top, spacing: 8) {
                 Circle()
-                    .fill(thread.tone == .stopped ? Color.red : thread.tone == .holding ? Color.orange : Color.secondary.opacity(0.6))
+                    .fill(thread.tone.colour)
                     .frame(width: 7, height: 7).padding(.top, 4)
                 VStack(alignment: .leading, spacing: 2) {
                     // the agent's words: plain, never Markdown
@@ -415,7 +436,7 @@ struct InboxSettingsSection: View {
             } label: {
                 Text("Show the Plannotator Inbox on the rail")
                 Text(preview ? "Preview shows sample threads, not your Inbox, and pulses the ring every 30 seconds as if one arrived."
-                     : "Counts the threads waiting on you, on this Mac and the Macs its Inbox links to: red when one is stopped on you, orange when one holds up work. Click the ring to see them, and a thread on this Mac to open it in the Inbox. Pulse follows the Inbox’s changes as they happen and keeps only what the card shows of the waiting threads, and the ids that open them, in memory.")
+                     : "Counts the threads waiting on you, on this Mac and the Macs its Inbox links to: red when one is stopped on you, teal when one holds up work, orange for the rest. Click the ring to see them, and a thread on this Mac to open it in the Inbox. Pulse follows the Inbox’s changes as they happen and keeps only what the card shows of the waiting threads, and the ids that open them, in memory.")
             }
         }
     }

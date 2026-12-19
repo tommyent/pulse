@@ -90,10 +90,11 @@ struct InboxBoard: Equatable {
             : "\(days) day\(days == 1 ? "" : "s")" + (hours % 24 == 0 ? "" : " \(hours % 24) hr")
     }
 
-    /// Pulse Preview's board: one thread holding up work, two waiting, an orange 3; sample words, no one's Inbox.
-    static func sample(now: Date) -> InboxBoard {
+    /// Pulse Preview's board: one thread holding up work, two waiting, a teal 3; without `holding`, the two waiting
+    /// alone, an orange 2. Sample words, no one's Inbox.
+    static func sample(now: Date, holding: Bool = true) -> InboxBoard {
         var board = InboxBoard()
-        board.holding = 1
+        board.holding = holding ? 1 : 0
         board.waiting = 2
         board.threads = [
             Thread(id: "sample-1", tone: .holding, title: "Ship the new icon in this build?", project: "sample-app",
@@ -102,13 +103,13 @@ struct InboxBoard: Equatable {
                    since: now.addingTimeInterval(-38 * 60), mac: nil),
             Thread(id: "sample-3", tone: .quiet, title: "Keep the old settings file after the move?", project: "sample-app",
                    since: now.addingTimeInterval(-3 * 3600), mac: "Mac mini"),
-        ]
+        ].filter { holding || $0.tone != .holding }
         return board
     }
 
     /// The number under the ring: every thread waiting on you.
     var number: Int { stopped + holding + waiting }
-    /// Red while a thread is stopped on you, orange while one holds up work.
+    /// A thread stopped on you over one holding up work over one waiting alone (`Tone.colour` in the app).
     var tone: Tone { stopped > 0 ? .stopped : holding > 0 ? .holding : .quiet }
     /// The tick on the tucked rail, as the agents ring's: 4 pt for each thread, up to 20; none at 0.
     var tick: Double { number == 0 ? 0 : min(20, 4 + 4 * Double(number)) }

@@ -24,7 +24,7 @@ enum InboxChecks {
         assert(board.tick == 20)
         assert(board.spoken == "1 stopped on you, 2 holding up work, 1 waiting on you", board.spoken)
 
-        // colour: red only for a stop, orange for a hold, plain for waiting alone
+        // tone: a stop over a hold over waiting alone (red, teal, orange: `Tone.colour`)
         let holding = InboxBoard(list: Data(#"{"sections":[{"id":"stopped","threads":[]},{"id":"holding","threads":[{"thread_id":"a"}]}]}"#.utf8))
         assert(holding?.tone == .holding && holding?.number == 1 && holding?.tick == 8)
         let waiting = InboxBoard(list: Data(#"{"sections":[{"id":"waiting","threads":[{"thread_id":"a"},{"thread_id":"b"}]}]}"#.utf8))
@@ -102,6 +102,8 @@ enum InboxChecks {
         assert(InboxBoard.age(86_400) == "1 day" && InboxBoard.age(2 * 86_400 + 3 * 3600 + 59) == "2 days 3 hr")
         let sample = InboxBoard.sample(now: asked)
         assert(sample.number == sample.threads.count && sample.tone == .holding)
+        let plain = InboxBoard.sample(now: asked, holding: false)   // Preview's other arrival: an orange 2
+        assert(plain.number == 2 && plain.threads.count == 2 && plain.tone == .quiet)
 
         // the live feed: same port, never a window; the events that can move a thread, and only those
         assert(InboxBoard.feedURL(fromRecord: record)?.absoluteString == "http://localhost:64846/api/inbox/events?machines=1&snoozes=1")
