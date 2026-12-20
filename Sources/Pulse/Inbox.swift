@@ -12,7 +12,7 @@ struct InboxBoard: Equatable {
     /// Those threads, in the Inbox's order: the card's rows.
     var threads: [Thread] = []
 
-    enum Tone { case quiet, holding, stopped }
+    enum Tone { case waiting, holding, stopped }
 
     /// One thread waiting on you, as the card lists it. Its words are the agents': shown as plain text, never Markdown.
     struct Thread: Equatable, Identifiable {
@@ -56,7 +56,7 @@ struct InboxBoard: Equatable {
                     switch id {
                     case "stopped": stopped += 1; tone = .stopped
                     case "holding": holding += 1; tone = .holding
-                    default: waiting += 1; tone = .quiet
+                    default: waiting += 1; tone = .waiting
                     }
                     let title = Self.text((row["questions"] as? [String: Any])?["prompt"]) ?? Self.text(row["subject"])
                         ?? Self.text(row["thread_name"]) ?? "A thread"
@@ -99,9 +99,9 @@ struct InboxBoard: Equatable {
         board.threads = [
             Thread(id: "sample-1", tone: .holding, title: "Ship the new icon in this build?", project: "sample-app",
                    since: now.addingTimeInterval(-4 * 60), mac: nil),
-            Thread(id: "sample-2", tone: .quiet, title: "Which of the two landing page layouts?", project: "sample-site",
+            Thread(id: "sample-2", tone: .waiting, title: "Which of the two landing page layouts?", project: "sample-site",
                    since: now.addingTimeInterval(-38 * 60), mac: nil),
-            Thread(id: "sample-3", tone: .quiet, title: "Keep the old settings file after the move?", project: "sample-app",
+            Thread(id: "sample-3", tone: .waiting, title: "Keep the old settings file after the move?", project: "sample-app",
                    since: now.addingTimeInterval(-3 * 3600), mac: "Mac mini"),
         ].filter { holding || $0.tone != .holding }
         return board
@@ -109,8 +109,8 @@ struct InboxBoard: Equatable {
 
     /// The number under the ring: every thread waiting on you.
     var number: Int { stopped + holding + waiting }
-    /// A thread stopped on you over one holding up work over one waiting alone (`Tone.colour` in the app).
-    var tone: Tone { stopped > 0 ? .stopped : holding > 0 ? .holding : .quiet }
+    /// A thread stopped on you over one holding up work over one waiting alone; nil when nothing waits (`Tone.colour` in the app).
+    var tone: Tone? { stopped > 0 ? .stopped : holding > 0 ? .holding : waiting > 0 ? .waiting : nil }
     /// The tick on the tucked rail, as the agents ring's: 4 pt for each thread, up to 20; none at 0.
     var tick: Double { number == 0 ? 0 : min(20, 4 + 4 * Double(number)) }
 

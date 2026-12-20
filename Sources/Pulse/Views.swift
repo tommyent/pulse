@@ -214,21 +214,27 @@ struct ArrivalPulse: ViewModifier {
     let size: CGFloat
     @State private var running = false
 
+    static func shadowColour(for colour: Color?) -> Color { colour ?? .clear }
+    static func isActive(since: Date?, colour: Color?, running: Bool) -> Bool { running && since != nil && colour != nil }
+
     func body(content: Content) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running)) { context in
-            let swell = running ? Arrivals.swell(at: context.date.timeIntervalSince(since ?? context.date)) : 0
+        let active = Self.isActive(since: since, colour: colour, running: running)
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active)) { context in
+            let swell = active ? Arrivals.swell(at: context.date.timeIntervalSince(since ?? context.date)) : 0
             content
                 .scaleEffect(1 + 0.08 * swell)
-                .shadow(color: (colour ?? .primary).opacity(0.8 * swell), radius: size * 0.2 * swell)
+                .shadow(color: Self.shadowColour(for: colour).opacity(0.8 * swell), radius: size * 0.2 * swell)
         }
-        .task(id: since) {
+        .task(id: PulseTask(since: since, hasColour: colour != nil)) {
             let left = since.map { $0.addingTimeInterval(Arrivals.length).timeIntervalSinceNow } ?? 0
-            guard left > 0, !reduceMotion else { return running = false }
+            guard colour != nil, left > 0, !reduceMotion else { return running = false }
             running = true
             try? await Task.sleep(for: .seconds(left))
             if !Task.isCancelled { running = false }
         }
     }
+
+    private struct PulseTask: Equatable { let since: Date?; let hasColour: Bool }
 }
 
 /// A ring's badge in its frame's corner: the near-limit mark, the paused mic, the agents ring's tick. Flat in flat themes,
@@ -1218,7 +1224,7 @@ struct OverlayView: View {
                 // on the minimized rail: a tick while a thread waits on you, longer for each one, in the ring's colour
                 .overlay(alignment: tuckBand.alignment) {
                     let tick = board?.tick ?? 0
-                    Capsule().fill(board?.tone.colour ?? .gray)
+                    Capsule().fill(board?.tone?.colour ?? .gray)
                         .frame(width: vertical ? 3 : tick, height: vertical ? tick : 3)
                         .offset(tuckBand.offset)
                         .opacity(state.tuckedAway && tick > 0 ? 1 : 0)

@@ -28,11 +28,11 @@ enum InboxChecks {
         let holding = InboxBoard(list: Data(#"{"sections":[{"id":"stopped","threads":[]},{"id":"holding","threads":[{"thread_id":"a"}]}]}"#.utf8))
         assert(holding?.tone == .holding && holding?.number == 1 && holding?.tick == 8)
         let waiting = InboxBoard(list: Data(#"{"sections":[{"id":"waiting","threads":[{"thread_id":"a"},{"thread_id":"b"}]}]}"#.utf8))
-        assert(waiting?.tone == .quiet && waiting?.number == 2 && waiting?.tick == 12)
+        assert(waiting?.tone == .waiting && waiting?.number == 2 && waiting?.tick == 12)
 
-        // nothing waiting: 0, no tick
+        // nothing waiting: 0, no tick, no tone
         let empty = InboxBoard(list: Data(#"{"sections":[{"id":"stopped","threads":[]},{"id":"holding","threads":[]},{"id":"waiting","threads":[]},{"id":"quiet","threads":[{"thread_id":"q"}]}]}"#.utf8))
-        assert(empty == InboxBoard() && empty?.number == 0 && empty?.tick == 0)
+        assert(empty == InboxBoard() && empty?.number == 0 && empty?.tick == 0 && empty?.tone == nil && InboxBoard().tone == nil)
         assert(empty?.spoken == "Nothing waiting on you")
 
         // a format Pulse doesn't know is unreadable, never a quiet 0
@@ -86,7 +86,7 @@ enum InboxChecks {
         """.utf8))
         guard let rows else { fatalError("a list with rows must parse") }
         assert(rows.threads.map(\.id) == ["h1", "w1", "w2", "w3"], "\(rows.threads.map(\.id))")
-        assert(rows.threads.map(\.tone) == [.holding, .quiet, .quiet, .quiet])
+        assert(rows.threads.map(\.tone) == [.holding, .waiting, .waiting, .waiting])
         assert(rows.threads.map(\.title) == ["Which version should the beta be?", "Plan", "A thread", "A thread"], "\(rows.threads.map(\.title))")
         assert(rows.threads.map(\.project) == ["meantime", nil, nil, nil])
         assert(rows.threads.map(\.mac) == ["Mac mini", nil, nil, nil], "linked Mac named, this Mac and an unknown one not")
@@ -103,7 +103,7 @@ enum InboxChecks {
         let sample = InboxBoard.sample(now: asked)
         assert(sample.number == sample.threads.count && sample.tone == .holding)
         let plain = InboxBoard.sample(now: asked, holding: false)   // Preview's other arrival: an orange 2
-        assert(plain.number == 2 && plain.threads.count == 2 && plain.tone == .quiet)
+        assert(plain.number == 2 && plain.threads.count == 2 && plain.tone == .waiting)
 
         // the live feed: same port, never a window; the events that can move a thread, and only those
         assert(InboxBoard.feedURL(fromRecord: record)?.absoluteString == "http://localhost:64846/api/inbox/events?machines=1&snoozes=1")

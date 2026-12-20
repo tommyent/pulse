@@ -209,7 +209,8 @@ enum SettingsStateChecks {
         checkBreakPet()
         checkBreakOverlayEscape()
         checkAgentsCard()
-        print("Settings state checks passed: saved values preserved, Tint migrated, unreadable values cost only themselves and are kept in a copy, plain track grey without keylines in both looks, the agents card by Mac with its keyboard row in view")
+        checkArrivalPulse()
+        print("Settings state checks passed: saved values preserved, Tint migrated, unreadable values cost only themselves and are kept in a copy, plain track grey without keylines in both looks, the agents card by Mac with its keyboard row in view, ring arrival pulses clear and never glow while empty")
     }
 
     @MainActor private static func checkBreakPet() {
@@ -1014,6 +1015,38 @@ enum SettingsStateChecks {
 
     private static func context(_ ctx: CGContext, x: Int, y: Int, width: Int) -> [UInt8] {
         Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self).advanced(by: (y * width + x) * 4), count: 4))
+    }
+
+    @MainActor private static func checkArrivalPulse() {
+        let now = Date()
+        let state = AppState(fileExists: { _ in false }, schedulePoll: { _ in })
+        state.arrived("agents")
+        state.arrived("inbox")
+        assert(state.arrival("agents") != nil && state.arrival("inbox") != nil)
+        state.clearArrival("agents")
+        assert(state.arrival("agents") == nil && state.arrival("inbox") != nil)
+        state.clearArrival("inbox")
+        assert(state.arrival("inbox") == nil)
+
+        let working = AgentBoard([BreakAgent(id: "w1", app: .claude, blocked: false)], now: now)
+        let waiting = AgentBoard([BreakAgent(id: "b1", app: .claude, blocked: true, since: now)], now: now)
+        let failed = AgentBoard([BreakAgent(id: "f1", app: .codex, blocked: false, failed: true, since: now)], now: now)
+        assert(AgentsRing.pulseSince(working, arrived: now) == nil, "quiet agents ring must not pulse")
+        assert(AgentsRing.pulseSince(waiting, arrived: now) == now)
+        assert(AgentsRing.pulseSince(failed, arrived: now) == now)
+
+        assert(!ArrivalPulse.isActive(since: now, colour: nil, running: true), "uncoloured ring must never pulse")
+        assert(!ArrivalPulse.isActive(since: nil, colour: .orange, running: true))
+        assert(!ArrivalPulse.isActive(since: now, colour: .orange, running: false))
+        assert(ArrivalPulse.isActive(since: now, colour: .orange, running: true))
+        assert(ArrivalPulse.shadowColour(for: nil) == .clear, "no .primary glow fallback when uncoloured")
+        assert(ArrivalPulse.shadowColour(for: .orange) == .orange)
+
+        assert(InboxBoard().tone?.colour == nil, "empty Inbox board has no colour")
+        assert(InboxBoard.sample(now: now, holding: false).tone?.colour == .orange)
+        assert(InboxBoard.sample(now: now, holding: true).tone?.colour == .teal)
+        let stopped = InboxBoard(list: Data(#"{"sections":[{"id":"stopped","threads":[{"thread_id":"s1"}]}]}"#.utf8))
+        assert(stopped?.tone?.colour == .red)
     }
 
     @MainActor private static func checkTrackRendering() {

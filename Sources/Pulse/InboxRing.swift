@@ -68,7 +68,11 @@ final class InboxMonitor: ObservableObject {
         timer = nil
         feed?.cancel()
         feed = nil
-        guard on else { return board = nil }
+        guard on else {
+            board = nil
+            state?.clearArrival("inbox")
+            return
+        }
         switch PulseFlavor.current {
         case .real:
             read()
@@ -111,6 +115,7 @@ final class InboxMonitor: ObservableObject {
             guard on else { return }
             if fresh != board { board = fresh }
             if arrivals.update(fresh.map { Set($0.threads.map(\.id)) }) { state?.arrived("inbox") }
+            else if fresh?.number ?? 0 == 0 { state?.clearArrival("inbox") }
             if readAgain {
                 readAgain = false
                 read()
@@ -280,7 +285,7 @@ extension InboxBoard.Tone {
         switch self {
         case .stopped: .red
         case .holding: .teal
-        case .quiet: .orange   // waiting on you, neither stopped nor holding up work
+        case .waiting: .orange   // waiting on you, neither stopped nor holding up work
         }
     }
 }
@@ -297,8 +302,8 @@ struct InboxRing: View, Animatable {
     var arrived: Date?   // a thread joined the ones waiting on you: the ring pulses (`ArrivalPulse`)
 
     var body: some View {
-        let waits = (board?.number ?? 0) > 0
-        let tone: Color? = waits ? board?.tone.colour : nil
+        let tone = board?.tone?.colour
+        let waits = tone != nil
         let layout = ringItemLayout(beside: beside)
         layout {
             let mark = Group {
@@ -391,7 +396,7 @@ private struct InboxThreadRow: View {
 
     var body: some View {
         let detail = thread.detail(now: now)
-        let state = switch thread.tone { case .stopped: "Stopped on you"; case .holding: "Holding up work"; case .quiet: "Waiting on you" }
+        let state = switch thread.tone { case .stopped: "Stopped on you"; case .holding: "Holding up work"; case .waiting: "Waiting on you" }
         Button { open(thread.id) } label: {
             HStack(alignment: .top, spacing: 8) {
                 Circle()

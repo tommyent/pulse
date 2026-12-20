@@ -39,6 +39,10 @@ struct AgentsRing: View, Animatable {
     var held = false     // a quiet rule the ring explains is holding something back (`AgentHold.explained`)
     var arrived: Date?   // a new wait or failure: the ring pulses (`ArrivalPulse`)
 
+    static func pulseSince(_ board: AgentBoard, arrived: Date?) -> Date? {
+        board.tone == .quiet ? nil : arrived
+    }
+
     var body: some View {
         let layout = ringItemLayout(beside: beside)
         let tone: Color? = switch board.tone { case .quiet: nil; case .waiting: .orange; case .failed: .red }
@@ -58,7 +62,8 @@ struct AgentsRing: View, Animatable {
             .frame(width: size, height: size)
             .overlay(alignment: .topTrailing) { if board.justFinished { badge("checkmark") } }
             .overlay(alignment: .bottomTrailing) { if held { badge("bell.slash.fill") } }
-            .modifier(ArrivalPulse(since: arrived, colour: tone, size: size))
+            // answered or cleared while it pulses, with nobody needing you: the pulse ends there, never a glow round an empty ring
+            .modifier(ArrivalPulse(since: Self.pulseSince(board, arrived: arrived), colour: tone, size: size))
             if showCount {
                 PercentText(text: "\(board.number)", beside: beside)
                     .foregroundStyle(skin.primary)

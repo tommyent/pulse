@@ -129,6 +129,7 @@ final class AgentsMonitor: ObservableObject {
         if fresh != board { board = fresh }
         let needing = fresh.needing
         if arrivals.update(Set(needing.map { "\($0.id) \($0.wait)" })) { state?.arrived("agents") }
+        else if needing.isEmpty { state?.clearArrival("agents") }
         let rule = needing.isEmpty ? nil : currentHold(now)
         let holding = AgentHold.explained(rule, sound: !settings.sound.isEmpty)
         if holding != hold { hold = holding }

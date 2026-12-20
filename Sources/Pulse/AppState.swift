@@ -376,7 +376,7 @@ final class AppState: ObservableObject {
         } else {
             sideCard = card
             cardVisible = true
-            if arrivals[card] != nil { arrivals[card] = nil }
+            clearArrival(card)
         }
     }
 
@@ -384,6 +384,11 @@ final class AppState: ObservableObject {
     func arrived(_ ring: String) {
         guard !(cardVisible && sideCard == ring) else { return }
         arrivals[ring] = .now
+    }
+
+    /// Stops a ring's stored arrival pulse when its card opens, it turns off, or nothing needs you there.
+    func clearArrival(_ ring: String) {
+        if arrivals[ring] != nil { arrivals[ring] = nil }
     }
 
     /// When the ring's pulse started, while the pulse switch is on: turning it off stops a pulse at once.
@@ -397,7 +402,7 @@ final class AppState: ObservableObject {
         petVisible = false
         sideCard = "agents"
         cardVisible = true
-        if arrivals["agents"] != nil { arrivals["agents"] = nil }
+        clearArrival("agents")
         AgentsMonitor.shared.resetSelection()
         agentsByKeyboard = true
     }
