@@ -84,12 +84,7 @@ struct PulseApp: App {
         MenuBarExtra {
             menuBarPopover.pulsePresentation(state, hidesWindowShadow: true)
         } label: {
-            if let icon = Self.menuBarIcon {
-                Image(nsImage: icon)
-                    .renderingMode(PulseStorage.isPreview ? .original : .template)
-            } else {
-                Image(systemName: "waveform.path.ecg")
-            }
+            MenuBarIcon(overlay: overlay)
         }
         .menuBarExtraStyle(.window)
         // The panel's window follows its content both ways. Left to itself it only grows: rows that got shorter (a Groove
@@ -120,6 +115,25 @@ struct PulseApp: App {
         } else {
             settings.background { SettingsBackground(state: state) }
         }
+    }
+}
+
+/// The menu bar icon. It also hands its right-click menu (`OverlayController.iconMenu`) the way to Settings, which only
+/// a view has.
+private struct MenuBarIcon: View {
+    @Environment(\.openSettings) private var openSettings
+    let overlay: OverlayController
+
+    var body: some View {
+        Group {
+            if let icon = PulseApp.menuBarIcon {
+                Image(nsImage: icon)
+                    .renderingMode(PulseStorage.isPreview ? .original : .template)
+            } else {
+                Image(systemName: "waveform.path.ecg")
+            }
+        }
+        .onAppear { overlay.openSettings = { showSettings(openSettings) } }
     }
 }
 
@@ -191,6 +205,7 @@ final class OverlayController {
     private var pillFrame = CGRect.zero   // a break's countdown; stale once it ends, so read only during one
     private var localClickMonitor: Any?
     private var globalClickMonitor: Any?
+    var openSettings: (() -> Void)?   // from the menu bar icon's view
     private var voiceKey: HotKey?
     private var voiceGesture = VoiceShortcutGesture()
     private var agentsKey: HotKey?
@@ -340,6 +355,17 @@ final class OverlayController {
             && !(BreakController.shared.phase.isCountdown && pillFrame.contains(point)) {
             state.collapseOverlay()
         }
+    }
+
+    /// A right-click or Control-click on the menu bar icon opens a menu with Settings: SwiftUI's MenuBarExtra has no
+    /// such click of its own. True when it took the click.
+    private func iconMenu(_ event: NSEvent) -> Bool {
+        guard event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
+              let window = event.window, window.className.contains("StatusBar"), let openSettings else { return false }
+        let menu = NSMenu()
+        menu.addItem(MenuAction.item("Settings…", openSettings))
+        menu.popUp(positioning: nil, at: CGPoint(x: window.frame.minX, y: window.frame.minY - 4), in: nil)
+        return true
     }
 
     /// A card, or the agents pop-up, is beside the rail: its frame is inside for clicks and hover.
@@ -676,8 +702,11 @@ final class OverlayController {
 
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
-            MainActor.assumeIsolated { self?.mouseDown(event) }
-            return event // Let the clicked control or window receive its event.
+            let taken = MainActor.assumeIsolated {
+                self?.mouseDown(event)
+                return self?.iconMenu(event) ?? false
+            }
+            return taken ? nil : event // Let the clicked control or window receive its event.
         }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
             MainActor.assumeIsolated { self?.state.collapseOverlay() }
