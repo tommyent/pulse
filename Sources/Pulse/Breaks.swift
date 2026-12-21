@@ -334,8 +334,9 @@ struct BreakSchedule {
         return start(kind, now: now)
     }
 
+    /// `.infinity` pauses until nil resumes, kept as `.distantFuture` because JSON can't hold an infinite date.
     mutating func pauseBreaks(for seconds: TimeInterval?, now: Date) -> Event? {
-        pausedUntil = seconds.map(now.addingTimeInterval)
+        pausedUntil = seconds.map { $0.isFinite ? now.addingTimeInterval($0) : .distantFuture }
         guard let pausedUntil, pausedUntil > now, phase.isCountdown else { return nil }
         return interrupt(nil)
     }
@@ -526,6 +527,11 @@ extension BreakSchedule.Outcome {
         case .away: "away"
         }
     }
+}
+
+/// What follows "paused until": "3:05 PM", or "you resume" for a pause with no end.
+func pauseEnd(_ until: Date) -> String {
+    until == .distantFuture ? "you resume" : until.formatted(date: .omitted, time: .shortened)
 }
 
 /// "Next: micro in 7 min", or "Next: long in 7 min" when the long break comes first or takes the micro's place.

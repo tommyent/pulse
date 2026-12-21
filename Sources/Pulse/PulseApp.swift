@@ -457,21 +457,21 @@ final class OverlayController {
         DispatchQueue.main.asyncAfter(deadline: morphUntil, execute: end)
     }
 
-    /// The cup's menu: pause breaks for 30 minutes, an hour or two, or resume them. It opens beside the cup, into the
+    /// The cup's menu: pause breaks for a while or indefinitely, or resume them. It opens beside the cup, into the
     /// screen. The rail stays open while it's up (the pointer leaves the panel to reach it), and Pulse isn't activated,
     /// so the app being typed in keeps the keyboard.
     private func showBreakMenu(at cup: CGRect, openSettings: @escaping () -> Void) {
         let breaks = BreakController.shared, menu = NSMenu()
         menu.autoenablesItems = false
         if let until = breaks.pausedUntil, until > Date() {
-            menu.addItem(.sectionHeader(title: "Breaks paused until \(until.formatted(date: .omitted, time: .shortened))"))
+            menu.addItem(.sectionHeader(title: "Breaks paused until \(pauseEnd(until))"))
             menu.addItem(MenuAction.item("Resume breaks") { breaks.pauseBreaks(for: nil) })
             menu.addItem(.separator())
             menu.addItem(.sectionHeader(title: "Pause from now"))
         } else {
             menu.addItem(.sectionHeader(title: "Pause breaks"))
         }
-        for (title, seconds) in [("30 minutes", 1800.0), ("1 hour", 3600), ("2 hours", 7200)] {
+        for (title, seconds) in [("30 minutes", 1800.0), ("1 hour", 3600), ("2 hours", 7200), ("Indefinitely", .infinity)] {
             menu.addItem(MenuAction.item(title) { breaks.pauseBreaks(for: seconds) })
         }
         menu.addItem(.separator())

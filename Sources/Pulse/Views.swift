@@ -1301,7 +1301,7 @@ struct OverlayView: View {
             }
             // after the rings, only while grown: pausing breaks is a choice, never something that pops up on hover
             if expanded, breaks.settings.enabled {
-                let paused = breaks.pausedUntil.map { "Paused until \($0.formatted(date: .omitted, time: .shortened))" }
+                let paused = breaks.pausedUntil.flatMap { $0 > .now ? "Paused until \(pauseEnd($0))" : nil }
                 Button {
                     onBreakMenu?(cupFrame) {
                         state.settingsTab = .breaks

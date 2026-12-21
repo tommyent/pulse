@@ -6,6 +6,7 @@ enum BreakChecks {
     static func main() async {
         schedule()
         pauseDuringCountdown()
+        pauseIndefinitely()
         idleAfterBreak()
         restore()
         history()
@@ -226,6 +227,23 @@ enum BreakChecks {
         assert(relaunched.pausedUntil == until)
         assert(relaunched.tick(now: until.addingTimeInterval(-1), idle: 0, voiceActive: false) == nil)
         assert(relaunched.tick(now: until, idle: 0, voiceActive: false) == .countdown(.micro))
+    }
+
+    static func pauseIndefinitely() {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000), muchLater = now.addingTimeInterval(400 * 86400)
+        var settings = BreakSettings(); settings.enabled = true
+        var schedule = BreakSchedule(settings: settings, now: now)
+        assert(schedule.pauseBreaks(for: .infinity, now: now) == nil)
+        assert(schedule.pausedUntil == .distantFuture, "a pause with no end must be a date JSON can hold")
+        let saved = try! JSONDecoder().decode(BreakClocks.self, from: JSONEncoder().encode(schedule.clocks))
+        var relaunched = BreakSchedule(settings: settings, now: now)
+        _ = relaunched.restore(saved, now: now, quitFor: 1, downFor: 0)
+        assert(relaunched.pausedUntil == .distantFuture)
+        assert(relaunched.tick(now: muchLater, idle: 0, voiceActive: false) == nil)
+        assert(relaunched.pauseBreaks(for: nil, now: muchLater) == nil && relaunched.pausedUntil == nil)
+        assert(relaunched.tick(now: muchLater, idle: 0, voiceActive: false) != nil, "Resume brings breaks back")
+        assert(pauseEnd(.distantFuture) == "you resume")
+        assert(pauseEnd(now) == now.formatted(date: .omitted, time: .shortened))
     }
 
     static func idleAfterBreak() {

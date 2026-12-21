@@ -87,7 +87,7 @@ final class BreakController: ObservableObject {
         guard schedule.settings.enabled else { return nil }
         if !phase.isWorking { return "Break now" }
         if let until = schedule.pausedUntil, until > now {
-            return "Breaks paused until \(until.formatted(date: .omitted, time: .shortened))"
+            return "Breaks paused until \(pauseEnd(until))"
         }
         if let held { return "Next: a break is waiting for \(held)" }
         let next = schedule.upcoming(now)
@@ -369,7 +369,7 @@ final class BreakController: ObservableObject {
     func pauseBreaks(for seconds: TimeInterval?) {
         objectWillChange.send()
         let event = schedule.pauseBreaks(for: seconds, now: .now)
-        log.notice("\(seconds.map { "breaks paused for \(Int($0)) s" } ?? "breaks resumed", privacy: .public)")
+        log.notice("\(seconds.map { "breaks paused for \($0) s" } ?? "breaks resumed", privacy: .public)")
         if let event { handle(event, why: "breaks paused") }
         else { saveClocks(force: true) }
     }
