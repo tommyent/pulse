@@ -120,6 +120,18 @@ pub trait Feature: Send {
     /// Draws a pane with `settings::section`, `toggle_row`, `choice` and `Shortcuts::recorder`.
     fn pane(&mut self, _pane: Pane, _ui: &mut Ui, _dock: &mut Dock, _host: &mut Host) {}
 
+    /// A line in the Usage window, under its buttons: "Next: micro in 20 min". Asked again every 20 seconds.
+    fn usage_line(&self) -> Option<String> {
+        None
+    }
+
+    /// `Some` puts "Check for Updates…" in the More menu and under Settings' list, dimmed while it says `false`.
+    fn updates(&self) -> Option<bool> {
+        None
+    }
+
+    fn check_for_updates(&mut self, _host: &mut Host) {}
+
     /// Whether this feature has something for the panel in the middle of the screen. The panel holds every feature's at
     /// once, over one Dismiss button that wakes up a second after the panel opens.
     fn alert_open(&self) -> bool {
@@ -334,6 +346,8 @@ pub struct Host {
     pub palette: Palette,
     /// "Show usage rings on desktop" is on. Every tick runs when it changes.
     pub rings: bool,
+    /// The accounts switched on, in their order, for a card that offers `open_card` on one of their rings.
+    pub accounts: Vec<ProviderId>,
     wake: Wake,
     pub(crate) card: Option<CardAsk>,
     pub(crate) pane: Option<Pane>,
@@ -387,6 +401,7 @@ impl Plugs {
                 shortcuts: Shortcuts::default(),
                 palette: Palette::of(Default::default(), true),
                 rings: true,
+                accounts: Vec::new(),
                 wake,
                 card: None,
                 pane: None,
@@ -458,6 +473,17 @@ impl Plugs {
 
     pub fn alert_open(&self) -> bool {
         self.features.iter().any(|f| f.alert_open())
+    }
+
+    /// "Check for Updates…", when a feature can do it.
+    pub fn updates_button(&mut self, ui: &mut Ui) {
+        let feature = self.features.iter_mut().find_map(|f| f.updates().map(|enabled| (f, enabled)));
+        if let Some((feature, enabled)) = feature
+            && ui.add_enabled(enabled, eframe::egui::Button::new("Check for Updates…")).clicked()
+        {
+            feature.check_for_updates(&mut self.host);
+            self.host.wake.look();
+        }
     }
 
     /// Each feature's part of the alert panel, with a line above it when something is above it.
@@ -558,6 +584,18 @@ pub(crate) mod tests {
 
         fn pane(&mut self, _: Pane, ui: &mut Ui, _: &mut Dock, _: &mut Host) {
             ui.label("Sample pane");
+        }
+
+        fn usage_line(&self) -> Option<String> {
+            Some("Sample line".into())
+        }
+
+        fn updates(&self) -> Option<bool> {
+            Some(true)
+        }
+
+        fn check_for_updates(&mut self, _: &mut Host) {
+            self.note("updates".into());
         }
 
         fn alert_open(&self) -> bool {

@@ -504,6 +504,7 @@ impl Rail {
         let fallback = pixel(frame.center());
         let home = monitor_at(screens, self.dock.monitor.unwrap_or(fallback))?;
         answer(plugs.host.card.take(), &mut self.selected);
+        plugs.host.accounts = report.providers.iter().map(|p| p.id).collect();
         let pointer_present = ctx.input(|i| i.pointer.hover_pos().is_some());
         let global = pointer.map(|p| pixel(frame.min + (p - actual.min)));
         #[cfg(all(windows, not(test)))]
