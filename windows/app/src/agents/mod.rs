@@ -227,13 +227,10 @@ impl Agents {
 
     /// While the card is open: each idle agent's context, once for its idle spell.
     fn read_contexts(&mut self) {
-        if self.reading_contexts {
-            return;
-        }
         let idle = self.view.board.rows.iter().filter(|r| r.state == RowState::Idle);
         let wanted = self.context_reads.wanted(&idle.map(|r| r.agent.clone()).collect::<Vec<_>>());
         self.view.contexts.retain(|id, _| self.context_reads.covers(id));
-        if !wanted.is_empty() {
+        if !self.reading_contexts && !wanted.is_empty() {
             self.reading_contexts = self.read(|homes, processes| {
                 let read = |agent: Agent| {
                     let context = AgentContext::read(&agent, homes, processes);

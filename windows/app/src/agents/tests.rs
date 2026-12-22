@@ -273,6 +273,25 @@ fn a_call_keeps_the_alert_silent_and_the_card_says_what_waits() {
 }
 
 #[test]
+fn idle_context_belongs_to_the_same_local_process_even_during_another_read() {
+    let mut scene = Scene::new("codex idle 9");
+    let agents = &mut scene.agents;
+    let agent = &mut agents.view.board.rows[0].agent;
+    agent.pid = Some(41);
+    agents.context_reads.read(agent);
+    agents.view.contexts.insert(agent.id.clone(), AgentContext { tokens: 42, window: None });
+    agents.read_contexts();
+    assert_eq!(agents.view.contexts.len(), 1);
+    agents.reading_contexts = true;
+    agents.view.board.rows[0].agent.pid = Some(42);
+    agents.read_contexts();
+    assert!(agents.view.contexts.is_empty());
+    agents.reading_contexts = false;
+    agents.read_contexts();
+    assert!(!agents.context_reads.covers("simulated-0"));
+}
+
+#[test]
 fn what_an_agent_says_stays_plain_and_on_its_line() {
     let mut scene = Scene::new("claude-code working");
     let long = "**bold** [link](https://example.com)\nsecond line ".repeat(20);
