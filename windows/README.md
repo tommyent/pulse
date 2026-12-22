@@ -2,7 +2,7 @@
 
 The Windows version of [Pulse](../README.md): floating usage rings for Claude, Codex, Grok and Antigravity, plus a ring for your Rex agents, a Codex pet, battery status and break reminders. It uses your own provider sign-ins. No Pulse account, AI API keys or backend.
 
-Pulse for Windows is an alpha. It is not signed and doesn't update itself: a new version is a new Setup file.
+Pulse for Windows is not signed and doesn't update itself: a new version is a new Setup file.
 
 Windows 10 or later. x64 or ARM64.
 
