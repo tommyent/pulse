@@ -240,7 +240,8 @@ kbd { font: 600 .92em Geist; padding: .05em .4em; border-radius: 6px; background
 .closing { padding: 20vh calc(130px + 4vw) 16vh 7vw; }
 .closing h2 { font-size: clamp(2.8rem, 6vw, 5rem); max-width: 12ch; }
 .closing .meta { margin-top: 1.4rem; color: var(--muted); max-width: 52ch; }
-.closing .meta code, .feature code { font: 500 .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(255,255,255,.08); padding: .1em .4em; border-radius: 6px; }
+.feature p code, .feature li code { white-space: nowrap; }
+.closing .meta code, .feature code { overflow-wrap: anywhere; font: 500 .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(255,255,255,.08); padding: .1em .4em; border-radius: 6px; }
 footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(255,255,255,.08); color: var(--faint); font-size: .92rem; display: flex; flex-wrap: wrap; gap: .6rem 2rem; justify-content: space-between; }
 
 /* mid widths: keep the two downloads on one row, stack the feature columns, and keep the countdown off the hero links */
@@ -341,7 +342,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
       <figcaption>What's left</figcaption>
     </figure>
     <figure>
-      <img class="shot" src="assets/limit-alert.png" loading="lazy" alt="The limit alert in the middle of the screen: the account, the window, the percent used and when it resets, with Dismiss">
+      <img src="assets/limit-alert.png" style="display: block; max-width: 320px; margin-inline: auto" width="640" height="533" loading="lazy" alt="The limit alert in the middle of the screen: the account, the window, the percent used and when it resets, with Dismiss">
       <figcaption>The alert at 98%, 99% and 100%</figcaption>
     </figure>
   </div>
@@ -375,15 +376,10 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
     <div>
       <h2>The Plannotator Inbox, on the rail.</h2>
       <p>New in 0.9.0. Turn on <strong>Settings → Agents → Show the Plannotator Inbox on the rail</strong> once the Inbox is running. The number counts the threads waiting on you, on this Mac and the Macs its Inbox links to. The ring is red when one is stopped on you, teal when one holds up work, and orange otherwise. Click it for the list, and click a thread on this Mac to open it in the Inbox.</p>
-    </div>
-    <div>
-      <img class="shot" src="assets/inbox-card.png" loading="lazy" alt="The Plannotator Inbox card beside the rail, listing threads waiting on you">
-    </div>
-  </div>
-  <div class="feature" style="margin-top:4rem">
-    <div>
-      <h2>A ring pulses when something needs you.</h2>
       <p>When an agent starts waiting or fails, or another Inbox thread needs you, its ring pulses for 15 seconds, then stays solid. Opening its card stops the pulse. <strong>Settings → Agents → Pulse the ring</strong> turns this off.</p>
+    </div>
+    <div>
+      <img class="shot" src="assets/inbox-card.png" width="855" height="1468" loading="lazy" alt="The Plannotator Inbox card beside the rail, listing threads waiting on you">
     </div>
   </div>
 </section>
@@ -452,7 +448,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
 <section class="facts" aria-label="Facts">
   <dl>
     <div><dt>Your own sign-ins.</dt><dd>No API keys, no accounts with Pulse, and no backend of its own. Usage requests go straight to each provider.</dd></div>
-    <div><dt>macOS 14.0 or later. Apple silicon.</dt><dd>The Mac app runs on Apple silicon Macs with macOS 14.0 or later.</dd></div>
+    <div><dt>Mac and Windows.</dt><dd>macOS 14.0 or later on Apple silicon. <a href="windows.html">Windows 10 or later</a> on x64 or ARM64.</dd></div>
     <div><dt>Signed and notarized.</dt><dd>The Mac app is built with a Developer ID and checked by Apple. Free, with the source on GitHub under the MIT licence.</dd></div>
   </dl>
 </section>
