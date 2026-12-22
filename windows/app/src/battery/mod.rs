@@ -266,9 +266,9 @@ impl Feature for Battery {
                 let palette = ink.palette;
                 ring::gauge(painter, center, size, f32::from(reading.percent.max(1)), color(level, palette), palette);
                 if reading.on_ac {
-                    bolt(painter, center, size * 0.38, palette.primary);
+                    bolt(painter, center, size * 0.38, palette.on_ring());
                 } else {
-                    cell(painter, center, size * 0.42, reading.percent, palette.primary);
+                    cell(painter, center, size * 0.42, reading.percent, palette.on_ring());
                 }
             })
         }]

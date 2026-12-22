@@ -679,6 +679,11 @@ pub(crate) mod tests {
         Plugs::new(Wake::new(ctx), Prefs::in_memory(), features)
     }
 
+    /// With the Appearance pane.
+    pub fn themed(ctx: &egui::Context, look: crate::dock::Look) -> Plugs {
+        plugs(ctx, vec![Box::new(crate::themes::Themes::new(&Wake::new(ctx), None, look))])
+    }
+
     #[test]
     fn features_share_the_soonest_tick_and_ask_for_a_redraw_only_when_something_changed() {
         let ctx = egui::Context::default();

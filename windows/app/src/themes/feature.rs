@@ -257,6 +257,7 @@ mod tests {
     use crate::plug::Plugs;
     use crate::prefs::Prefs;
     use crate::ring::Marks;
+    use crate::scenes::pictures::Camera;
     use crate::settings::{MINIMUM, Settings};
     use crate::tests::click;
     use eframe::egui::{self, accesskit::TreeUpdate};
@@ -270,6 +271,10 @@ mod tests {
         dock: Dock,
         marks: Marks,
         service: StubService,
+        size: egui::Vec2,
+        /// For the pictures. It has to see every frame's textures, but only draws the one to `save`.
+        camera: Option<Camera>,
+        save: Option<String>,
     }
 
     impl Window {
@@ -288,6 +293,9 @@ mod tests {
                 dock,
                 marks,
                 service: StubService::new(Scenario::Typical, Duration::ZERO),
+                size: MINIMUM,
+                camera: None,
+                save: None,
                 ctx,
             }
         }
@@ -298,12 +306,19 @@ mod tests {
                 self.dock.look = look;
             }
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, MINIMUM)),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
                 system_theme: Some(egui::Theme::Dark),
                 ..input
             };
             let Self { settings, service, dock, marks, plugs, .. } = self;
             let mut out = self.ctx.run_ui(input, |ui| settings.draw(ui, service, dock, marks, plugs));
+            if let Some(camera) = &mut self.camera {
+                if self.save.is_none() {
+                    out.shapes.clear();
+                }
+                let sheet = camera.take(&self.ctx, &mut out, self.size, 1.0);
+                self.save.take().iter().for_each(|name| sheet.save(name));
+            }
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         }
@@ -421,5 +436,55 @@ mod tests {
             assert!(!says(&tree, "Rotate crop"), "{button} closes it");
             assert_eq!(window.saved().dark.crop.rotated, rotated, "{button}");
         }
+    }
+
+    /// `PULSE_PICTURES=<folder> cargo test -p pulse-app themes::feature::tests::pictures -- --include-ignored`
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn pictures() {
+        let shoot = |window: &mut Window, name: &str| {
+            for _ in 0..40 {
+                window.show();
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            window.save = Some(format!("appearance-{name}"));
+            window.show();
+        };
+        let new = |size| {
+            let mut window = Window::new(None, Look::Windows);
+            (window.size, window.camera) = (size, Some(Default::default()));
+            window
+        };
+        let tall = egui::vec2(650.0, 860.0);
+        let mut window = new(tall);
+        shoot(&mut window, "windows");
+        window.click("Browse dark themes");
+        window.click("Synthwave Chrome");
+        shoot(&mut window, "browser");
+        window.click("Use Synthwave Chrome for Dark Look");
+        shoot(&mut window, "synthwave");
+
+        let mut window = new(tall);
+        let wake = Wake::new(&window.ctx);
+        let mut themes = Themes::new(&wake, None, Look::Windows);
+        let pixel = |i: usize| [(i % 400 * 255 / 400) as u8, (i / 400) as u8, (i / 20 % 2 * 80 + 40) as u8, 255];
+        let picture = glass::Picture::new(400, 250, (0..100_000).flat_map(pixel).collect()).unwrap();
+        themes.wallpapers.hold(ColorScheme::Dark, picture);
+        let mut prefs = Prefs::in_memory();
+        let mut chosen = Appearance::default();
+        chosen.choose(ColorScheme::Dark, Some("synthwave-chrome"));
+        chosen.level = Some(glass::GlassLevel::Glass);
+        prefs.set("appearance", "looks", chosen.to_json());
+        window.plugs = Plugs::new(wake, prefs, vec![Box::new(themes)]);
+        shoot(&mut window, "finish");
+        window.click("Adjust dark wallpaper crop");
+        shoot(&mut window, "crop");
+
+        let mut window = new(MINIMUM);
+        window.click("Browse dark themes");
+        shoot(&mut window, "browser-smallest");
+        window.click("Done");
+        window.click("Edit Light Look");
+        shoot(&mut window, "light");
     }
 }

@@ -24,6 +24,33 @@ fn screen(backdrop: Backdrop) -> BreakScreen {
     }
 }
 
+#[test]
+fn settings_shows_each_of_a_collections_backgrounds_and_draws_them_again_for_another_colour() {
+    let ctx = Context::default();
+    let input = || egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 100.0))),
+        ..Default::default()
+    };
+    let mut small = Miniatures::default();
+    let mut settle = |collection: Collection, colors| {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            let mut out = ctx.run_ui(input(), |ui| small.draw(ui, collection, colors));
+            out.textures_delta.clear();
+            if small.shown() == 7 {
+                return;
+            }
+            assert!(Instant::now() < until, "only {} of {collection:?} came", small.shown());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    settle(Collection::V1, STANDARD.colors);
+    settle(Collection::V2, STANDARD.colors);
+    let mut out = ctx.run_ui(input(), |ui| small.draw(ui, Collection::V2, Colors::of("amber")));
+    out.textures_delta.clear();
+    assert_eq!(small.shown(), 0, "the old colour's are gone");
+}
+
 /// One display's window with a pointer and a clock of its own.
 struct Desk {
     ctx: Context,

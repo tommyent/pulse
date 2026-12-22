@@ -113,7 +113,7 @@ mod tests {
             tray_light: false,
             events,
             dispatch: crate::Dispatch { sender, ctx: ctx.clone() },
-            plugs: Arc::new(Mutex::new(crate::plug::tests::plugs(&ctx, Vec::new()))),
+            plugs: Arc::new(Mutex::new(crate::plug::tests::themed(&ctx, Look::Windows))),
             settings: Some(Arc::new(Mutex::new(crate::settings::Settings::new(Default::default())))),
             focus_settings: false,
             alert: Arc::new(Mutex::new(alert)),
@@ -160,7 +160,7 @@ mod tests {
         };
         let settings = render_settings(initial.clone(), vec![]);
         assert_surface_and_title(&settings, dark, "Appearance", "before Auto");
-        let mut expand = crate::tests::click(find_control(&settings, "App theme"));
+        let mut expand = crate::tests::click(find_control(&settings, "Mode"));
         let egui::Event::AccessKitActionRequest(request) = &mut expand else { unreachable!() };
         request.action = egui::accesskit::Action::Expand;
         render_settings(initial.clone(), vec![expand]);

@@ -5,7 +5,7 @@ use crate::{
     plug::{Pane, Plugs, SignIn},
     ring::Marks,
 };
-use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Role, Stroke, ThemePreference, Ui, pos2, vec2};
+use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Role, Stroke, Ui, pos2, vec2};
 use pulse_core::time::{LocalClock, SystemClock, clock_label};
 use pulse_core::{Health, Provider, ProviderId, UsageService};
 use std::time::SystemTime;
@@ -15,7 +15,7 @@ const SIZE: egui::Vec2 = vec2(SIDEBAR + 460.0, 600.0);
 /// The sidebar's list, Launch at login and the version still fit.
 pub const MINIMUM: egui::Vec2 = vec2(SIZE.x, 376.0);
 /// The shell's own. The rest show once a feature draws them.
-const OWN_PANES: [Pane; 4] = [Pane::Appearance, Pane::Accounts, Pane::Rings, Pane::Agents];
+const OWN_PANES: [Pane; 3] = [Pane::Accounts, Pane::Rings, Pane::Agents];
 const PEEK: &str = "Peek when the pointer rests on the minimized rings";
 const DOCKING: &str = "Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.";
 const COPY_VERSION: &str = "Copy version for a bug report";
@@ -23,7 +23,6 @@ const SWITCH_WIDTH: f32 = 76.0;
 const TITLE: &str = "Pulse Settings";
 
 pub struct Settings {
-    pub preview_look: bool,
     #[cfg(windows)]
     login: bool,
     #[cfg(windows)]
@@ -73,7 +72,6 @@ pub fn choice<T: Copy + PartialEq>(
     salt: &'static str,
     selected: &mut T,
     choices: &[(T, &'static str)],
-    preview_open: bool,
 ) {
     row(ui, 36.0, |ui| {
         ui.label(label);
@@ -83,7 +81,7 @@ pub fn choice<T: Copy + PartialEq>(
             let popup = button_id.with("popup");
             let was_open = egui::Popup::is_id_open(ui.ctx(), popup);
             use egui::accesskit::Action;
-            if preview_open || ui.input(|i| i.has_accesskit_action_request(button_id, Action::Expand)) {
+            if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Expand)) {
                 egui::Popup::open_id(ui.ctx(), popup);
             } else if ui.input(|i| i.has_accesskit_action_request(button_id, Action::Collapse)) {
                 egui::Popup::close_id(ui.ctx(), popup);
@@ -205,7 +203,6 @@ impl Settings {
         Self {
             pane,
             login_error: None,
-            preview_look: false,
             #[cfg(windows)]
             login: crate::preview::Preview::requested().is_none() && platform::launch_enabled(),
             #[cfg(windows)]
@@ -373,11 +370,10 @@ impl Settings {
             feature.pane(self.pane, ui, dock, &mut plugs.host);
         } else {
             match self.pane {
-                Pane::Appearance => self.appearance(ui, dock),
                 Pane::Accounts => self.accounts(ui, service, dock, marks, plugs),
                 Pane::Rings => rings(ui, dock),
                 Pane::Agents => usage_command(ui, &mut self.copied_until, &mut self.message),
-                Pane::Battery | Pane::CodexPet | Pane::Breaks => {}
+                Pane::Appearance | Pane::Battery | Pane::CodexPet | Pane::Breaks => {}
             }
         }
         for message in [Some(&self.message), plugs.host.prefs.error.as_ref()].into_iter().flatten() {
@@ -502,41 +498,6 @@ impl Settings {
             service.set_prefs(prefs);
             crate::wake_root(ui.ctx());
         }
-    }
-
-    fn appearance(&mut self, ui: &mut Ui, dock: &mut Dock) {
-        section(ui, "", |ui| {
-            let previous = (dock.look, dock.theme);
-            choice(
-                ui,
-                "Look",
-                "look",
-                &mut dock.look,
-                &[(Look::Windows, "Windows"), (Look::Classic, "Gloss")],
-                self.preview_look,
-            );
-            if dock.look == Look::Windows {
-                divider(ui);
-                choice(
-                    ui,
-                    "App theme",
-                    "theme",
-                    &mut dock.theme,
-                    &[
-                        (ThemePreference::System, "Auto"),
-                        (ThemePreference::Light, "Light"),
-                        (ThemePreference::Dark, "Dark"),
-                    ],
-                    false,
-                );
-            }
-            if previous != (dock.look, dock.theme) {
-                ui.ctx().set_theme(dock.effective_theme());
-                if previous.0 != dock.look {
-                    Palette::install(ui.ctx(), dock.look);
-                }
-            }
-        });
     }
 }
 
@@ -1016,7 +977,6 @@ mod tests {
             "Always on top",
             "Show what’s left",
             PEEK,
-            "App theme",
             "Agent instructions",
             "Copy agent instructions",
             COPY_VERSION,
@@ -1037,7 +997,7 @@ mod tests {
         let marks = Marks::load(&ctx);
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let mut settings = Settings::new(Pane::Appearance);
-        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
+        let mut plugs = crate::plug::tests::themed(&ctx, Look::Windows);
         let mut dock = Dock::default();
         let mut render = |events| {
             let input = egui::RawInput {
@@ -1065,7 +1025,7 @@ mod tests {
             egui::Event::AccessKitActionRequest(request)
         };
         for label in ["Dark", "Light"] {
-            let combo = find(&tree, "App theme");
+            let combo = find(&tree, "Mode");
             render(vec![action(combo, egui::accesskit::Action::Expand)]);
             let open = render(vec![]);
             let option = find(&open, label);
@@ -1074,20 +1034,17 @@ mod tests {
             let node = &tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1;
             assert_eq!(node.role(), Role::ComboBox);
             assert_eq!(node.value(), Some(label));
-            assert_eq!(focused(&tree), Some("App theme"));
+            assert_eq!(focused(&tree), Some("Mode"));
             assert_eq!(ctx.global_style().visuals.dark_mode, label == "Dark");
             for (_, n) in &tree.nodes {
                 if matches!(n.role(), Role::Switch | Role::Button | Role::ComboBox | Role::TextInput) {
                     let bounds = n.bounds().unwrap();
-                    assert!(
-                        bounds.x0 >= 0.0 && bounds.x1 <= f64::from(MINIMUM.x) && bounds.y1 <= f64::from(MINIMUM.y),
-                        "{:?} at {bounds:?}",
-                        n.label()
-                    );
+                    // The pane scrolls down, never across.
+                    assert!(bounds.x0 >= 0.0 && bounds.x1 <= f64::from(MINIMUM.x), "{:?} at {bounds:?}", n.label());
                 }
             }
         }
-        let combo = find(&tree, "App theme");
+        let combo = find(&tree, "Mode");
         for close in [
             key(egui::Key::Escape, egui::Modifiers::NONE).events,
             vec![action(combo, egui::accesskit::Action::Collapse)],
@@ -1096,7 +1053,7 @@ mod tests {
             render(vec![]);
             render(close);
             tree = render(vec![]);
-            assert_eq!(focused(&tree), Some("App theme"));
+            assert_eq!(focused(&tree), Some("Mode"));
             assert_eq!(tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1.is_expanded(), Some(false));
         }
         render(vec![action(combo, egui::accesskit::Action::Expand)]);
@@ -1118,19 +1075,6 @@ mod tests {
         tree = render(vec![]);
         assert_eq!(tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1.is_expanded(), Some(false));
         assert_eq!(focused(&tree), Some("Appearance"));
-        for (choice, is_gloss) in [("Gloss", true), ("Windows", false)] {
-            let look = find(&tree, "Look");
-            render(vec![action(look, egui::accesskit::Action::Expand)]);
-            let open = render(vec![]);
-            render(vec![click(find(&open, choice))]);
-            tree = render(vec![]);
-            assert_eq!(focused(&tree), Some("Look"));
-            let selected = &tree.nodes.iter().find(|(id, _)| *id == look).unwrap().1;
-            assert_eq!(selected.value(), Some(choice));
-            assert_eq!(ctx.global_style().visuals.dark_mode, is_gloss);
-            let theme = tree.nodes.iter().find(|(_, n)| n.label() == Some("App theme"));
-            assert_eq!(theme.and_then(|(_, n)| n.value()), if is_gloss { None } else { Some("Light") });
-        }
     }
 
     #[test]
@@ -1151,7 +1095,7 @@ mod tests {
         let mut tabs: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.role() == Role::Tab).collect();
         tabs.sort_by(|a, b| a.bounds().unwrap().y0.total_cmp(&b.bounds().unwrap().y0));
         let tabs: Vec<_> = tabs.iter().map(|n| n.label()).collect();
-        assert_eq!(tabs, ["Appearance", "Accounts", "Rings", "Battery", "Agents"].map(Some));
+        assert_eq!(tabs, ["Accounts", "Rings", "Battery", "Agents"].map(Some));
         render(key(egui::Key::Tab, egui::Modifiers::NONE));
         for (arrow, chosen) in [
             (egui::Key::ArrowDown, "Battery"),
