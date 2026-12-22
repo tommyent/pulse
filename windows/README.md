@@ -1,6 +1,6 @@
 # Pulse for Windows
 
-The Windows version of [Pulse](../README.md): floating usage rings for Claude, Codex, Grok and Antigravity, plus a ring for your Rex agents, a Codex pet, battery status and break reminders. It uses your own provider sign-ins. No Pulse account, AI API keys or backend.
+The Windows version of [Pulse](../README.md): usage rings for Claude, Codex, Grok and Antigravity, alerts before a limit runs out, and rings for your Rex agents and the Plannotator Inbox. It uses your own provider sign-ins. No Pulse account, AI API keys or backend.
 
 Pulse for Windows is not signed and doesn't update itself: a new version is a new Setup file.
 
@@ -8,27 +8,33 @@ Windows 10 or later. x64 or ARM64.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><a href="screenshots/windows-look.png"><img src="screenshots/windows-look.png" width="100%" alt="The rings at the right edge of the desktop with Claude's usage card open beside them, in the Windows look"></a><br><b>The rings</b> with a usage card open, in the Windows look</td>
-    <td width="50%" valign="top"><a href="screenshots/settings.png"><img src="screenshots/settings.png" width="100%" alt="The Settings window: accounts, desktop rings, appearance, startup and the usage command"></a><br><b>Settings</b></td>
+    <td width="33%" valign="top"><a href="screenshots/usage-card.png"><img src="screenshots/usage-card.png" width="100%" alt="A usage card open beside the Windows rail"></a><br><b>Usage rings</b> with limits, reset times and a forecast</td>
+    <td width="33%" valign="top"><a href="screenshots/agents-card.png"><img src="screenshots/agents-card.png" width="100%" alt="The agents card beside the Windows rail"></a><br><b>Agents ring</b> for your <a href="https://www.superlogical.com/rex">Rex</a> agents. Turn it on in <b>Settings → Agents</b>, then click the ring or press Ctrl+Alt+K.</td>
+    <td width="33%" valign="top"><a href="screenshots/inbox-card.png"><img src="screenshots/inbox-card.png" width="100%" alt="The Plannotator Inbox card beside the Windows rail"></a><br><b>Inbox ring</b> for threads waiting on you. Turn it on in <b>Settings → Agents</b> once the Inbox is running.</td>
+  </tr>
+  <tr>
+    <td valign="top"><a href="screenshots/windows-look.png"><img src="screenshots/windows-look.png" width="100%" alt="The rings at the right edge of the desktop with Claude's usage card open beside them, in the Windows look"></a><br><b>The rings</b> with a usage card open, in the Windows look</td>
+    <td valign="top"><a href="screenshots/settings.png"><img src="screenshots/settings.png" width="100%" alt="Settings open at Appearance: the mode, a preview of the dark look, the theme and the break backgrounds"></a><br><b>Settings</b>, with a pane for each part of Pulse</td>
+    <td valign="top"><a href="screenshots/break-screen.png"><img src="screenshots/break-screen.png" width="100%" alt="The break screen: the time left, an idea for the break, Back to Work, Pause and Snooze"></a><br><b>Breaks</b> cover every display. The cup on the rail pauses them.</td>
   </tr>
 </table>
 
 ## What it does
 
-- **Rings on the desktop.** A rail with a ring for each plan, docked to a screen edge. It widens under the pointer to show percentages, can be dragged to another edge, and can stay on top of other windows.
-- **Usage cards.** Click a ring for that plan's limits, when each one resets, and a forecast.
-- **Limit alert.** A window of Pulse's own when a limit reaches 98%.
-- **Codex pet.** Text and live voice with Codex, from the pet on the rail. Click it for the chat, Ctrl-click it for voice, or press Ctrl+Alt+Space. It needs Codex installed and signed in.
-- **Agents.** A ring for your [Rex](https://www.superlogical.com/rex) agents, with a card, and a pop-up when one waits or fails. Click a row to see that pane in Rex. It's off by default: turn it on in **Settings → Agents**, then click the ring or press Ctrl+Alt+K. The Plannotator Inbox can have a ring too.
-- **Battery.** The charge as a ring, a card with the time left and the battery's health, and an alert at each of two levels you set. A PC without a battery has no such ring.
-- **Breaks.** Short and long breaks with a countdown beside the rail, a break screen on every display with fourteen backgrounds and an idea for each break, and a history. Turn them on in **Settings → Breaks**. The cup on the rail pauses them.
-- **Themes.** The Windows look, Glass, Gloss, Flat, Groove and more, for light and for dark. See [How it looks](#how-it-looks).
-- **Notification-area icon.** Click it for the Usage window. Right-click it for **Show usage**, **Settings…** and **Quit Pulse**.
+- **Usage rings and cards.** A rail with a ring for each plan, docked to a screen edge. Click a ring for that plan's limits, when each one resets, and a forecast that starts "At this rate…". Usage refreshes every two minutes.
+- **Limit alert.** A window of Pulse's own at 98%, again at 99% and at 100%, until you dismiss it.
+- **Agents.** A ring for your [Rex](https://www.superlogical.com/rex) agents, with a card, and a pop-up when one waits or fails. Click a row to see that pane in Rex. It's off by default: turn it on in **Settings → Agents → Show agents on the rail**, then click the ring or press Ctrl+Alt+K.
+- **Plannotator Inbox.** A ring for threads waiting on you, on this PC and the PCs its Inbox links to. Turn it on in **Settings → Agents → Show the Plannotator Inbox on the rail** once the Inbox is running. The ring pulses when something new needs you; **Pulse the ring** turns that off.
 - **`pulse.exe usage`.** Prints the saved usage, forecasts and sign-in health for scripts and coding agents, as text or with `--json`. It makes no network calls. **Settings → Agents → Usage command** has the lines to paste into your agents' instructions.
+- **Themes.** The Windows look, Glass, Gloss, Flat, Groove and more, for light and for dark. See [How it looks](#how-it-looks).
+- **Breaks.** Short and long breaks with a countdown beside the rail, a break screen on every display, and a history. Turn them on in **Settings → Breaks**. The cup pauses them for 30 minutes, an hour, two hours, or **Indefinitely**.
+- **Battery.** The charge as a ring, a card with the time left and the battery's health, and an alert at each of two levels you set. A PC without a battery has no such ring.
+- **Codex pet.** Text and live voice with Codex, from the pet on the rail. Click it for the chat, Ctrl-click it for voice, or press Ctrl+Alt+Space. It needs Codex installed and signed in.
+- **Notification-area icon.** Click it for the Usage window. Right-click it for **Show usage**, **Settings…** and **Quit Pulse**.
 
 ## Run it
 
-1. On the [Releases page](https://github.com/tommyent/pulse/releases), where Windows builds are marked **Pre-release**, download the Setup file. Its name ends in `-Setup.exe`, and it is the same file for x64 and ARM64.
+1. On the [Windows 0.9.0 release](https://github.com/tommyent/pulse/releases/tag/windows-v0.9.0), download the Setup file. Its name ends in `-Setup.exe`, and it is the same file for x64 and ARM64.
 2. Open it and choose **Install**. When it is done, open Pulse from the Start menu.
 3. The rings appear at the right edge of the screen. Pulse's icon sits with the hidden icons: click the **^** beside the clock.
 
@@ -120,7 +126,7 @@ A fixture preview holds one view open for pictures: start the app with `PULSE_ST
 
 ### Third-party notices
 
-[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds the licence notices of the crates built into the two programs and of the fonts egui embeds. A download of the programs carries it, beside Rust's own `COPYRIGHT-library.html` from the toolchain that built them. After a change to `Cargo.lock`, write the notices again with Python 3:
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds the licence notices of the crates built into the two programs, of the fonts egui embeds and of Plannotator's mascot. A download of the programs carries it, beside Rust's own `COPYRIGHT-library.html` from the toolchain that built them. After a change to `Cargo.lock`, write the notices again with Python 3:
 
 ```
 python3 tools/third-party-notices.py
@@ -131,7 +137,6 @@ python3 tools/third-party-notices.py
 ## Known issues
 
 - When Windows resets its graphics, Pulse can close. It then starts again by itself with only the rings on screen; if it stays closed, open it from the Start menu.
-- In the Gloss look, the limit alert can show white square corners.
 
 ## Licence
 
