@@ -213,12 +213,16 @@ mod win {
     mod accessibility;
     mod clipboard;
     mod player;
+    #[allow(dead_code)] // until breaks start them from main.rs
+    mod signals;
     mod title_bar;
     use super::*;
     pub use accessibility::WindowAccessibility;
     pub use accessibility::trace::{start as start_alert_trace, usage_tree as trace_usage_tree};
     pub use clipboard::copy_text;
     pub use player::Player;
+    #[allow(unused_imports)] // until breaks start them from main.rs
+    pub use signals::{signed_in_at, start_signals};
     use std::{
         ffi::c_void,
         os::windows::{ffi::OsStrExt, process::CommandExt},

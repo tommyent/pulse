@@ -241,6 +241,18 @@ pub fn can_be_call(path: &str, windows_dir: &str) -> bool {
     !path.is_empty() && !of_windows && file_name(&path) != "codex-voice-host.exe"
 }
 
+/// The time between two of Windows' 32-bit millisecond ticks, which start over every 49.7 days. The last input can be
+/// a little ahead of the clock, which is no idle time, not 49 days of it.
+pub fn idle_from_ticks(now: u32, last_input: u32) -> Duration {
+    let elapsed = now.wrapping_sub(last_input);
+    if elapsed > u32::MAX / 2 { Duration::ZERO } else { Duration::from_millis(elapsed.into()) }
+}
+
+/// A Windows time: 100-nanosecond steps since 1601. Zero, "not known", is none.
+pub fn filetime(ticks: i64) -> Option<SystemTime> {
+    (ticks > 0).then(|| crate::time::try_from_unix(ticks as f64 / 1e7 + crate::time::MIN_UNIX_SECS)).flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +318,22 @@ mod tests {
         assert!(!can_be_call(r"c:\windows\System32\Speech_OneCore\common\SpeechRuntime.exe", r"C:\Windows\"));
         assert!(!can_be_call(r"C:\Users\a\codex\voice\bin\Codex-Voice-Host.exe", r"C:\Windows"));
         assert!(!can_be_call("", r"C:\Windows"));
+    }
+
+    #[test]
+    fn idle_ticks_survive_the_wrap_and_an_input_from_the_future() {
+        assert_eq!(idle_from_ticks(5_000, 2_000), Duration::from_secs(3));
+        assert_eq!(idle_from_ticks(1_000, u32::MAX - 999), Duration::from_secs(2));
+        assert_eq!(idle_from_ticks(2_000, 2_016), Duration::ZERO);
+    }
+
+    #[test]
+    fn windows_times() {
+        let unix = |t| crate::time::unix_secs(filetime(t).unwrap());
+        assert_eq!(unix(116_444_736_000_000_000), 0.0); // 1970-01-01, as Microsoft gives it
+        assert_eq!(unix(116_444_736_000_000_000 + 15_000_000), 1.5);
+        assert_eq!(filetime(0), None);
+        assert_eq!(filetime(i64::MAX), None);
     }
 
     #[test]
