@@ -86,7 +86,7 @@ impl Rig {
         let (pet, host, mut wants) = (&mut self.pet, &mut self.host, 0.0);
         let mut out = self.ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(16)).show(ui, |ui| {
-                wants = pet.card(&SlotId::Pet, ui, host) + 16.0;
+                wants = ui.scope(|ui| pet.card(&SlotId::Pet, ui, host)).inner + 16.0; // as `usage::beside_contents` does
             });
         });
         out.textures_delta.clear();
@@ -313,4 +313,30 @@ fn the_pane_has_its_rows_inside_its_width() {
     for wanted in ["Show the Codex pet", "Shortcut", "Ctrl+Alt+Space", "None saved.", "No live voice: "] {
         assert!(texts.contains(wanted), "no {wanted} in {texts}");
     }
+}
+
+#[test]
+fn the_card_opens_in_a_window_with_a_size() {
+    let mut rig = Rig::new("size");
+    rig.open();
+    let marks = Marks::load(&rig.ctx);
+    let rail = Rect::from_min_size(pos2(1364.0, 20.0), vec2(76.0, 800.0));
+    let place = crate::usage::CardPlacement {
+        area_px: Rect::from_min_size(egui::Pos2::ZERO, vec2(1440.0, 850.0)),
+        rail_px: rail,
+        anchor_px: pos2(1400.0, 80.0),
+        edge: crate::dock::Edge::Right,
+        clear_of_px: None,
+    };
+    let window =
+        crate::usage::Beside { width: 340.0, types: true, ..crate::usage::Beside::card(&marks, Dock::default()) };
+    let mut size = None;
+    let (pet, host) = (&mut rig.pet, &mut rig.host);
+    let mut out = rig.ctx.run_ui(RawInput::default(), |ui| {
+        let mut draw = |ui: &mut Ui| (false, (pet.card(&SlotId::Pet, ui, host) + 16.0).ceil());
+        size = crate::usage::beside_window(ui, &place, &window, &mut draw).0.inner_size.or(size);
+    });
+    out.textures_delta.clear();
+    let size = size.expect("measured");
+    assert!(size.x > 300.0 && (100.0..850.0).contains(&size.y), "{size:?}");
 }

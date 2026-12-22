@@ -220,8 +220,9 @@ impl Card {
         if earlier {
             session.load_earlier();
         }
-        let shown = area.inner_rect.height();
-        (area.content_size.y.min(TRANSCRIPT) - shown, area.inner_rect.bottom(), earlier)
+        // `inner_rect` is the room it was given; a short conversation takes less.
+        let shown = area.content_size.y.min(area.inner_rect.height());
+        (area.content_size.y.min(TRANSCRIPT) - shown, area.inner_rect.top() + shown, earlier)
     }
 
     fn field(&mut self, ui: &mut Ui, session: &mut Session, palette: Palette) -> bool {
