@@ -31,6 +31,7 @@ pub struct Palette {
 
 pub const CLEAR: Color32 = Color32::TRANSPARENT;
 pub const TEXTURE_TINT: Color32 = Color32::WHITE;
+pub const COPIED: Color32 = Color32::from_rgb(26, 128, 51);
 /// A picture's tint under 42% black.
 pub const DIMMED: Color32 = Color32::from_gray(148);
 /// The strokes around the part of a wallpaper that shows, by width.
