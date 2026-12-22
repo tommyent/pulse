@@ -377,7 +377,7 @@ fn run(attempt: u32) -> eframe::Result {
             });
             service.start();
             let wake = plug::Wake::new(&cc.egui_ctx);
-            let features = plug::features(&wake);
+            let features = plug::features(&wake, &service);
             Ok(Box::new(Pulse {
                 service,
                 plugs: Arc::new(Mutex::new(plug::Plugs::new(wake, prefs::Prefs::load(), features))),
