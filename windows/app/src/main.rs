@@ -33,7 +33,10 @@ use palette::Palette;
 use pulse_core::{Event, Scenario, StubService, UsageService};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
-use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{
+    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    menu::{Menu, MenuEvent, MenuItem},
+};
 
 const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
 const USAGE_TITLE: &str = "Pulse usage";
@@ -296,7 +299,16 @@ fn run(attempt: u32) -> eframe::Result {
             cc.egui_ctx.add_plugin(accessibility::SecondaryWindows::new(platform::WindowAccessibility));
             let (sender, events) = mpsc::channel();
             let dispatch = Dispatch { sender, ctx: cc.egui_ctx.clone() };
-            let builder = TrayIconBuilder::new().with_tooltip("Pulse usage");
+            let menu = Menu::with_items(&[
+                &MenuItem::with_id("usage", "Show usage", true, None),
+                &MenuItem::with_id("settings", "Settings…", true, None),
+                &MenuItem::with_id("quit", "Quit Pulse", true, None),
+            ])?;
+            let builder = TrayIconBuilder::new()
+                .with_menu(Box::new(menu))
+                .with_menu_on_left_click(false)
+                .with_menu_on_right_click(true)
+                .with_tooltip("Pulse usage");
             #[cfg(windows)]
             let light = platform::taskbar_light();
             #[cfg(windows)]
@@ -314,12 +326,14 @@ fn run(attempt: u32) -> eframe::Result {
             }
             let d = dispatch.clone();
             TrayIconEvent::set_event_handler(Some(move |event| {
-                if let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, rect, position, .. } = event {
-                    match button {
-                        MouseButton::Left => {}
-                        MouseButton::Right => return d.send(Action::Settings(None)),
-                        MouseButton::Middle => return,
-                    }
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    rect,
+                    position,
+                    ..
+                } = event
+                {
                     let origin = if rect.size.width == 0 || rect.size.height == 0 { position } else { rect.position };
                     let icon = Rect::from_min_size(
                         pos2(origin.x as f32, origin.y as f32),
@@ -328,6 +342,13 @@ fn run(attempt: u32) -> eframe::Result {
                     d.tray_usage(Some(icon));
                 }
             }));
+            let d = dispatch.clone();
+            MenuEvent::set_event_handler(Some(Arc::new(move |event| match event.id.as_ref() {
+                "usage" => d.tray_usage(None),
+                "settings" => d.send(Action::Settings(None)),
+                "quit" => d.send(Action::Quit),
+                _ => {}
+            })));
             let d = dispatch.clone();
             service.set_listener(Box::new(move |event| d.service_event(event)));
             let dock = if let Some(preview) = preview::Preview::requested() {
