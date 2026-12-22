@@ -31,6 +31,10 @@ pub struct Palette {
 
 pub const CLEAR: Color32 = Color32::TRANSPARENT;
 pub const TEXTURE_TINT: Color32 = Color32::WHITE;
+/// A picture's tint under 42% black.
+pub const DIMMED: Color32 = Color32::from_gray(148);
+/// The strokes around the part of a wallpaper that shows, by width.
+pub const CROP_OUTLINE: [(f32, Color32); 2] = [(4.0, Color32::from_black_alpha(179)), (2.0, Color32::WHITE)];
 const ALERT_RED: Color32 = Color32::from_rgb(255, 66, 69);
 /// The cup's badge while breaks are paused, and the mark on it.
 pub const PAUSED: Color32 = Color32::from_rgb(255, 146, 48);
@@ -178,6 +182,7 @@ impl Palette {
     }
 
     /// The ink of a mark in the middle of a ring.
+    #[allow(dead_code, reason = "for the battery's mark")]
     pub fn on_ring(self) -> Color32 {
         self.groove().map_or(self.primary, |groove| rgba(groove.on_face.srgb8()))
     }
@@ -216,7 +221,7 @@ impl Palette {
         }]
     }
 
-    fn apply(self, v: &mut egui::Visuals) {
+    pub fn apply(self, v: &mut egui::Visuals) {
         v.override_text_color = Some(self.primary);
         v.weak_text_color = Some(self.secondary);
         v.hyperlink_color = self.primary;
@@ -275,6 +280,11 @@ impl Palette {
     /// The battery ring at a low charge, and the pet's while a call connects.
     pub fn low(self) -> Color32 {
         if self.light() { Color32::from_rgb(255, 204, 0) } else { Color32::from_rgb(255, 214, 10) }
+    }
+
+    /// The mark before a warning.
+    pub fn warning(self) -> Color32 {
+        if self.light() { Color32::from_rgb(179, 92, 0) } else { Color32::from_rgb(255, 159, 10) }
     }
 
     /// What lies behind words on a wallpaper.

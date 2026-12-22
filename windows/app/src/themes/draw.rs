@@ -99,7 +99,7 @@ pub fn surface(ui: &Ui, rect: Rect, radius: f32, tail: Option<(Edge, Pos2)>, dre
     if radius == 0.0 {
         panel.fill(painter, radius, None, fill);
     } else if let Some(backdrop) = &dress.backdrop {
-        match backdrop.texture(ui.ctx(), rect.size()) {
+        match backdrop.texture(ui, rect.size()) {
             Some(picture) => panel.fill(painter, radius, Some(picture.id()), TEXTURE_TINT),
             None => panel.fill(painter, radius, None, fill),
         }
@@ -116,7 +116,7 @@ pub fn surface(ui: &Ui, rect: Rect, radius: f32, tail: Option<(Edge, Pos2)>, dre
 fn slab(ui: &Ui, panel: &Panel, groove: &Groove) -> TextureHandle {
     let ctx = ui.ctx();
     let size = panel.rect.size();
-    let window = egui::Id::unique(("slab size", ctx.viewport_id()));
+    let window = egui::Id::unique(("slab size", ctx.viewport_id(), ui.unique_id()));
     let last = ctx.data_mut(|d| {
         let last = d.get_temp_mut_or_insert_with(window, || size);
         std::mem::replace(last, size)
@@ -307,4 +307,42 @@ pub fn logo(
 /// A later window's bar: its colour halfway to the slot's.
 pub fn second_bar(colour: Color32, groove: &Groove) -> Color32 {
     colour.lerp_to_gamma(color(groove.second_bar_ground.srgb8()), 0.5)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palette::tests::painted_shapes;
+    use pulse_core::themes::built_ins;
+
+    #[test]
+    fn each_built_in_has_its_own_kind_of_surface() {
+        let mut kinds = [0; 3];
+        for theme in built_ins().iter().filter(|t| t.id != "classic-solid") {
+            for dark in [false, true] {
+                let palette = Palette::of(crate::themes::look::tests::wearing(&theme.id), dark);
+                let Some(dress) = palette.dress else { continue };
+                let rect = Rect::from_min_size(pos2(5.0, 5.0), vec2(44.0, 94.0));
+                let mut out =
+                    egui::Context::default().run_ui(Default::default(), |ui| surface(ui, rect, 22.0, None, dress));
+                out.textures_delta.clear();
+                let look = &theme.file.look;
+                let (kind, fill) = if look.groove.is_some() {
+                    (0, None) // a picture
+                } else if look.glass == Some(true) {
+                    (1, Some(veil(VEIL)))
+                } else {
+                    (2, Some(color(look.ground().srgb8()).to_opaque()))
+                };
+                kinds[kind] += 1;
+                let found = painted_shapes(&out).iter().any(|shape| match shape {
+                    Shape::Rect(r) => r.rect == rect && Some(r.fill) == fill && r.brush.is_none(),
+                    Shape::Mesh(m) => m.calc_bounds() == rect && fill.is_none() && m.texture_id != Default::default(),
+                    _ => false,
+                });
+                assert!(found, "{} dark={dark}: {:?}", theme.id, painted_shapes(&out));
+            }
+        }
+        assert!(kinds.iter().all(|n| *n > 0), "a kind went untested: {kinds:?}");
+    }
 }

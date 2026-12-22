@@ -799,7 +799,10 @@ impl eframe::App for Pulse {
             drop(plugs);
             if let Some(look) = look {
                 // Nobody chose here, so the rail's settings aren't saved.
-                self.rail.lock().unwrap().dock.look = look;
+                let mut rail = self.rail.lock().unwrap();
+                rail.dock.look = look;
+                ctx.set_theme(rail.dock.effective_theme());
+                drop(rail);
                 Palette::install(ctx, look);
                 self.repaint_children = true;
                 wake_root(ctx);

@@ -51,6 +51,7 @@ pub struct Worn {
 }
 
 impl Worn {
+    #[cfg(any(windows, test))]
     pub fn side(&self, dark: bool) -> Side {
         self.sides[usize::from(dark)]
     }
@@ -96,7 +97,7 @@ impl Default for Comfort {
 }
 
 /// `backdrop` is what's known of the look's wallpaper; it isn't asked for a look without one.
-fn side(
+pub fn side(
     chosen: &Appearance,
     scheme: ColorScheme,
     themes: &[Theme],
@@ -136,6 +137,9 @@ pub fn look(
     let sides = [ColorScheme::Light, ColorScheme::Dark].map(|s| side(chosen, s, themes, comfort, backdrop));
     if sides == [Side::Windows; 2] {
         return Look::Windows;
+    }
+    if sides == [Side::Gloss; 2] {
+        return Look::Classic; // as it was before there were themes
     }
     static ALL: Mutex<Vec<&'static Worn>> = Mutex::new(Vec::new());
     let worn = Worn { sides, light: sides[0].palette(false), dark: sides[1].palette(true) };

@@ -68,7 +68,20 @@ pub fn bubble_outline(body: Rect, radius: f32, tail: Option<(Edge, Pos2)>) -> (V
 
 // The rail already paints its base below the rings. The other surfaces paint this finish below their controls.
 pub fn finish(ui: &Ui, rect: Rect, radius: f32, gloss: &egui::TextureHandle, rim: bool, tail: Option<(Edge, Pos2)>) {
-    if let Some(dress) = Palette::worn(ui).dress {
+    finish_in(Palette::worn(ui), ui, rect, radius, gloss, rim, tail);
+}
+
+/// `finish` in a look that needn't be the one in use.
+pub fn finish_in(
+    palette: Palette,
+    ui: &Ui,
+    rect: Rect,
+    radius: f32,
+    gloss: &egui::TextureHandle,
+    rim: bool,
+    tail: Option<(Edge, Pos2)>,
+) {
+    if let Some(dress) = palette.dress {
         return themes::finish(ui, rect, radius, gloss, rim, tail, dress);
     }
     let palette = Palette::of(crate::dock::Look::Classic, true);

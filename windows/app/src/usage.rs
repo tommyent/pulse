@@ -95,7 +95,7 @@ fn track(ui: &mut egui::Ui, percent: f32, fill: Color32, palette: Palette) -> eg
     response
 }
 
-fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool, palette: Palette) {
+pub fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool, palette: Palette) {
     let bar = |ui: &mut egui::Ui, w: &Window, shown: f64, value: &str, fill| {
         let bar = track(ui, shown as f32, fill, palette);
         ui.ctx().accesskit_node_builder(bar.id, |n| {
@@ -364,7 +364,7 @@ impl CardDismiss {
     }
 }
 
-fn flat_card_surface(ui: &egui::Ui, palette: Palette, edge: Edge, anchor: Pos2) {
+pub fn flat_card_surface(ui: &egui::Ui, palette: Palette, edge: Edge, anchor: Pos2) {
     let body = ui.max_rect() - crate::classic::tail_margin(edge);
     let (outline, tail) = crate::classic::bubble_outline(body, 18.0, Some((edge, anchor)));
     if let Some([a, tip, b]) = tail {

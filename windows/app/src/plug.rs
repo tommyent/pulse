@@ -32,9 +32,9 @@ pub fn features(wake: &Wake) -> Vec<Box<dyn Feature>> {
     vec![
         Box::new(crate::agents::Agents::from_system(wake, signals.clone(), agents.clone())),
         Box::new(crate::battery::Battery::new(wake)),
-        Box::new(crate::breaks::Breaks::new(signals.clone(), wake, folder).with_agents(agents)),
+        Box::new(crate::breaks::Breaks::new(signals.clone(), wake, folder.clone()).with_agents(agents)),
         Box::new(crate::pet::CodexPet::new(signals, wake)),
-        // themes
+        Box::new(crate::themes::Themes::new(wake, folder, if live { Dock::load().look } else { Default::default() })),
         Box::new(crate::updates::Updates::new(wake)),
     ]
 }

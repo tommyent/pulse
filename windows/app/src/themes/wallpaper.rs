@@ -7,7 +7,7 @@ use pulse_core::themes::ColorScheme;
 use pulse_core::themes::glass::{self, GlassLevel, Picture, WallpaperCrop, WallpaperReading};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 /// The panel whose part of the picture decides between light and dark words: a card's size. There is one palette for
 /// the rail and the cards.
@@ -21,7 +21,8 @@ const DEFAULTS: [&[u8]; 2] = [
 /// A picture, the part of it that shows, and its finish.
 #[derive(Clone, Debug)]
 pub struct Backdrop {
-    pub picture: Arc<Picture>,
+    /// `Wallpapers` holds the pixels: a look outlives its picture.
+    picture: Weak<Picture>,
     pub crop: WallpaperCrop,
     pub level: GlassLevel,
     pub reading: WallpaperReading,
@@ -29,26 +30,31 @@ pub struct Backdrop {
 
 impl PartialEq for Backdrop {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.picture, &other.picture) && self.crop == other.crop && self.level == other.level
+        self.picture.ptr_eq(&other.picture) && self.crop == other.crop && self.level == other.level
     }
 }
 
 impl Backdrop {
-    pub fn new(picture: Arc<Picture>, crop: WallpaperCrop, level: GlassLevel) -> Option<Self> {
-        let reading = WallpaperReading::read(&picture, READ_FOR, &crop)?;
-        Some(Self { picture, crop, level, reading })
+    pub fn new(picture: &Arc<Picture>, crop: WallpaperCrop, level: GlassLevel) -> Option<Self> {
+        let reading = WallpaperReading::read(picture, READ_FOR, &crop)?;
+        Some(Self { picture: Arc::downgrade(picture), crop, level, reading })
+    }
+
+    pub fn shows(&self, picture: &Arc<Picture>, crop: &WallpaperCrop) -> bool {
+        self.picture.as_ptr() == Arc::as_ptr(picture) && self.crop == *crop
     }
 
     /// The finished picture for a panel, or the nearest one already finished while this one is made. A panel that is
     /// still changing size asks for none.
-    pub fn texture(&self, ctx: &egui::Context, size: Vec2) -> Option<TextureHandle> {
+    pub fn texture(&self, ui: &egui::Ui, size: Vec2) -> Option<TextureHandle> {
+        let ctx = ui.ctx();
         let points = (f64::from(size.x.round()), f64::from(size.y.round()));
         let scale = f64::from(ctx.pixels_per_point());
         let crop = [self.crop.focus.0, self.crop.focus.1, self.crop.zoom()].map(f64::to_bits);
-        let look = (Arc::as_ptr(&self.picture) as usize, crop, self.crop.rotated, self.level);
+        let look = (self.picture.as_ptr() as usize, crop, self.crop.rotated, self.level);
         let key = Key { look, size: (points.0 as u32, points.1 as u32), scale: scale.to_bits() };
         let now = ctx.input(|i| i.time);
-        let window = egui::Id::unique(("wallpaper size", ctx.viewport_id()));
+        let window = egui::Id::unique(("wallpaper size", ctx.viewport_id(), ui.unique_id()));
         let (shelf, last) = ctx.data_mut(|d| {
             let last = d.get_temp_mut_or_insert_with(window, || size);
             let last = std::mem::replace(last, size);
@@ -61,10 +67,12 @@ impl Backdrop {
         }
         if (last - size).abs().max_elem() > 0.01 {
             ctx.request_repaint();
-        } else if !ready.contains_key(&key) {
+        } else if !ready.contains_key(&key)
+            && let Some(picture) = self.picture.upgrade()
+        {
             ready.retain(|_, e| now - e.used < 30.0); // the rail at rest and grown, and the last cards
             ready.insert(key, Entry { texture: None, used: now });
-            let (picture, crop, level) = (self.picture.clone(), self.crop, self.level);
+            let (crop, level) = (self.crop, self.level);
             let (ctx, shelf, id) = (ctx.clone(), shelf.clone(), ctx.viewport_id());
             std::thread::spawn(move || {
                 let Some(done) = picture.finished(points, scale, &crop, level, None) else { return };
@@ -185,6 +193,15 @@ impl Wallpapers {
         result.as_ref().map(|loaded| loaded.picture.clone())
     }
 
+    /// As if Pulse's own picture had been decoded.
+    #[cfg(test)]
+    pub fn hold(&mut self, scheme: ColorScheme, picture: Picture) {
+        let dark = scheme == ColorScheme::Dark;
+        let loaded = Loaded { picture: Arc::new(picture), place: 0 };
+        let result = Arc::new(Mutex::new(Some(loaded)));
+        self.slots[usize::from(dark)] = Some(Slot { sources: vec![Source::Own(dark)], result });
+    }
+
     /// The Wallpaper row's value.
     pub fn label(&self, scheme: ColorScheme, saved: Option<&str>) -> &'static str {
         let slot = self.slots[usize::from(scheme == ColorScheme::Dark)].as_ref();
@@ -200,10 +217,14 @@ impl Wallpapers {
             (None, _) => "Automatic · Pulse picture",
         }
     }
+}
 
-    pub fn forget(&mut self, scheme: ColorScheme) {
-        self.slots[usize::from(scheme == ColorScheme::Dark)] = None;
-    }
+/// A picture as a texture of `size` points, for Settings. It takes a moment: keep it.
+pub fn small(ctx: &egui::Context, picture: &Picture, size: Vec2) -> Option<TextureHandle> {
+    let (points, scale) = ((f64::from(size.x), f64::from(size.y)), f64::from(ctx.pixels_per_point()));
+    let done = picture.finished(points, scale, &WallpaperCrop::default(), GlassLevel::Liquid, None)?;
+    let image = egui::ColorImage::from_rgba_unmultiplied([done.width, done.height], &done.rgba);
+    Some(ctx.load_texture("wallpaper in Settings", image, egui::TextureOptions::LINEAR))
 }
 
 #[cfg(test)]
@@ -226,12 +247,13 @@ mod tests {
     #[test]
     fn a_panel_gets_its_finished_picture_and_a_growing_one_the_nearest() {
         let ctx = egui::Context::default();
-        let grey = Picture::new(40, 40, [90, 90, 90, 255].repeat(1600)).unwrap();
-        let backdrop = Backdrop::new(Arc::new(grey), WallpaperCrop::default(), GlassLevel::Frosted).unwrap();
+        let grey = Arc::new(Picture::new(40, 40, [90, 90, 90, 255].repeat(1600)).unwrap());
+        let backdrop = Backdrop::new(&grey, WallpaperCrop::default(), GlassLevel::Frosted).unwrap();
+        assert_eq!(Arc::strong_count(&grey), 1, "a look that outlives its picture would keep its pixels");
         assert!(backdrop.reading.light, "light words on a dark grey");
         let ask = |size| {
             let mut found = None;
-            let mut out = ctx.run_ui(Default::default(), |ui| found = backdrop.texture(ui.ctx(), size));
+            let mut out = ctx.run_ui(Default::default(), |ui| found = backdrop.texture(ui, size));
             out.textures_delta.clear();
             found
         };

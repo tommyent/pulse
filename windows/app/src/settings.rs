@@ -13,7 +13,7 @@ use std::time::SystemTime;
 const SIDEBAR: f32 = 190.0;
 const SIZE: egui::Vec2 = vec2(SIDEBAR + 460.0, 600.0);
 /// The sidebar's list, Launch at login and the version still fit.
-const MINIMUM: egui::Vec2 = vec2(SIZE.x, 376.0);
+pub const MINIMUM: egui::Vec2 = vec2(SIZE.x, 376.0);
 /// The shell's own. The rest show once a feature draws them.
 const OWN_PANES: [Pane; 4] = [Pane::Appearance, Pane::Accounts, Pane::Rings, Pane::Agents];
 const PEEK: &str = "Peek when the pointer rests on the minimized rings";

@@ -785,6 +785,9 @@ impl Rail {
         }
         self.last_frame = Some(desired);
         let radius = surface.size().min_elem() / 2.0;
+        if !tucked && !moving {
+            crate::themes::note_rail(&ctx, surface.size());
+        }
         if let Some(dress) = palette.dress {
             crate::themes::surface(ui, surface, radius, None, dress);
         } else {
