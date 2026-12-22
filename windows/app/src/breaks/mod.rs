@@ -5,6 +5,7 @@ mod pane;
 
 use crate::{
     agents::Shared,
+    battery::all_sounds,
     dock::Dock,
     palette::{self, Palette},
     platform,
@@ -12,6 +13,7 @@ use crate::{
     ring, settings,
 };
 use eframe::egui::{self, Align2, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
+use pulse_core::battery::sounds::find;
 use pulse_core::breaks::{self, BreakSettings, Phase, Simulated};
 use pulse_core::json::{Json, obj};
 use pulse_core::signals::{Change, Signals};
@@ -104,8 +106,8 @@ impl Breaks {
     /// After anything that can move a break along: its sound, its log lines, and a redraw if something shows.
     fn after(&mut self, host: &mut Host) {
         let output = self.engine.take_output();
-        if let Some(sound) = output.sound {
-            host.sounds.play(NAME, &sound);
+        if let Some(file) = output.sound.and_then(|sound| find(Some(&sound), &all_sounds())) {
+            host.sounds.play(NAME, &file.to_string_lossy());
         }
         for line in output.log {
             platform::debug_line(&format!("Pulse breaks: {line}"));
@@ -260,6 +262,10 @@ impl Feature for Breaks {
             self.act(host, |engine, now| engine.set_settings(edited, now, &signals));
             self.wake.now(); // breaks just turned on have no tick yet
         }
+    }
+
+    fn usage_line(&self) -> Option<String> {
+        self.engine.next_text(now())
     }
 
     fn quit(&mut self) {

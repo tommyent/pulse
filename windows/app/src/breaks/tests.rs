@@ -1,6 +1,7 @@
 use super::*;
 use crate::{palette::tests::painted_shapes, plug::Plugs, prefs::Prefs};
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
+use pulse_core::battery::sounds::Sound;
 
 struct App {
     ctx: egui::Context,
@@ -187,4 +188,25 @@ fn a_choice_made_in_another_pane_is_picked_up() {
     app.plugs.host.prefs.set(NAME, "microEvery", 600.0);
     app.tick();
     assert!(app.texts(PANE).contains(&"Next: micro in 10 min".into()));
+}
+
+#[test]
+fn the_usage_window_says_when_the_next_break_comes() {
+    assert_eq!(App::new(&[]).plugs.features[0].usage_line(), None);
+    let line = App::new(&[on(), ("longEnabled", false.into())]).plugs.features[0].usage_line();
+    assert_eq!(line.as_deref(), Some("Next: micro in 20 min"));
+}
+
+#[test]
+fn an_imported_sound_can_be_chosen() {
+    const PICKER: Draw = |_, ui, host| {
+        let list = ["gong", "chimes"].map(|name| Sound { name: name.into(), path: format!("{name}.mp3").into() });
+        let mut chosen = host.prefs.get(NAME, "startSound").as_str().unwrap_or("chimes").to_owned();
+        pane::sound_row(ui, "Sound at start", &mut chosen, &list, &mut host.sounds);
+        host.prefs.set(NAME, "startSound", chosen);
+    };
+    let mut app = App::new(&[on()]);
+    app.click(PICKER, "chimes");
+    app.click(PICKER, "gong");
+    assert_eq!(app.saved("startSound").as_str(), Some("gong"));
 }

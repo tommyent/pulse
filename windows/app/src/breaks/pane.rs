@@ -1,12 +1,14 @@
 //! Settings → Breaks.
 
 use crate::{
+    battery::all_sounds,
     dock::Look,
     palette::{self, Palette},
     settings::{caption, divider, row, section, toggle_row},
     sound::Sounds,
 };
 use eframe::egui::{self, Align, Layout, RichText, Role, Sense, Shape, Stroke, Ui, vec2};
+use pulse_core::battery::sounds::{Sound, find};
 use pulse_core::breaks::{AwayMode, BreakSettings, Breaks, scene};
 use pulse_core::time::{SystemClock, unix_secs};
 use std::time::{Duration, SystemTime};
@@ -16,8 +18,9 @@ const REX: &str = "https://www.superlogical.com/rex";
 
 #[derive(Default)]
 pub struct State {
-    /// Read once, as the pane first shows.
-    sounds: Option<Vec<String>>,
+    /// Read each time the pane comes up: Settings → Battery imports more.
+    sounds: Vec<Sound>,
+    drawn: Option<f64>,
     explained: bool,
     /// The custom colour's hex code while it is typed.
     hex: Option<String>,
@@ -25,7 +28,10 @@ pub struct State {
 }
 
 pub fn draw(ui: &mut Ui, look: Look, s: &mut BreakSettings, breaks: &Breaks, state: &mut State, sounds: &mut Sounds) {
-    let on = s.enabled;
+    let (on, now) = (s.enabled, ui.input(|i| i.time));
+    if state.drawn.replace(now).is_none_or(|last| now - last > 1.0) {
+        state.sounds = all_sounds();
+    }
     section(ui, "Schedule", |ui| {
         toggle_row(ui, look, "Remind me to take breaks", "", &mut s.enabled);
         divider(ui);
@@ -92,10 +98,9 @@ pub fn draw(ui: &mut Ui, look: Look, s: &mut BreakSettings, breaks: &Breaks, sta
         ui.add_enabled_ui(on, |ui| {
             labeled(ui, "Colour", |ui| colour(ui, look, &mut s.color, &mut state.hex));
             divider(ui);
-            let names = state.sounds.get_or_insert_with(crate::sound::windows_sounds);
-            sound_row(ui, "Sound at start", &mut s.start_sound, names, sounds);
+            sound_row(ui, "Sound at start", &mut s.start_sound, &state.sounds, sounds);
             divider(ui);
-            sound_row(ui, "Sound at end", &mut s.end_sound, names, sounds);
+            sound_row(ui, "Sound at end", &mut s.end_sound, &state.sounds, sounds);
             divider(ui);
             let agents = if state.rex_found {
                 "The Codex pet. With Rex, also the agents open in it on this PC and the computers it connects to: working, waiting for you, failed, just finished, or asleep"
@@ -204,7 +209,7 @@ fn length(ui: &mut Ui, name: &str, value: &mut f64, options: &[u32], (unit, suff
 }
 
 /// None, then the sounds, and a button that plays the chosen one once or stops it.
-fn sound_row(ui: &mut Ui, name: &str, chosen: &mut String, names: &[String], sounds: &mut Sounds) {
+pub fn sound_row(ui: &mut Ui, name: &str, chosen: &mut String, list: &[Sound], sounds: &mut Sounds) {
     labeled(ui, name, |ui| {
         let (rect, play) =
             ui.allocate_exact_size(vec2(28.0, 28.0), if chosen.is_empty() { Sense::hover() } else { Sense::click() });
@@ -221,16 +226,16 @@ fn sound_row(ui: &mut Ui, name: &str, chosen: &mut String, names: &[String], sou
         if play.clicked() {
             if sounds.is_playing(PREVIEW) {
                 sounds.stop(PREVIEW);
-            } else {
-                sounds.play(PREVIEW, chosen);
+            } else if let Some(file) = find(Some(chosen), list) {
+                sounds.play(PREVIEW, &file.to_string_lossy());
             }
         }
         play.on_hover_text("Play this sound once; click again to stop");
         let shown = if chosen.is_empty() { "None" } else { chosen.as_str() }.to_owned();
         let combo = egui::ComboBox::from_id_salt(name).width(180.0).selected_text(shown).show_ui(ui, |ui| {
             ui.selectable_value(chosen, String::new(), "None");
-            for sound in names {
-                ui.selectable_value(chosen, sound.clone(), sound);
+            for Sound { name, .. } in list {
+                ui.selectable_value(chosen, name.clone(), name);
             }
         });
         ui.ctx().accesskit_node_builder(combo.response.id, |n| n.set_label(name));
