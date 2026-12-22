@@ -181,15 +181,17 @@ struct Canvas {
     plate: Vec<(Rect, TextureHandle)>,
     moving: Vec<(Rect, TextureHandle)>,
     beat: Option<u64>,
-    /// The moving parts being drawn.
     drawing: bool,
+    /// What is painted is `wanted`, not the one before it.
+    shown: bool,
     ready: Arc<Mutex<Vec<Drawn>>>,
 }
 
 struct Drawn {
     of: Scenery,
-    moving: bool,
-    layers: Vec<Layer>,
+    /// Only the first time.
+    still: Option<Vec<Layer>>,
+    moving: Vec<Layer>,
 }
 
 /// The break's time as a background sees it.
@@ -244,47 +246,47 @@ impl Scenery {
 }
 
 impl Canvas {
-    fn draw(&self, of: Scenery, moving: Option<Tide>, ctx: &Context) {
-        let (ready, ctx, id) = (self.ready.clone(), ctx.clone(), ctx.viewport_id());
+    fn draw(&mut self, of: &Scenery, still: bool, moving: Option<Tide>, ctx: &Context) {
+        self.drawing = true;
+        let (of, ready, ctx, id) = (of.clone(), self.ready.clone(), ctx.clone(), ctx.viewport_id());
         std::thread::spawn(move || {
-            let layers = moving.map_or_else(|| of.still(), |t| of.moving(t));
-            ready.lock().unwrap().push(Drawn { of, moving: moving.is_some(), layers });
+            let still = still.then(|| of.still());
+            let moving = moving.map_or_else(Vec::new, |t| of.moving(t));
+            ready.lock().unwrap().push(Drawn { of, still, moving });
             ctx.request_repaint_of(id);
         });
     }
 
-    /// Paints what is drawn of `scenery` and has the rest drawn. The one before stays until then.
-    fn paint(&mut self, painter: &Painter, scenery: &Scenery, tide: Option<(f64, Tide)>) {
+    /// Paints `scenery` once all of it is drawn, and the one before until then. True when it is `scenery`.
+    fn paint(&mut self, painter: &Painter, scenery: &Scenery, tide: Option<(f64, Tide)>) -> bool {
+        let beat = tide.map(|(every, tide)| (tide.elapsed / every) as u64);
+        let moving = tide.map(|(_, tide)| tide);
         if self.wanted.as_ref() != Some(scenery) {
             self.wanted = Some(scenery.clone());
-            self.beat = None;
-            self.drawing = false;
-            self.draw(scenery.clone(), None, painter.ctx());
+            self.beat = beat;
+            self.shown = false;
+            self.draw(scenery, true, moving, painter.ctx());
         }
         for drawn in std::mem::take(&mut *self.ready.lock().unwrap()) {
             if drawn.of != *scenery {
                 continue;
             }
-            let old = if drawn.moving { &mut self.moving } else { &mut self.plate };
-            if drawn.moving {
-                self.drawing = false;
-            }
+            self.drawing = false;
             let load = |l: Layer| (l.rect, painter.ctx().load_texture("break", l.image, TextureOptions::LINEAR));
-            *old = drawn.layers.into_iter().map(load).collect();
-        }
-        if let Some((every, tide)) = tide {
-            let beat = (tide.elapsed / every) as u64;
-            if self.beat != Some(beat) && !self.drawing {
-                self.beat = Some(beat);
-                self.drawing = true;
-                self.draw(scenery.clone(), Some(tide), painter.ctx());
+            if let Some(still) = drawn.still {
+                self.plate = still.into_iter().map(load).collect();
+                self.shown = true;
             }
-        } else {
-            self.moving.clear();
+            self.moving = drawn.moving.into_iter().map(load).collect();
+        }
+        if self.beat != beat && !self.drawing {
+            self.beat = beat;
+            self.draw(scenery, false, moving, painter.ctx());
         }
         for (area, picture) in self.plate.iter().chain(&self.moving) {
             painter.image(picture.id(), *area, WHOLE, Color32::WHITE);
         }
+        self.shown
     }
 }
 
@@ -478,8 +480,8 @@ impl View {
             glass: glass.is_some(),
         };
         let tide = tide(screen.backdrop, left, screen.total, still);
-        self.canvas.paint(ui.painter(), &scenery, tide);
-        if let (Backdrop::Eclipse, Some((_, tide))) = (screen.backdrop, tide) {
+        let shown = self.canvas.paint(ui.painter(), &scenery, tide);
+        if let (true, Backdrop::Eclipse, Some((_, tide))) = (shown, screen.backdrop, tide) {
             rim(ui.painter(), &scenery, tide.progress as f32);
         }
     }

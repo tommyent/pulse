@@ -51,6 +51,43 @@ fn settings_shows_each_of_a_collections_backgrounds_and_draws_them_again_for_ano
     assert_eq!(small.shown(), 0, "the old colour's are gone");
 }
 
+#[test]
+fn a_background_gives_way_to_the_next_with_all_its_parts_at_once() {
+    let ctx = Context::default();
+    let mut canvas = Canvas::default();
+    let mut before = (Vec::new(), Vec::new());
+    for backdrop in [Backdrop::Eclipse, Backdrop::AfterTheFerry, Backdrop::Dusk] {
+        let scenery = Scenery {
+            backdrop,
+            ink: Ink::new(STANDARD.colors),
+            size: SIZE,
+            scale: 1.0,
+            ground: Color32::BLACK,
+            glass: false,
+        };
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            let mut shown = false;
+            let input =
+                egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                shown = canvas.paint(ui.painter(), &scenery, tide(backdrop, 45.0, 60.0, false));
+            });
+            out.textures_delta.clear();
+            let ids = |of: &[(Rect, TextureHandle)]| of.iter().map(|(_, t)| t.id()).collect::<Vec<_>>();
+            let now = (ids(&canvas.plate), ids(&canvas.moving));
+            if shown {
+                assert!(now.0 != before.0 && now.1 != before.1 && !now.1.is_empty(), "{backdrop:?}: {now:?}");
+                before = now;
+                break;
+            }
+            assert_eq!(now, before, "{backdrop:?} came in parts");
+            assert!(Instant::now() < until, "{backdrop:?} never came");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
 /// One display's window with a pointer and a clock of its own.
 struct Desk {
     ctx: Context,
