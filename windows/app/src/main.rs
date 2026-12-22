@@ -22,6 +22,7 @@ mod preview;
 mod rail;
 mod relaunch;
 mod ring;
+mod scenes;
 mod settings;
 #[allow(dead_code)]
 mod shortcut;
