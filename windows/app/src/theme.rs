@@ -273,6 +273,7 @@ mod tests {
                 usage::card(
                     ui,
                     reading(),
+                    &mut crate::plug::tests::plugs(&ctx, Vec::new()),
                     placement(),
                     &marks,
                     false,

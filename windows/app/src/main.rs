@@ -841,7 +841,10 @@ impl eframe::App for Pulse {
                 alert.route_announcement(rail.dock.remaining, platform::usage_foreground);
                 alert.usage_live_region(ui, rail.dock.remaining);
             }
-            if let Some(refresh) = self.browser.selected_card(ui, &report, rail.dock.remaining, &rail.marks, palette) {
+            let mut plugs = self.plugs.lock().unwrap();
+            let plugs = &mut *plugs;
+            let remaining = rail.dock.remaining;
+            if let Some(refresh) = self.browser.selected_card(ui, &report, plugs, remaining, &rail.marks, palette) {
                 if refresh {
                     self.service.refresh();
                 }
@@ -864,12 +867,11 @@ impl eframe::App for Pulse {
                     if settings.clicked() {
                         self.dispatch.send(Action::Settings(None));
                     }
-                    let plugs = &mut self.plugs.lock().unwrap();
                     more_menu(ui, &mut rail.dock, plugs, &self.dispatch, self.preview_more)
                 })
                 .inner;
             about_panel(ui, &mut self.about, &more, selected_about);
-            for line in self.plugs.lock().unwrap().features.iter().filter_map(|f| f.usage_line()) {
+            for line in plugs.features.iter().filter_map(|f| f.usage_line()) {
                 ui.label(line);
                 ui.ctx().request_repaint_after(Duration::from_secs(20));
             }
@@ -877,7 +879,7 @@ impl eframe::App for Pulse {
                 ui.label(error);
             }
             self.alert.lock().unwrap().tray_dismiss(ui);
-            self.browser.overview(ui, &report, rail.dock.remaining, &rail.marks, palette);
+            self.browser.overview(ui, &report, plugs, rail.dock.remaining, &rail.marks, palette);
         });
         if rail.dock != before {
             rail.save();
@@ -1435,7 +1437,9 @@ mod tests {
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let report = service.report(SystemTime::now());
                 usage::refresh_button(ui, report.refreshing, command_icon());
-                usage::Browser::default().overview(ui, &report, false, &marks, Palette::of(dock::Look::Windows, true));
+                let plugs = &mut plug::tests::plugs(&ctx, Vec::new());
+                let palette = Palette::of(dock::Look::Windows, true);
+                usage::Browser::default().overview(ui, &report, plugs, false, &marks, palette);
             });
             output.textures_delta.clear(); // The headless renderer only inspects the accessibility tree.
             let tree = output.platform_output.accesskit_update.unwrap();

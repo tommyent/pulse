@@ -195,7 +195,14 @@ mod tests {
             let root = ctx.run_ui(root_input, |ui| {
                 let frame = usage::window_frame(ui, &marks, palette);
                 egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-                    usage::Browser::default().overview(ui, &report, false, &marks, palette);
+                    usage::Browser::default().overview(
+                        ui,
+                        &report,
+                        &mut crate::plug::tests::plugs(&ctx, Vec::new()),
+                        false,
+                        &marks,
+                        palette,
+                    );
                 });
             });
             let mut pending = PendingUploads(root.textures_delta);

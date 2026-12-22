@@ -1,10 +1,11 @@
 use crate::{
     dock::Edge,
     palette::{CLEAR, Palette},
+    plug::{Plugs, SignIn},
     ring,
 };
 use eframe::egui::{self, Pos2, Rect, Vec2, pos2, vec2};
-use pulse_core::{Provider, ProviderId, UsageReport, Window, WindowKind};
+use pulse_core::{Health, Provider, ProviderId, UsageReport, Window, WindowKind};
 
 pub fn window_frame(ui: &mut egui::Ui, marks: &ring::Marks, palette: Palette) -> egui::Frame {
     if palette.gloss {
@@ -66,6 +67,15 @@ fn reading_and_reset(ui: &mut egui::Ui, reading: &str, reset: Option<&str>, near
     } else {
         ui.add(egui::Label::new(reading).wrap());
         ui.add(egui::Label::new(reset).wrap());
+    }
+}
+
+fn connect_button(ui: &mut egui::Ui, p: &Provider, plugs: &mut Plugs) {
+    if p.health == Health::NeedsAuth && plugs.sign_in(p) == Some(SignIn::Connect) {
+        ui.add_space(4.0);
+        if ui.button(format!("Connect {}…", p.name)).clicked() {
+            plugs.press_sign_in(p.id, SignIn::Connect);
+        }
     }
 }
 
@@ -162,6 +172,7 @@ impl Browser {
         &mut self,
         ui: &mut egui::Ui,
         report: &UsageReport,
+        plugs: &mut Plugs,
         remaining: bool,
         marks: &ring::Marks,
         palette: Palette,
@@ -173,8 +184,15 @@ impl Browser {
             return None;
         };
         let reading = ring::Reading { provider: p, ring: r, remaining };
-        let (close, refresh, _) =
-            card_contents(ui, &reading, marks, report.refreshing, std::mem::take(&mut self.focus_close), palette);
+        let (close, refresh, _) = card_contents(
+            ui,
+            &reading,
+            plugs,
+            marks,
+            report.refreshing,
+            std::mem::take(&mut self.focus_close),
+            palette,
+        );
         if close || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.return_to = self.selected.take();
             ui.ctx().request_repaint();
@@ -186,6 +204,7 @@ impl Browser {
         &mut self,
         ui: &mut egui::Ui,
         report: &UsageReport,
+        plugs: &mut Plugs,
         remaining: bool,
         marks: &ring::Marks,
         palette: Palette,
@@ -249,6 +268,7 @@ impl Browser {
                     });
                 }
                 rows(ui, p, None, remaining, palette);
+                connect_button(ui, p, plugs);
             }
             crate::scroll_to_keyboard_focus(ui);
         });
@@ -344,9 +364,11 @@ pub fn card_id() -> egui::ViewportId {
 
 pub const CARD_TITLE: &str = "Pulse usage card";
 
+#[cfg_attr(windows, allow(clippy::too_many_arguments))]
 pub fn card(
     ui: &mut egui::Ui,
     reading: ring::Reading<'_>,
+    plugs: &mut Plugs,
     placement: CardPlacement,
     marks: &ring::Marks,
     busy: bool,
@@ -363,7 +385,7 @@ pub fn card(
         #[cfg(windows)]
         dismiss,
         &mut |ui| {
-            let (close, refreshed, height) = card_contents(ui, &reading, marks, busy, false, palette);
+            let (close, refreshed, height) = card_contents(ui, &reading, plugs, marks, busy, false, palette);
             refresh |= refreshed;
             (close, height)
         },
@@ -601,6 +623,7 @@ pub fn beside_contents(
 fn card_contents(
     ui: &mut egui::Ui,
     reading: &ring::Reading<'_>,
+    plugs: &mut Plugs,
     marks: &ring::Marks,
     busy: bool,
     focus_close: bool,
@@ -641,6 +664,7 @@ fn card_contents(
         .inner;
     let scroll = egui::ScrollArea::vertical().show(ui, |ui| {
         rows(ui, p, Some(pool), reading.remaining, palette);
+        connect_button(ui, p, plugs);
         if !ui.is_visible() {
             return;
         }
@@ -658,10 +682,41 @@ fn card_contents(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{focused, key};
+    use crate::plug::{
+        SlotId,
+        tests::{Sample, plugs},
+    };
+    use crate::tests::{click, focused, key};
     use pulse_core::{ProviderId, Scenario, StubService, UsageService};
     use std::time::{Duration, SystemTime};
     const TEST_PALETTE: Palette = Palette::of(crate::dock::Look::Windows, true);
+
+    #[test]
+    fn an_account_that_needs_a_sign_in_offers_connect() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let sample = Sample::new(SlotId::Battery);
+        let log = sample.log.clone();
+        let mut plugs = plugs(&ctx, vec![Box::new(sample)]);
+        for p in &mut report.providers {
+            p.health = Health::NeedsAuth;
+        }
+        let mut render = |events| {
+            let input = egui::RawInput { events, ..Default::default() };
+            let mut out =
+                ctx.run_ui(input, |ui| report.providers.iter().for_each(|p| connect_button(ui, p, &mut plugs)));
+            out.textures_delta.clear();
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let buttons = tree.nodes.into_iter().filter(|(_, n)| n.role() == egui::Role::Button);
+            buttons.map(|(id, n)| (id, n.label().unwrap().to_owned())).collect::<Vec<_>>()
+        };
+        let mut buttons = render(vec![]);
+        buttons.sort_by(|a, b| a.1.cmp(&b.1));
+        assert_eq!(buttons.iter().map(|b| b.1.as_str()).collect::<Vec<_>>(), ["Connect Claude…", "Connect Grok…"]);
+        render(vec![click(buttons[1].0)]);
+        assert_eq!(*log.lock().unwrap(), ["Connect grok"]);
+    }
 
     #[test]
     fn overview_and_card_keep_the_plan_without_showing_reading_age() {
@@ -683,9 +738,13 @@ mod tests {
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(frame), ..Default::default() }, |ui| {
                     if card {
                         browser.open(ProviderId::Codex, None);
-                        assert!(browser.selected_card(ui, &report, false, &marks, palette).is_some());
+                        assert!(
+                            browser
+                                .selected_card(ui, &report, &mut plugs(&ctx, Vec::new()), false, &marks, palette)
+                                .is_some()
+                        );
                     } else {
-                        browser.overview(ui, &report, false, &marks, palette);
+                        browser.overview(ui, &report, &mut plugs(&ctx, Vec::new()), false, &marks, palette);
                     }
                 });
                 out.textures_delta.clear();
@@ -769,7 +828,7 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(frame), ..Default::default() }, |ui| {
                 let panel = window_frame(ui, &marks, palette);
                 egui::CentralPanel::default().frame(panel).show(ui, |ui| {
-                    Browser::default().overview(ui, &report, false, &marks, palette);
+                    Browser::default().overview(ui, &report, &mut plugs(&ctx, Vec::new()), false, &marks, palette);
                 });
             });
             out.textures_delta.clear();
@@ -915,6 +974,7 @@ mod tests {
                         card(
                             ui,
                             ring::Reading { provider, ring, remaining: false },
+                            &mut plugs(&ctx, Vec::new()),
                             placement,
                             &marks,
                             false,
@@ -1008,7 +1068,8 @@ mod tests {
             };
             let mut actions = (false, false);
             let mut out = ctx.run_ui(input, |ui| {
-                let (close, refresh, _) = card_contents(ui, &reading, &marks, busy, false, TEST_PALETTE);
+                let (close, refresh, _) =
+                    card_contents(ui, &reading, &mut plugs(&ctx, Vec::new()), &marks, busy, false, TEST_PALETTE);
                 actions = (close, refresh);
             });
             out.textures_delta.clear();
@@ -1076,7 +1137,9 @@ mod tests {
         browser.focus_overview();
         let marks = ring::Marks::load(&ctx);
         let mut render = |input| {
-            let mut out = ctx.run_ui(input, |ui| browser.overview(ui, &report, true, &marks, TEST_PALETTE));
+            let mut out = ctx.run_ui(input, |ui| {
+                browser.overview(ui, &report, &mut plugs(&ctx, Vec::new()), true, &marks, TEST_PALETTE)
+            });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
@@ -1098,8 +1161,11 @@ mod tests {
         let mut browser = Browser::default();
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                if browser.selected_card(ui, &report, true, &marks, TEST_PALETTE).is_none() {
-                    browser.overview(ui, &report, true, &marks, TEST_PALETTE);
+                if browser
+                    .selected_card(ui, &report, &mut plugs(&ctx, Vec::new()), true, &marks, TEST_PALETTE)
+                    .is_none()
+                {
+                    browser.overview(ui, &report, &mut plugs(&ctx, Vec::new()), true, &marks, TEST_PALETTE);
                 }
             });
             out.textures_delta.clear();
@@ -1220,7 +1286,7 @@ mod tests {
                 if scoped {
                     rows(ui, p, Some(&p.rings[0].pool), false, TEST_PALETTE);
                 } else {
-                    Browser::default().overview(ui, &report, false, &marks, TEST_PALETTE);
+                    Browser::default().overview(ui, &report, &mut plugs(&ctx, Vec::new()), false, &marks, TEST_PALETTE);
                 }
             });
             output.textures_delta.clear();

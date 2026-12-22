@@ -939,6 +939,7 @@ impl Rail {
                 (close, refresh) = crate::usage::card(
                     ui,
                     Reading { provider, ring, remaining: self.dock.remaining },
+                    plugs,
                     place,
                     &self.marks,
                     report.refreshing,

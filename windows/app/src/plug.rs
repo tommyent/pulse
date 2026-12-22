@@ -10,7 +10,7 @@ use crate::{
     sound::Sounds,
 };
 use eframe::egui::{Color32, Context, Painter, Pos2, Rect, Ui, ViewportId};
-use pulse_core::ProviderId;
+use pulse_core::{Provider, ProviderId};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -133,6 +133,14 @@ pub trait Feature: Send {
 
     fn check_for_updates(&mut self, _host: &mut Host) {}
 
+    /// What a feature can do about an account's sign-in: a button in Settings → Accounts, and "Connect Claude…" on its
+    /// card while the account needs a sign-in. `None` leaves both out.
+    fn sign_in(&self, _account: &Provider) -> Option<SignIn> {
+        None
+    }
+
+    fn sign_in_pressed(&mut self, _account: ProviderId, _button: SignIn, _host: &mut Host) {}
+
     /// Whether this feature has something for the panel in the middle of the screen. The panel holds every feature's at
     /// once, over one Dismiss button that wakes up a second after the panel opens.
     fn alert_open(&self) -> bool {
@@ -167,6 +175,13 @@ pub trait Feature: Send {
     fn tick(&mut self, _host: &mut Host) -> Option<Duration> {
         None
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // the sign-in part gives them
+pub enum SignIn {
+    Connect,
+    Disconnect,
 }
 
 /// A ring's name. The variants are in the rail's order, as on the Mac; the usage rings keep the accounts' order.
@@ -476,6 +491,17 @@ impl Plugs {
         self.features.iter().any(|f| f.alert_open())
     }
 
+    pub fn sign_in(&self, account: &Provider) -> Option<SignIn> {
+        self.features.iter().find_map(|f| f.sign_in(account))
+    }
+
+    pub fn press_sign_in(&mut self, account: ProviderId, button: SignIn) {
+        for feature in &mut self.features {
+            feature.sign_in_pressed(account, button, &mut self.host);
+        }
+        self.host.wake.look();
+    }
+
     /// "Check for Updates…", when a feature can do it.
     pub fn updates_button(&mut self, ui: &mut Ui) {
         let feature = self.features.iter_mut().find_map(|f| f.updates().map(|enabled| (f, enabled)));
@@ -516,6 +542,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::shortcut::Combo;
     use eframe::egui::{self, Key};
+    use pulse_core::Health;
 
     /// A feature with one of everything, for the shell's own tests. It writes what happened to it in `log`.
     pub struct Sample {
@@ -597,6 +624,18 @@ pub(crate) mod tests {
 
         fn check_for_updates(&mut self, _: &mut Host) {
             self.note("updates".into());
+        }
+
+        fn sign_in(&self, account: &Provider) -> Option<SignIn> {
+            match (account.id, account.health) {
+                (ProviderId::Claude, Health::Ok) => Some(SignIn::Disconnect),
+                (ProviderId::Claude | ProviderId::Grok, _) => Some(SignIn::Connect),
+                _ => None,
+            }
+        }
+
+        fn sign_in_pressed(&mut self, account: ProviderId, button: SignIn, _: &mut Host) {
+            self.note(format!("{button:?} {}", account.key()));
         }
 
         fn alert_open(&self) -> bool {
