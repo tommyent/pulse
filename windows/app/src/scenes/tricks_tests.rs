@@ -142,10 +142,8 @@ fn takes_turns_on_a_button() {
     let at = |place, count| Some(Turn { button: BUTTON, place, count });
     assert_eq!(line, [at(1, 2), at(0, 2), None]);
 
-    let crowd: Vec<Actor> = (0..5)
-        .map(|i| f64::from(i))
-        .map(|i| Actor { phase: i * 3.1, ..actor(ActorKind::Crab, 560.0 + i * 70.0) })
-        .collect();
+    let crowd: Vec<Actor> =
+        (0..5).map(f64::from).map(|i| Actor { phase: i * 3.1, ..actor(ActorKind::Crab, 560.0 + i * 70.0) }).collect();
     let mut went_up = HashSet::new();
     for t in stride(0.0, 400.0, 0.1) {
         let all = poses(&crowd, t, FOREVER, stage(&both()[..1], 3));
