@@ -174,6 +174,10 @@ pub trait LocalClock: Send + Sync {
     fn offset_secs(&self, t: SystemTime) -> i64;
     /// The user's clock shows 24 hours ("15:00"), not 12 ("3:00 PM").
     fn uses_24_hour(&self) -> bool;
+    /// The day the user's week starts on, 0 = Sunday.
+    fn first_weekday(&self) -> u32 {
+        0
+    }
 
     fn civil(&self, t: SystemTime) -> Civil {
         Civil::at(t, self.offset_secs(t))
@@ -208,6 +212,11 @@ impl LocalClock for SystemClock {
 
     fn uses_24_hour(&self) -> bool {
         platform::uses_24_hour()
+    }
+
+    #[cfg(windows)]
+    fn first_weekday(&self) -> u32 {
+        platform::first_weekday()
     }
 }
 
@@ -318,6 +327,39 @@ mod platform {
         let len = unsafe { GetLocaleInfoEx(std::ptr::null(), LOCALE_STIMEFORMAT, buf.as_mut_ptr(), buf.len() as i32) };
         len > 0 && String::from_utf16_lossy(&buf[..len as usize]).contains('H')
     }
+
+    /// The same page's "First day of week": "0" for Monday to "6" for Sunday.
+    pub fn first_weekday() -> u32 {
+        const LOCALE_IFIRSTDAYOFWEEK: u32 = 0x100C;
+        let mut buf = [0u16; 2];
+        // SAFETY: a null locale name means the user default; `buf` and its length match.
+        let len =
+            unsafe { GetLocaleInfoEx(std::ptr::null(), LOCALE_IFIRSTDAYOFWEEK, buf.as_mut_ptr(), buf.len() as i32) };
+        if len > 0 { (u32::from(buf[0]).saturating_sub(u32::from(b'0')) + 1) % 7 } else { 0 }
+    }
+}
+
+/// Midnight, by the user's clock, of the day that holds `t`.
+pub fn start_of_day(t: SystemTime, clock: &dyn LocalClock) -> SystemTime {
+    let c = clock.civil(t);
+    let midnight = c.day_number() as f64 * 86_400.0;
+    // The clocks may have changed since: take the offset of the midnight itself.
+    let guess = midnight - clock.offset_secs(t) as f64;
+    let offset = try_from_unix(guess).map_or(0, |at| clock.offset_secs(at));
+    try_from_unix(midnight - offset as f64).unwrap_or(t)
+}
+
+/// Midnight of the first day of the week that holds `t`.
+pub fn start_of_week(t: SystemTime, clock: &dyn LocalClock) -> SystemTime {
+    let days = (clock.civil(t).weekday + 7 - clock.first_weekday()) % 7;
+    // From noon, so an hour more or less stays on the day.
+    let noon = try_add_secs(start_of_day(t, clock), 43_200.0 - f64::from(days) * 86_400.0);
+    noon.map_or(t, |noon| start_of_day(noon, clock))
+}
+
+/// "Tue 3:05 PM" / "Tue 15:05".
+pub fn weekday_and_time(t: SystemTime, clock: &dyn LocalClock) -> String {
+    day_and_time(&clock.civil(t), 0.0, clock.uses_24_hour(), true)
 }
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -455,6 +497,38 @@ mod tests {
         assert_eq!(try_add_secs(t, f64::NAN), None);
         assert_eq!(parse_iso8601("0001-01-01T00:00:00Z"), None, "Go's zero time, which Windows can't hold");
         assert!(parse_iso8601("1601-01-01T00:00:00Z").is_some());
+    }
+
+    /// New York in autumn 2026: four hours west until 2 AM on Sunday, November 1, then five. Its week starts on Monday.
+    struct NewYork;
+
+    impl LocalClock for NewYork {
+        fn offset_secs(&self, t: SystemTime) -> i64 {
+            if unix_secs(t) < unix_secs(parse_iso8601("2026-11-01T06:00:00Z").unwrap()) { -4 * 3600 } else { -5 * 3600 }
+        }
+
+        fn uses_24_hour(&self) -> bool {
+            false
+        }
+
+        fn first_weekday(&self) -> u32 {
+            1
+        }
+    }
+
+    #[test]
+    fn days_and_weeks_start_at_the_users_midnight() {
+        let at = |s| parse_iso8601(s).unwrap();
+        let day = |s| iso8601(start_of_day(at(s), &NewYork));
+        assert_eq!(day("2026-11-02T03:00:00Z"), "2026-11-01T04:00:00Z"); // 10 PM on the day the clocks changed
+        assert_eq!(day("2026-11-02T05:00:00Z"), "2026-11-02T05:00:00Z");
+        let week = |s| iso8601(start_of_week(at(s), &NewYork));
+        assert_eq!(week("2026-11-02T03:00:00Z"), "2026-10-26T04:00:00Z"); // Sunday ends the week
+        assert_eq!(week("2026-11-02T06:00:00Z"), "2026-11-02T05:00:00Z");
+        assert_eq!(week("2026-11-06T12:00:00Z"), "2026-11-02T05:00:00Z");
+        let sunday_first = FixedClock { offset_secs: 0, hour24: true };
+        assert_eq!(iso8601(start_of_week(at("2026-11-07T23:00:00Z"), &sunday_first)), "2026-11-01T00:00:00Z");
+        assert_eq!(weekday_and_time(at("2026-11-02T20:05:00Z"), &NewYork), "Mon 3:05 PM");
     }
 
     #[test]

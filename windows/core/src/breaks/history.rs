@@ -1,8 +1,10 @@
 use super::{BreakKind, Outcome};
 use crate::json::Json;
+use crate::time::{LocalClock, start_of_day, start_of_week, try_from_unix, unix_secs, weekday_and_time};
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
 /// One break and how it ended. Moments are Unix seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,6 +91,37 @@ impl History {
             .collect();
         if parts.is_empty() { "none".into() } else { parts.join(" · ") }
     }
+
+    /// Settings → Breaks → History.
+    pub fn view(&self, now: SystemTime, clock: &dyn LocalClock) -> HistoryView {
+        let row = |r: &Record| HistoryRow {
+            when: try_from_unix(r.at).map_or(String::new(), |at| weekday_and_time(at, clock)),
+            kind: if r.kind == BreakKind::Micro { "Micro break" } else { "Long break" },
+            outcome: r.outcome.label()[..1].to_uppercase() + &r.outcome.label()[1..],
+            taken: r.outcome == Outcome::Taken,
+        };
+        HistoryView {
+            today: self.summary(unix_secs(start_of_day(now, clock))),
+            week: self.summary(unix_secs(start_of_week(now, clock))),
+            latest: self.records.iter().rev().take(6).map(row).collect(),
+        }
+    }
+}
+
+/// Today's and this week's breaks by how they ended, and the latest six, newest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryView {
+    pub today: String,
+    pub week: String,
+    pub latest: Vec<HistoryRow>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryRow {
+    pub when: String,
+    pub kind: &'static str,
+    pub outcome: String,
+    pub taken: bool,
 }
 
 #[cfg(test)]
@@ -122,6 +155,33 @@ mod tests {
         assert_eq!(h.summary(T), "1 taken · 1 ended early · 1 snoozed · 1 skipped · 1 away");
         assert_eq!(h.summary(T + 3.0), "1 skipped · 1 away");
         assert_eq!(h.summary(T + 9.0), "none");
+    }
+
+    #[test]
+    fn the_pane_shows_today_this_week_and_the_latest_six() {
+        let clock = crate::time::FixedClock { offset_secs: -5 * 3600, hour24: false };
+        let now = crate::time::parse_iso8601("2026-12-22T14:00:00Z").unwrap(); // Tuesday, 9 AM
+        assert_eq!(History::default().view(now, &clock).latest, []);
+        let mut h = History::default();
+        // Saturday, Monday, then every hour from 4:30 AM today
+        for (hours_ago, outcome) in [(70.0, Outcome::Skipped), (20.0, Outcome::EndedEarly)] {
+            h.add(Record { kind: BreakKind::Long, due: 0.0, at: unix_secs(now) - hours_ago * 3600.0, outcome });
+        }
+        for i in 0..5 {
+            let at = unix_secs(now) - 4.5 * 3600.0 + f64::from(i) * 3600.0;
+            h.add(Record { kind: BreakKind::Micro, due: 0.0, at, outcome: Outcome::Taken });
+        }
+        let view = h.view(now, &clock);
+        assert_eq!((view.today.as_str(), view.week.as_str()), ("5 taken", "5 taken · 1 ended early"));
+        assert_eq!(view.latest.len(), 6);
+        let row = |when: &str, kind, outcome: &str, taken| HistoryRow {
+            when: when.into(),
+            kind,
+            outcome: outcome.into(),
+            taken,
+        };
+        assert_eq!(view.latest[0], row("Tue 8:30 AM", "Micro break", "Taken", true));
+        assert_eq!(view.latest[5], row("Mon 1:00 PM", "Long break", "Ended early", false));
     }
 
     #[test]

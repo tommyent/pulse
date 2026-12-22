@@ -10,7 +10,7 @@ mod schedule;
 mod settings;
 
 pub use controller::{Breaks, Countdown, Output, Simulated};
-pub use history::{History, Record};
+pub use history::{History, HistoryRow, HistoryView, Record};
 pub use ideas::BreakIdea;
 pub use scene::{Backdrop, BreakAction, BreakScreen, Collection, Colors, Holiday};
 pub use schedule::{Clocks, Event, NO_END, Outcome, Phase, Remaining, Schedule};
