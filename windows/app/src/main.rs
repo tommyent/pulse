@@ -1104,9 +1104,7 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.job.text == concat!("Pulse ", env!("CARGO_PKG_VERSION")) => {
-                        Some(t)
-                    }
+                    egui::Shape::Text(t) if t.galley.job.text == version_line(COMMIT) => Some(t),
                     _ => None,
                 })
                 .unwrap();

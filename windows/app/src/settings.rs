@@ -884,7 +884,8 @@ mod tests {
                 copied
             );
         }
-        assert_eq!(clipboard, concat!("Pulse ", env!("CARGO_PKG_VERSION"), " (abc1234), not on Windows"));
+        let system = if cfg!(windows) { "Windows 10.0." } else { "not on Windows" };
+        assert!(clipboard.starts_with(&format!("{}, {system}", crate::version_line(Some("abc1234")))), "{clipboard}");
     }
 
     #[test]

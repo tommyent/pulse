@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn npms_shim_leads_to_the_program_it_starts() {
         let dir = TempDir::new("pet-npm");
-        let root = dir.0.canonicalize().unwrap();
+        let root = plain(dir.0.canonicalize().unwrap());
         let shim = root.join("codex.cmd");
         put(&shim, "@node");
         assert_eq!(Codex::at(&shim).unwrap().program, shim, "with no package found, the shim itself");
@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn voice_needs_the_helper_and_its_manifest() {
         let dir = TempDir::new("pet-voice");
-        let root = dir.0.canonicalize().unwrap();
+        let root = plain(dir.0.canonicalize().unwrap());
         put(&root.join("bin/codex"), "");
         let codex = Codex::at(&root.join("bin/codex")).unwrap();
         let why = |codex: &Codex| codex.voice().err();
