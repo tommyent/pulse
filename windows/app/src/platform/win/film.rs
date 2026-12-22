@@ -47,6 +47,8 @@ pub struct Reader {
     reader: IMFSourceReader,
     duration: f64,
     size: [usize; 2],
+    /// Bytes from one row to the next. Not the buffer's length over the height: a buffer can end in rows of padding.
+    stride: usize,
     /// The picture's last row comes first.
     upturned: bool,
 }
@@ -85,12 +87,14 @@ impl Reader {
 
             let given = reader.GetCurrentMediaType(VIDEO).ok()?;
             let size = given.GetUINT64(&MF_MT_FRAME_SIZE).ok()?;
-            let upturned = given.GetUINT32(&MF_MT_DEFAULT_STRIDE).is_ok_and(|stride| (stride as i32) < 0);
+            let stride = given.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(0, |stride| stride as i32);
             let length =
                 reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).ok()?;
             let duration = u64::try_from(&length).ok()? as f64 / TICKS;
             let size = [(size >> 32) as usize, (size & 0xffff_ffff) as usize];
-            (size[0] > 0 && size[1] > 0).then_some(Self { reader, duration, size, upturned })
+            let (upturned, stride) =
+                (stride < 0, if stride == 0 { size[0] * 4 } else { stride.unsigned_abs() as usize });
+            (size[0] > 0 && size[1] > 0).then_some(Self { reader, duration, size, stride, upturned })
         }
     }
 
@@ -101,7 +105,10 @@ impl Reader {
             let (mut data, mut length) = (ptr::null_mut(), 0);
             buffer.Lock(&mut data, None, Some(&mut length)).ok()?;
             let image = (!data.is_null())
-                .then(|| from_rgb32(std::slice::from_raw_parts(data, length as usize), width, height, self.upturned))
+                .then(|| {
+                    let data = std::slice::from_raw_parts(data, length as usize);
+                    from_rgb32(data, self.stride, width, height, self.upturned)
+                })
                 .flatten();
             let _ = buffer.Unlock();
             image
@@ -135,5 +142,22 @@ impl Source for Reader {
             let blank = ColorImage::filled([1, 1], Default::default());
             return Ok(Some((at as f64 / TICKS, Box::new(move || self.picture(&sample).unwrap_or(blank)))));
         }
+    }
+}
+
+/// Four quarters, red and green over blue and white, 128 by 72. The decoder works in blocks of 16 rows, so it hands over
+/// 80, as it hands over 1088 for a film of 1080: on 2026-12-22 the Christmas film came out in streaks.
+#[test]
+fn a_film_whose_height_is_no_multiple_of_16_keeps_its_rows() {
+    let path = std::env::temp_dir().join(format!("pulse-film-{}.mp4", std::process::id()));
+    std::fs::write(&path, include_bytes!("film_test.mp4")).unwrap();
+    let mut film = Reader::open(&path).expect("Windows decodes H.264");
+    let picture = film.next().unwrap().expect("a frame").1();
+    drop(film);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(picture.resolution(), [128, 72]);
+    for (x, y, wanted) in [(20, 10, [255, 0, 0]), (108, 30, [0, 255, 0]), (20, 60, [0, 0, 255]), (108, 66, [255; 3])] {
+        let pixel = picture.pixels()[y * 128 + x].to_array();
+        assert!(wanted.iter().zip(pixel).all(|(w, p): (&u8, u8)| w.abs_diff(p) < 40), "{x},{y}: {pixel:?}");
     }
 }

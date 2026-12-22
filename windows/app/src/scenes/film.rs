@@ -12,12 +12,11 @@ use std::time::{Duration, Instant};
 /// A frame's time in the film, and its picture for when it is really shown.
 pub type Frame<'a> = (f64, Box<dyn FnOnce() -> ColorImage + 'a>);
 
-/// Windows' 32-bit pixels (blue, green, red, nothing) as a picture; `upturned` has its last row first. Rows may be
-/// longer than the picture is wide.
+/// Windows' 32-bit pixels (blue, green, red, nothing) as a picture; `upturned` has its last row first. Rows are `stride`
+/// bytes apart, and more of them may follow the picture's.
 #[cfg(any(windows, test))]
-pub fn from_rgb32(data: &[u8], width: usize, height: usize, upturned: bool) -> Option<ColorImage> {
-    let stride = data.len() / height.max(1);
-    if width == 0 || height == 0 || stride < width * 4 {
+pub fn from_rgb32(data: &[u8], stride: usize, width: usize, height: usize, upturned: bool) -> Option<ColorImage> {
+    if width == 0 || height == 0 || stride < width * 4 || data.len() < stride * height {
         return None;
     }
     let mut pixels = Vec::with_capacity(width * height);
@@ -337,10 +336,13 @@ mod tests {
         let data = [blue, green, [9; 4], red, white, [9; 4]].concat();
         let top = [Color32::BLUE, Color32::GREEN];
         let bottom = [Color32::RED, Color32::WHITE];
-        assert_eq!(from_rgb32(&data, 2, 2, false).unwrap().pixels(), [top, bottom].concat());
-        assert_eq!(from_rgb32(&data, 2, 2, true).unwrap().pixels(), [bottom, top].concat());
-        assert!(from_rgb32(&data[..15], 2, 2, false).is_none());
-        assert!(from_rgb32(&data, 2, 0, false).is_none());
+        assert_eq!(from_rgb32(&data, 12, 2, 2, false).unwrap().pixels(), [top, bottom].concat());
+        assert_eq!(from_rgb32(&data, 12, 2, 2, true).unwrap().pixels(), [bottom, top].concat());
+        let longer = [&data[..], &[9; 12]].concat();
+        assert_eq!(from_rgb32(&longer, 12, 2, 2, false).unwrap().pixels(), [top, bottom].concat());
+        assert!(from_rgb32(&data[..23], 12, 2, 2, false).is_none());
+        assert!(from_rgb32(&data, 4, 2, 2, false).is_none());
+        assert!(from_rgb32(&data, 12, 2, 0, false).is_none());
     }
 
     #[test]
