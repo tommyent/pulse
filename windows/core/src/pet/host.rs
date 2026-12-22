@@ -346,6 +346,7 @@ while :; do take; say '{"type":"audioState","state":{"microphonePeak":0,"speaker
         let (tx, woken) = channel();
         let env = ProviderEnv {
             http: Arc::new(crate::http::fake::FakeHttp::new(|_| Err("no network".into()))),
+            web: Arc::new(crate::providers::web::NoWeb),
             claude_dir: dir.into(),
             codex_dir: dir.into(),
             grok_auth: dir.into(),
