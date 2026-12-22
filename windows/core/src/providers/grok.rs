@@ -7,7 +7,7 @@ use crate::http::{HttpClient, Request, Response};
 use crate::json::Json;
 use crate::model::{Health, ProviderId};
 use crate::snapshot::{AccountSnapshot, CreditPeriod, Source, UsageWindow};
-use crate::storage::write_atomic;
+use crate::storage::{interrupted_writes, rename_over, write_atomic};
 use crate::time::{iso8601, parse_iso8601, secs_between, try_add_secs};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
@@ -131,12 +131,41 @@ fn load(auth: &Path) -> Result<(Json, String, Entry), GrokError> {
 
 /// A usable access token. Pass the key the server just rejected to force a refresh of it.
 pub fn token(http: &dyn HttpClient, auth: &Path, rejected: Option<&str>, now: SystemTime) -> Result<Entry, GrokError> {
+    if !interrupted_writes(auth).is_empty() {
+        finish_interrupted_write(auth);
+    }
     let (_, _, entry) = load(auth)?;
     if !needs_refresh(entry.expires_at, &entry.key, rejected, now) {
         return Ok(entry);
     }
     let _one = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
     refresh(http, auth, rejected, now)
+}
+
+/// Pulse was ended (Task Manager, a shutdown) between writing a renewed sign-in and renaming it over auth.json. The
+/// copy may hold the only refresh token that still works, so it takes auth.json's place when nothing has written that
+/// file since and it is the same account; otherwise it is only a spare copy of a sign-in, and goes.
+fn finish_interrupted_write(auth: &Path) {
+    let _one = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(_lock) = lock_file(auth) else { return }; // busy: the next check tries again
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    for copy in interrupted_writes(auth) {
+        let current = load(auth);
+        if matches!(current, Err(GrokError::Local(_))) {
+            return; // can't tell yet
+        }
+        let finishes = match (current, load(&copy)) {
+            (Ok((_, id, entry)), Ok((_, copy_id, new))) => {
+                id == copy_id
+                    && entry.user_id == new.user_id
+                    && new.expires_at > entry.expires_at
+                    && modified(&copy) > modified(auth)
+            }
+            _ => false,
+        };
+        // A copy that can't be moved now stays for the next check: it may hold the only good token.
+        let _ = if finishes { rename_over(&copy, auth) } else { std::fs::remove_file(&copy) };
+    }
 }
 
 /// Waits up to two seconds for the CLI's lock file, then gives up as busy.
@@ -489,6 +518,49 @@ mod tests {
         let entry = saved.get("https://auth.x.ai::cli");
         assert_eq!((entry.get("key").as_str(), entry.get("refresh_token").as_str()), (Some("new-key"), Some("rt-2")));
         assert_eq!(saved.get("other::x").get("key").as_str(), Some("keep-me"));
+    }
+
+    /// What a Pulse killed between writing the new sign-in and renaming it over auth.json leaves behind.
+    #[test]
+    fn a_killed_writes_copy_is_put_in_place_or_removed() {
+        let http = FakeHttp::new(|_| panic!("no call: the copy or the file holds a good token"));
+        let entry = |key: &str, user: &str| {
+            format!(
+                r#"{{"https://auth.x.ai::c1": {{"key": "{key}", "refresh_token": "r-{key}", "user_id": "{user}",
+                "oidc_issuer": "https://auth.x.ai", "oidc_client_id": "c1", "expires_at": "{}"}}}}"#,
+                iso8601(try_add_secs(now(), if key == "spent" { 0.0 } else { 7200.0 }).unwrap())
+            )
+        };
+        let half = entry("new", "u1")[..80].to_owned();
+        // (auth.json, the copy, seconds the copy is newer, the key Pulse then uses)
+        for (case, file, copy, newer, key) in [
+            ("finished", Some(entry("spent", "u1")), entry("new", "u1"), 5, Some("new")),
+            ("the CLI wrote later", Some(entry("cli", "u1")), entry("new", "u1"), -5, Some("cli")),
+            ("another account", Some(entry("cli", "u2")), entry("new", "u1"), 5, Some("cli")),
+            ("half written", Some(entry("cli", "u1")), half, 5, Some("cli")),
+            ("signed out since", None, entry("new", "u1"), 5, None),
+        ] {
+            let dir = TempDir::new("grok-killed");
+            let path = dir.0.join("auth.json");
+            let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+            let put = |path: &Path, text: &str, at: SystemTime| {
+                std::fs::write(path, text).unwrap();
+                File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+            };
+            if let Some(file) = &file {
+                put(&path, file, base);
+            }
+            let at = if newer > 0 { base + Duration::from_secs(5) } else { base - Duration::from_secs(5) };
+            put(&dir.0.join(".auth.json.4711-0.tmp"), &copy, at);
+            for theirs in [".auth.json.tmp", ".auth.json.cli-1.tmp", ".other.json.4711-0.tmp"] {
+                put(&dir.0.join(theirs), "the CLI's own", at);
+            }
+            assert_eq!(token(&http, &path, None, now()).ok().map(|e| e.key).as_deref(), key, "{case}");
+            assert!(!dir.0.join(".auth.json.4711-0.tmp").exists(), "{case}: the copy is gone");
+            for theirs in [".auth.json.tmp", ".auth.json.cli-1.tmp", ".other.json.4711-0.tmp"] {
+                assert!(dir.0.join(theirs).exists(), "{case}: {theirs} isn't Pulse's");
+            }
+        }
     }
 
     #[test]

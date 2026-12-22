@@ -66,8 +66,35 @@ fn retrying<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
 }
 
 /// A failed rewrite of Grok's auth.json after its refresh token rotated would sign the user out.
-fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
     retrying(|| fs::rename(from, to))
+}
+
+/// The copies `write_atomic` left beside `path` when Pulse was ended before its rename, oldest first. One may be another
+/// thread's write in progress: hold whatever lock guards `path` before touching any.
+pub(crate) fn interrupted_writes(path: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Vec::new() };
+    let prefix = format!(".{}.", name.to_string_lossy());
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let mut found: Vec<(SystemTime, PathBuf)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.strip_prefix(&prefix)
+                .and_then(|n| n.strip_suffix(".tmp"))
+                .and_then(|n| n.split_once('-'))
+                .is_some_and(|(pid, n)| number(pid) && number(n))
+        })
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?; // of a link itself, not what it points to
+            meta.is_file().then_some((meta.modified().ok()?, e.path()))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, path)| path).collect()
 }
 
 /// `fs::read`, waiting out another program's brief hold on the file on Windows.
