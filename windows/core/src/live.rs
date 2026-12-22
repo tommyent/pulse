@@ -166,6 +166,10 @@ impl UsageService for LiveService {
         Core::begin(&self.inner, true);
     }
 
+    fn recheck(&self) {
+        Core::begin(&self.inner, false);
+    }
+
     fn forget(&self, id: ProviderId) {
         {
             let mut s = self.inner.lock();
@@ -487,10 +491,27 @@ mod tests {
         assert!(
             matches!(storage::load_snapshots(&dir.0.join("snapshots.json")), SnapshotsLoad::Loaded(all) if all[0].is_none())
         );
-        service.refresh();
+        service.recheck();
         until_finished(&rx);
         let p = &service.report(SystemTime::now()).providers[0];
         assert_eq!((p.health, p.windows.len(), p.web_session), (Health::ProviderError, 0, false));
+    }
+
+    #[test]
+    fn a_sign_in_elsewhere_doesnt_wake_a_paused_antigravity() {
+        let dir = TempDir::new("live-recheck");
+        let fetch: FetchFn =
+            Arc::new(|id, now| AccountSnapshot::new(id, "", Health::NeedsAuth, now, Source::CliStatus));
+        let service = LiveService::with_parts(dir.0.clone(), fetch, no_marker(), clock(), PROVIDER_LIMIT).unwrap();
+        let rx = collect(&service);
+        service.refresh();
+        until_finished(&rx);
+        service.recheck();
+        let events = until_finished(&rx);
+        assert!(events.contains(&Event::ProviderUpdated(ProviderId::Claude)));
+        assert!(!events.contains(&Event::ProviderUpdated(ProviderId::Antigravity)), "it was signed out");
+        service.refresh();
+        assert!(until_finished(&rx).contains(&Event::ProviderUpdated(ProviderId::Antigravity)));
     }
 
     #[test]

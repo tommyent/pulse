@@ -41,6 +41,9 @@ pub trait UsageService: Send + Sync {
     /// Starts a pass at once, or marks one to follow the pass already running. Never blocks.
     fn refresh(&self);
 
+    /// An ordinary pass now, after a sign-in or a sign-out: unlike `refresh` it leaves a paused Antigravity paused.
+    fn recheck(&self) {}
+
     /// Drops an account's last reading: signed out on request, its old numbers mustn't stay on as stale.
     fn forget(&self, _: ProviderId) {}
 
