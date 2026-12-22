@@ -151,7 +151,8 @@ pub fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, rema
             ui.label(&w.label);
             if let (Some(share), Some(label)) = (w.share_percent, &w.share_label) {
                 bar(ui, w, share.clamp(0.0, 100.0), label, second(palette.accent(p.id, 0)));
-                ui.label(detail_text(ui, label));
+                // Shares have no reset_label of their own (the report matches pulse usage --json); the period's is on period_all.
+                reading_and_reset(ui, label, total.and_then(|t| t.reset_label.as_deref()), false);
             } else {
                 ui.label(detail_text(ui, "Unavailable"));
             }
@@ -820,11 +821,12 @@ mod tests {
             lines
         };
         grok.windows = vec![limit.clone(), product("Chat", 9.0), product("Build", 30.0)];
+        let reset = limit.reset_label.as_deref().expect("the credits window has a reset");
         for remaining in [false, true] {
             let shown = lines(grok, remaining);
             let products = shown.iter().position(|l| l == "Usage by product").unwrap();
-            let build = ["Usage by product", "Build", "bar", "77% of this week’s usage", "Chat"];
-            assert_eq!(shown[products..products + 5], build, "a share always reads as used");
+            let build = ["Usage by product", "Build", "bar", "77% of this week’s usage", reset, "Chat"];
+            assert_eq!(shown[products..products + 6], build, "a share always reads as used, with the period's reset");
         }
         grok.windows = vec![Window { percent_used: Some(0.0), ..limit.clone() }, product("Build", 0.0)];
         assert_eq!(lines(grok, false).last().unwrap(), "No usage this period");
