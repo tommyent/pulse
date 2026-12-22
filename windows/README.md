@@ -2,7 +2,7 @@
 
 The Windows version of [Pulse](../README.md): usage rings for Claude, Codex, Grok and Antigravity, alerts before a limit runs out, and rings for your Rex agents and the Plannotator Inbox. It uses your own provider sign-ins. No Pulse account, AI API keys or backend.
 
-Pulse for Windows is not signed. Installed with Setup, it updates in the app.
+Pulse for Windows is not signed.
 
 Windows 10 or later. x64 or ARM64.
 
@@ -46,7 +46,9 @@ Setup installs Pulse for your Windows user, in `%LOCALAPPDATA%\Programs\Pulse`, 
 
 ### Updates
 
-The second time you open Pulse after installing it with Setup, it asks whether to check for updates by itself, once a day. **Check for Updates…** in the More menu checks at any time. Pulse installs an update only when its signature matches the key built into Pulse.
+**If you installed 0.9.0 with Setup**, download and run the next Setup file manually. Version 0.9.0 can't check for updates.
+
+In later versions installed with Setup, Pulse asks the second time you open it whether to check for updates once a day. **Check for Updates…** in the More menu checks at any time. Pulse installs an update only when its signature matches the key built into Pulse.
 
 ### If Windows stops it
 
@@ -130,7 +132,7 @@ A fixture preview holds one view open for pictures: start the app with `PULSE_ST
 
 ### The update feed
 
-Installed copies read `windows-update.json` from the project's site. `python3 tools/update-feed.py` writes it for a finished Setup file, on a Mac, and signs both with the update key in the login Keychain (Sparkle's `generate_keys --account io.github.tommyent.pulse.windows`). Its public half is in `core/src/updates.rs`.
+The updater reads `windows-update.json` from the project's site. `python3 tools/update-feed.py` writes it for a finished Setup file, on a Mac, and signs both with the update key in the login Keychain (Sparkle's `generate_keys --account io.github.tommyent.pulse.windows`). Its public half is in `core/src/updates.rs`.
 
 ### Third-party notices
 

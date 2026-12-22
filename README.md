@@ -64,7 +64,7 @@ macOS 14.0 or later. Apple silicon. Releases are signed, notarized and update in
 1. Open the [Windows 0.9.0 release](https://github.com/tommyent/pulse/releases/tag/windows-v0.9.0) and download `Pulse-Windows-0.9.0-Setup.exe`.
 2. Choose **Install**, then open Pulse from the Start menu.
 
-Windows 10 or later. x64 or ARM64. The Windows app is not signed. Installed with Setup, it updates in the app. [Windows README](windows/README.md).
+Windows 10 or later. x64 or ARM64. The Windows app is not signed. If you use 0.9.0, download and run the next Setup file manually. [Windows README](windows/README.md).
 
 ## Docs
 
