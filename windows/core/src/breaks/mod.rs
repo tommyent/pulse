@@ -2,12 +2,14 @@
 //! history, the ideas, and what the break screen draws. Moments are Unix seconds, passed in, so the tests can run a day
 //! in a millisecond.
 
+mod controller;
 mod history;
 pub mod ideas;
 pub mod scene;
 mod schedule;
 mod settings;
 
+pub use controller::{Breaks, Countdown, Output, Simulated};
 pub use history::{History, Record};
 pub use ideas::BreakIdea;
 pub use scene::{Backdrop, BreakAction, BreakScreen, Collection, Colors, Holiday};
