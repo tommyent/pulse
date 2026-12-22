@@ -34,6 +34,17 @@ pub struct Browser {
 struct Create {
     name: String,
     said: Option<String>,
+    copied_until: f64,
+}
+
+impl Create {
+    fn copy_result(&mut self, now: f64, result: std::io::Result<()>) {
+        self.copied_until = if result.is_ok() { now + 2.0 } else { 0.0 };
+        self.said = Some(match result {
+            Ok(()) => "Paste the prompt into your coding agent.".into(),
+            Err(e) => format!("Copy failed: {e}"),
+        });
+    }
 }
 
 /// A window of its own over what's below it. Only Escape or a button closes it: `false` when Escape did.
@@ -157,7 +168,9 @@ impl Browser {
                                 n.set_label(format!("Use {name} for {look} Look"));
                             });
                             let alone = self.create.is_none() && self.removing.is_none();
-                            if button.clicked() || (!used && alone && returned(ui)) {
+                            let on_row = ui.memory(|m| m.has_focus(row_id(candidate)));
+                            let entered = returned(ui) || (on_row && ui.input(|i| i.key_pressed(Key::Enter)));
+                            if button.clicked() || (!used && alone && entered) {
                                 themes.chosen.choose(target, id);
                                 open = target != slot;
                             }
@@ -404,18 +417,25 @@ impl Browser {
                 ui.ctx().accesskit_node_builder(field.id, |n| n.set_label("Name for the agent's theme"));
                 if field.changed() {
                     create.said = None;
+                    create.copied_until = 0.0;
                 }
-                let copy = ui.button("Copy Agent Prompt").on_hover_text(
+                let now = ui.input(|i| i.time);
+                let button = if now < create.copied_until {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(create.copied_until - now));
+                    egui::Button::new(RichText::new("✓ Copied").color(crate::palette::TEXTURE_TINT))
+                        .fill(crate::palette::COPIED)
+                } else {
+                    egui::Button::new("Copy Agent Prompt")
+                };
+                let copy = ui.add(button.min_size(vec2(148.0, 0.0))).on_hover_text(
                     "Copies a line for a coding agent: read the guide in the Themes folder and save a theme there",
                 );
                 if copy.clicked()
                     && let Some(store) = &themes.store
                 {
                     let prompt = guide::agent_prompt(store.folder(), &create.name);
-                    create.said = Some(match platform::copy_text(&prompt) {
-                        Ok(()) => "Paste the prompt into your coding agent.".into(),
-                        Err(e) => format!("Copy failed: {e}"),
-                    });
+                    create.copy_result(now, platform::copy_text(&prompt));
+                    ui.ctx().request_repaint();
                 }
             });
             create.said.iter().for_each(|line| wrapped(ui, caption(ui, line)));
@@ -481,6 +501,26 @@ fn warning(ui: &mut Ui, text: &str) {
 
 fn row_id(theme: Option<&Theme>) -> egui::Id {
     egui::Id::unique(("theme row", theme.map(|t| t.id.as_str())))
+}
+
+#[test]
+fn the_prompt_button_confirms_a_copy_for_two_seconds() {
+    let ctx = egui::Context::default();
+    let themes = Themes::new(&crate::plug::Wake::new(&ctx), None, crate::dock::Look::Windows);
+    let mut browser = Browser::new(ColorScheme::Dark, None);
+    let mut create = Create::default();
+    create.copy_result(1.0, Ok(()));
+    browser.create = Some(create);
+    ctx.run_ui(Default::default(), |ui| browser.creating(ui, &themes)).textures_delta.clear();
+    for (time, label) in [(1.1, "✓ Copied"), (2.9, "✓ Copied"), (3.1, "Copy Agent Prompt")] {
+        let input = egui::RawInput { time: Some(time), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| browser.creating(ui, &themes));
+        out.textures_delta.clear();
+        let shapes = crate::palette::tests::painted_shapes(&out);
+        assert!(shapes.iter().any(|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == label)), "{label}");
+        let green = shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == crate::palette::COPIED));
+        assert_eq!(green, time < 3.0);
+    }
 }
 
 /// A theme in the list; `(chosen, used, problem)`.

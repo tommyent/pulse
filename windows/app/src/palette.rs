@@ -31,6 +31,7 @@ pub struct Palette {
 
 pub const CLEAR: Color32 = Color32::TRANSPARENT;
 pub const TEXTURE_TINT: Color32 = Color32::WHITE;
+pub const COPIED: Color32 = Color32::from_rgb(26, 128, 51);
 /// A picture's tint under 42% black.
 pub const DIMMED: Color32 = Color32::from_gray(148);
 /// The strokes around the part of a wallpaper that shows, by width.
@@ -142,7 +143,12 @@ impl Palette {
     pub fn dressed(dress: &'static Dress) -> Self {
         let color = rgba;
         let skin = &dress.skin;
-        let ground = color(skin.ground().srgb8()).to_opaque();
+        // Settings, Usage and menus share the wallpaper's ink but draw a solid background.
+        let ground = match &dress.backdrop {
+            Some(b) if b.reading.light && skin.ground_scheme() == ColorScheme::Light => WINDOWS_DARK.surface,
+            Some(b) if !b.reading.light && skin.ground_scheme() == ColorScheme::Dark => WINDOWS_LIGHT.surface,
+            _ => color(skin.ground().srgb8()).to_opaque(),
+        };
         let primary = skin.ink.primary.as_ref().map_or_else(
             || if skin.ground_scheme() == ColorScheme::Light { Color32::BLACK } else { Color32::WHITE },
             |ink| color(ink.srgb8()),
@@ -342,6 +348,14 @@ pub(crate) mod tests {
     use std::{fs, path::Path};
 
     pub const LOOKS: [(Look, bool); 3] = [(Look::Windows, true), (Look::Windows, false), (Look::Classic, true)];
+
+    pub fn contrast(a: Color32, b: Color32) -> f32 {
+        let [a, b] = [a, b].map(|color| {
+            let [r, g, b, _] = egui::Rgba::from(color).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        });
+        a.max(b) / a.min(b)
+    }
 
     pub fn painted_shapes(out: &egui::FullOutput) -> Vec<&Shape> {
         fn visit<'a>(shape: &'a Shape, found: &mut Vec<&'a Shape>) {

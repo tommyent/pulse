@@ -185,6 +185,27 @@ pub mod tests {
     }
 
     #[test]
+    fn wallpaper_ink_stays_readable_on_solid_windows() {
+        for (id, scheme, grey) in [("classic-glass", ColorScheme::Dark, 255), ("groove-white", ColorScheme::Light, 0)] {
+            let picture =
+                pulse_core::themes::glass::Picture::new(40, 40, [grey, grey, grey, 255].repeat(1600)).unwrap();
+            let picture = std::sync::Arc::new(picture);
+            let level = GlassLevel::Liquid;
+            let mut chosen = Appearance { level: Some(level), ..Default::default() };
+            chosen.choose(scheme, Some(id));
+            let side = side(&chosen, scheme, built_ins(), Comfort::default(), &|_| {
+                Backdrop::new(&picture, Default::default(), level)
+            });
+            let palette = side.palette(scheme == ColorScheme::Dark);
+            assert_eq!(palette.light(), grey == 255, "ink follows the picture");
+            for background in [palette.surface, palette.group, palette.control] {
+                let contrast = crate::palette::tests::contrast(palette.primary, background);
+                assert!(contrast >= 4.5, "{id}: {:?} on {background:?}", palette.primary);
+            }
+        }
+    }
+
+    #[test]
     fn windows_settings_make_glass_solid_and_words_plain() {
         let mut chosen = Appearance::default();
         chosen.choose(ColorScheme::Dark, Some("classic-glass"));

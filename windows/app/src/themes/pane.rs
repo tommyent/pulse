@@ -51,10 +51,12 @@ fn active(ctx: &egui::Context, dock: &Dock) -> ColorScheme {
 }
 
 impl State {
-    pub fn imported(&mut self, items: Vec<ImportItem>) {
+    pub fn imported(&mut self, items: Vec<ImportItem>, chosen: &Appearance, themes: &[Theme]) {
         // Dropped on the pane, before the browser was ever open.
         let slot = self.editing.or(self.last.map(|(_, active)| active)).unwrap_or(ColorScheme::Dark);
-        self.browser.get_or_insert_with(|| Browser::new(slot, None)).imported(items);
+        self.browser
+            .get_or_insert_with(|| Browser::new(slot, chosen.theme(slot, themes).map(|t| t.id.clone())))
+            .imported(items);
     }
 
     pub fn say(&mut self, line: String) {
