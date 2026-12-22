@@ -4,16 +4,20 @@
 //!
 //! Off while `CONFIG` is `None`: no check, no menu item, no question.
 
-use crate::json::{Json, obj};
+use crate::json::Json;
 use crate::time::{secs_between, try_from_unix, unix_secs};
+use ed25519_compact::{PublicKey, Signature};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, SystemTime};
 
-/// Whether `signature` is the key's Ed25519 signature of the message.
-pub type Verify = fn(key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool;
+/// Whether `signature` is the key's Ed25519 signature of the message. This, and not a Windows code signature, is what
+/// says an update is Pulse's own.
+fn verify(key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
+    PublicKey::new(*key).verify(message, &Signature::new(*signature)).is_ok()
+}
 
 #[derive(Clone, Copy)]
 pub struct Config {
@@ -21,7 +25,6 @@ pub struct Config {
     /// The only host a Setup file may be named on.
     pub file_host: &'static str,
     pub public_key: [u8; 32],
-    pub verify: Verify,
 }
 
 /// Set once there is a feed and a public key; until then the updater is off.
@@ -86,9 +89,9 @@ fn signature(hex: &str) -> Option<[u8; 64]> {
 pub struct Update {
     pub version: String,
     pub notes: String,
-    url: String,
-    size: u64,
-    signature: [u8; 64],
+    pub url: String,
+    pub size: u64,
+    pub signature: [u8; 64],
 }
 
 /// `None` when the feed's version is the running one or older.
@@ -97,7 +100,7 @@ fn read_feed(body: &[u8], config: &Config, running: &str) -> Result<Option<Updat
     let (Some(signed), Some(sig)) = (outer.get("signed").as_str(), outer.get("signature").as_str()) else {
         return Err("the update feed can't be read".into());
     };
-    if !signature(sig).is_some_and(|sig| (config.verify)(&config.public_key, signed.as_bytes(), &sig)) {
+    if !signature(sig).is_some_and(|sig| verify(&config.public_key, signed.as_bytes(), &sig)) {
         return Err("the update feed isn't signed by Pulse".into());
     }
     let incomplete = || "the update feed is incomplete".to_owned();
@@ -148,9 +151,8 @@ pub struct Setup {
 /// Downloads and checks an update's Setup file.
 pub fn fetch_setup(net: &dyn Fetch, config: &Config, update: &Update, data_dir: &Path) -> Result<Setup, String> {
     let body = download(net, &update.url, update.size, Duration::from_secs(900))?;
-    let genuine = |bytes: &[u8]| {
-        bytes.len() as u64 == update.size && (config.verify)(&config.public_key, bytes, &update.signature)
-    };
+    let genuine =
+        |bytes: &[u8]| bytes.len() as u64 == update.size && verify(&config.public_key, bytes, &update.signature);
     if !genuine(&body) {
         return Err("the download isn't signed by Pulse".into());
     }
@@ -227,47 +229,50 @@ impl Prefs {
         asked || self.skipped.as_ref() != Some(&update.version)
     }
 
-    pub fn from_json(json: &Json) -> Prefs {
+    pub fn read<'a>(get: impl Fn(&str) -> &'a Json) -> Prefs {
         Prefs {
-            automatic: json.get("automatic").as_bool(),
-            launched_before: json.get("launchedBefore").as_bool().unwrap_or(false),
-            last_check: json.get("lastCheck").as_f64().and_then(try_from_unix),
-            skipped: json.get("skipped").as_str().map(str::to_owned),
+            automatic: get("automatic").as_bool(),
+            launched_before: get("launchedBefore").as_bool().unwrap_or(false),
+            last_check: get("lastCheck").as_f64().and_then(try_from_unix),
+            skipped: get("skipped").as_str().map(str::to_owned),
         }
     }
 
-    pub fn to_json(&self) -> Json {
-        obj([
+    /// Every value under its key.
+    pub fn saved(&self) -> [(&'static str, Json); 4] {
+        [
             ("automatic", self.automatic.into()),
             ("launchedBefore", self.launched_before.into()),
             ("lastCheck", self.last_check.map(unix_secs).into()),
             ("skipped", self.skipped.clone().into()),
-        ])
+        ]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::obj;
     use crate::storage::tests::TempDir;
     use crate::time::{add_secs, from_unix};
+    use ed25519_compact::{KeyPair, Seed};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
-    /// Stands in for Ed25519: 64 bytes that depend on the key and every byte of the message.
-    fn sign(key: &[u8; 32], message: &[u8]) -> [u8; 64] {
-        std::array::from_fn(|i| {
-            key.iter().chain(message).fold(i as u32 + 1, |h, b| (h ^ u32::from(*b)).wrapping_mul(16_777_619)) as u8
-        })
+    /// A key for these tests only: anyone can make it from this seed.
+    fn key() -> KeyPair {
+        KeyPair::from_seed(Seed::new([7; 32]))
     }
 
-    const KEY: [u8; 32] = [7; 32];
-    const CONFIG: Config = Config {
-        feed: "https://pulse.test/feed.json",
-        file_host: "files.test",
-        public_key: KEY,
-        verify: |key, message, signature| sign(key, message) == *signature,
-    };
+    fn sign(message: &[u8]) -> [u8; 64] {
+        *key().sk.sign(message, None)
+    }
+
+    const FEED: &str = "https://pulse.test/feed.json";
+
+    fn config() -> Config {
+        Config { feed: FEED, file_host: "files.test", public_key: *key().pk }
+    }
     const FILE: &str = "https://files.test/Setup.exe";
     const SETUP: &[u8] = b"made-up setup";
 
@@ -281,13 +286,13 @@ mod tests {
             ("url", FILE.into()),
             ("size", (SETUP.len() as f64).into()),
             ("notes", "Better rings".into()),
-            ("signature", hex(&sign(&KEY, SETUP)).into()),
+            ("signature", hex(&sign(SETUP)).into()),
         ])
     }
 
     fn feed(entry: &Json) -> Vec<u8> {
         let signed = entry.to_pretty();
-        let signature = hex(&sign(&KEY, signed.as_bytes()));
+        let signature = hex(&sign(signed.as_bytes()));
         obj([("signed", signed.into()), ("signature", signature.into())]).to_pretty().into_bytes()
     }
 
@@ -312,12 +317,29 @@ mod tests {
     }
 
     fn checked(entry: &Json, running: &str) -> Result<Option<Update>, String> {
-        check(&Net::default().with(CONFIG.feed, Fetched::Body(feed(entry))), &CONFIG, running)
+        check(&Net::default().with(FEED, Fetched::Body(feed(entry))), &config(), running)
     }
 
     #[test]
     fn off_until_there_is_a_key() {
-        assert!(super::CONFIG.is_none(), "no feed is published and no key made");
+        assert!(CONFIG.is_none(), "no feed is published and no key made");
+    }
+
+    #[test]
+    fn signatures_are_standard_ed25519() {
+        // RFC 8032, section 7.1, test 2.
+        let bytes = |hex: &str| -> Vec<u8> {
+            (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect()
+        };
+        let key: [u8; 32] =
+            bytes("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c").try_into().unwrap();
+        let good = signature(
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da\
+             085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+        )
+        .unwrap();
+        assert!(verify(&key, &[0x72], &good));
+        assert!(!verify(&key, &[0x73], &good) && !verify(&key, &[0x72], &[0; 64]) && !verify(&[0; 32], &[0x72], &good));
     }
 
     #[test]
@@ -337,12 +359,12 @@ mod tests {
     #[test]
     fn a_feed_that_isnt_signed_whole_is_refused() {
         let good = String::from_utf8(feed(&entry("0.2.0"))).unwrap();
-        let read = |text: &str| read_feed(text.as_bytes(), &CONFIG, "0.1.1");
+        let read = |text: &str| read_feed(text.as_bytes(), &config(), "0.1.1");
         assert!(read(&good).unwrap().is_some());
         let unsigned = Err("the update feed isn't signed by Pulse".into());
         assert_eq!(read(&good.replace("0.2.0", "0.3.0")), unsigned, "an old Setup under a new version");
         assert_eq!(read(&good.replace("files.test", "evil.test")), unsigned);
-        let other_key = Config { public_key: [8; 32], ..CONFIG };
+        let other_key = Config { public_key: *KeyPair::from_seed(Seed::new([8; 32])).pk, ..config() };
         assert_eq!(read_feed(good.as_bytes(), &other_key, "0.1.1"), unsigned);
         let short = obj([("signed", entry("0.2.0").to_pretty().into()), ("signature", "ab".into())]);
         assert_eq!(read(&short.to_pretty()), unsigned);
@@ -387,7 +409,7 @@ mod tests {
         let dir = TempDir::new("updates");
         let update = checked(&entry("0.2.0"), "0.1.1").unwrap().unwrap();
         let fetch = |bytes: &[u8]| {
-            fetch_setup(&Net::default().with(FILE, Fetched::Body(bytes.into())), &CONFIG, &update, &dir.0)
+            fetch_setup(&Net::default().with(FILE, Fetched::Body(bytes.into())), &config(), &update, &dir.0)
         };
         for wrong in [&b"made-up setuq"[..], b"made-up", b""] {
             assert_eq!(fetch(wrong).unwrap_err(), "the download isn't signed by Pulse");
@@ -428,7 +450,8 @@ mod tests {
         };
         assert!(!prefs.offers(&update, false) && prefs.offers(&update, true));
         assert!(prefs.offers(&Update { version: "0.2.1".into(), ..update }, false));
-        assert_eq!(Prefs::from_json(&Json::parse(&prefs.to_json().to_pretty()).unwrap()), prefs);
-        assert_eq!(Prefs::from_json(&Json::Null), Prefs::default());
+        let saved = Json::parse(&obj(prefs.saved()).to_pretty()).unwrap();
+        assert_eq!(Prefs::read(|key| saved.get(key)), prefs);
+        assert_eq!(Prefs::read(|_| &Json::Null), Prefs::default());
     }
 }

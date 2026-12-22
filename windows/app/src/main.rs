@@ -31,6 +31,7 @@ mod sound;
 mod system_font;
 #[cfg(any(windows, test))]
 mod theme;
+mod updates;
 mod usage;
 
 use eframe::egui::{self, Rect, ViewportCommand as Cmd, ViewportId as Id, pos2, vec2};

@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Checks an update's signature (core/src/updates.rs); no dependencies of its own without its default features.
+ed25519-compact = { version = "2.6.1", default-features = false }
 # The HTTP client (core/src/http.rs, UreqClient): native TLS with the system's own roots (SChannel on Windows,
 # Security.framework on the Mac), so no C build step and no bundled root list; built as an explicit Agent, since ureq's
 # shorthand calls ignore the native-tls feature.

@@ -180,7 +180,8 @@ fn previewing() -> bool {
     Preview::requested().is_some()
 }
 
-fn all_sounds() -> Vec<Sound> {
+/// The person's imported sounds, then Windows' own, for any sound picker. `sounds::find` gives a chosen one's file.
+pub fn all_sounds() -> Vec<Sound> {
     pulse_core::storage::data_dir().map(|dir| sounds::all(&sounds::folders(&dir))).unwrap_or_default()
 }
 
