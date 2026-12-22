@@ -1,6 +1,8 @@
 use crate::dock::{self, Dock, monitor_at};
 use crate::palette::Palette;
+use crate::plug::{Caption, CardAsk, Click, Feature, Ink, Plugs, Slot, SlotId, Spot, Tick};
 use crate::ring::{Marks, Reading};
+use crate::usage::{Beside, CardPlacement};
 use eframe::egui::{
     self, Align2, FontId, Pos2, Rect, Role, Sense, Stroke, Ui, Vec2, ViewportCommand, ViewportId, pos2, vec2,
 };
@@ -43,8 +45,16 @@ pub enum Action {
     OpenCard(ProviderId, Option<String>),
 }
 
-fn rail_metrics(area: Rect, vertical: bool, count: usize, expansion: f32, faces: f32) -> (Vec2, f32, f32) {
-    let along = if vertical { area.height() } else { area.width() };
+// The breaks cup: no number, and there only while the rail is grown.
+const CUP: f32 = 44.0;
+
+fn cup_length(vertical: bool, cup: bool, expansion: f32) -> f32 {
+    if cup { (CUP + if vertical { 12.0 } else { 16.0 }) * expansion } else { 0.0 }
+}
+
+fn rail_metrics(area: Rect, vertical: bool, count: usize, cup: bool, expansion: f32, faces: f32) -> (Vec2, f32, f32) {
+    let cup = cup_length(vertical, cup, expansion);
+    let along = if vertical { area.height() } else { area.width() } - cup;
     // Each stride includes a full gap. At the two ends replace its two half-gaps with the Mac rail's insets.
     let end = egui::lerp(14.0..=if vertical { 16.0 } else { 20.0 }, expansion);
     let gap = egui::lerp(10.0..=if vertical { 12.0 } else { 16.0 }, expansion);
@@ -54,7 +64,7 @@ fn rail_metrics(area: Rect, vertical: bool, count: usize, expansion: f32, faces:
     let item = egui::lerp(28.0..=if vertical { 77.0 } else { 95.0 }, expansion);
     let stride = egui::lerp(24.0..=item + gap, faces).min(max_stride);
     let cross = egui::lerp(9.0..=egui::lerp(44.0..=76.0, expansion), faces);
-    let length = count as f32 * stride + extra;
+    let length = count as f32 * stride + extra + cup;
     (if vertical { vec2(cross, length) } else { vec2(length, cross) }, stride, cross)
 }
 
@@ -153,10 +163,39 @@ impl Glide {
 }
 
 struct SelectedCard {
-    provider: ProviderId,
-    pool: Option<String>,
+    slot: SlotId,
     #[cfg(windows)]
     dismiss: crate::usage::CardDismiss,
+}
+
+impl SelectedCard {
+    fn new(slot: SlotId) -> Self {
+        Self {
+            slot,
+            #[cfg(windows)]
+            dismiss: Default::default(),
+        }
+    }
+}
+
+/// Everything on the rail, in its order: the features' rings around the usage rings.
+fn slots<'a>(report: &'a UsageReport, features: &'a [Box<dyn Feature>], ink: &Ink) -> Vec<Slot<'a>> {
+    let rings = report.providers.iter().flat_map(|provider| {
+        provider.rings.iter().map(move |ring| Reading { provider, ring, remaining: ink.remaining }.slot(ink.palette))
+    });
+    let mut slots: Vec<_> = features.iter().flat_map(|f| f.slots(ink)).chain(rings).collect();
+    slots.sort_by_key(|slot| slot.id.place());
+    slots
+}
+
+fn answer(ask: Option<CardAsk>, selected: &mut Option<SelectedCard>) {
+    match ask {
+        Some(CardAsk::Toggle(slot)) if selected.as_ref().is_some_and(|s| s.slot == slot) => *selected = None,
+        Some(CardAsk::Open(slot)) if selected.as_ref().is_some_and(|s| s.slot == slot) => {}
+        Some(CardAsk::Open(slot) | CardAsk::Toggle(slot)) => *selected = Some(SelectedCard::new(slot)),
+        Some(CardAsk::Close) => *selected = None,
+        None => {}
+    }
 }
 
 fn pixel_aligned_frame(dock: &Dock, area_px: Rect, size: Vec2, scale: f32) -> Rect {
@@ -226,6 +265,8 @@ pub struct Rail {
     #[cfg(any(windows, test))]
     revealed: bool,
     selected: Option<SelectedCard>,
+    /// The open card holds the keyboard.
+    typing: bool,
     hover_px: Option<Pos2>,
     hover_since: Option<f64>,
 }
@@ -253,18 +294,19 @@ impl Rail {
             #[cfg(any(windows, test))]
             revealed: false,
             selected: None,
+            typing: false,
             hover_px: None,
             hover_since: None,
         }
     }
 
     #[cfg(any(windows, test))]
-    pub fn initial_window(&self, screens: &[Rect], scale: f32, count: usize) -> Option<Rect> {
+    pub fn initial_window(&self, screens: &[Rect], scale: f32, (count, cup): (usize, bool)) -> Option<Rect> {
         if self.revealed || count == 0 {
             return None;
         }
         let area = monitor_at(screens, self.dock.monitor.unwrap_or_default())?;
-        let size = rail_metrics(area / scale, self.dock.edge.vertical(), count, 1.0, 1.0).0;
+        let size = rail_metrics(area / scale, self.dock.edge.vertical(), count, cup, 1.0, 1.0).0;
         Some(pixel_aligned_frame(&self.dock, area, size, scale))
     }
 
@@ -312,18 +354,33 @@ impl Rail {
         self.preview = state;
         let count = report.providers.iter().map(|p| p.rings.len()).sum();
         self.selected = state.and_then(|state| state.card_index(count)).and_then(|index| {
-            report.providers.iter().flat_map(|p| p.rings.iter().map(move |r| (p.id, r))).nth(index).map(
-                |(provider, ring)| SelectedCard {
-                    provider,
-                    pool: ring.pool.clone(),
-                    #[cfg(windows)]
-                    dismiss: Default::default(),
-                },
-            )
+            let mut rings = report.providers.iter().flat_map(|p| p.rings.iter().map(move |r| (p.id, r)));
+            rings.nth(index).map(|(id, ring)| SelectedCard::new(SlotId::Usage(id, ring.pool.clone())))
         });
     }
 
+    pub fn ink(&self, dark: bool) -> Ink<'_> {
+        Ink { marks: &self.marks, palette: Palette::of(self.dock.look, dark), remaining: self.dock.remaining }
+    }
+
+    /// How many rings the rail has now, and whether it grows a cup after them.
+    pub fn count(&self, dark: bool, report: &UsageReport, plugs: &Plugs) -> (usize, bool) {
+        let slots = slots(report, &plugs.features, &self.ink(dark));
+        let cup = slots.iter().any(|s| s.id == SlotId::Cup);
+        (slots.len() - usize::from(cup), cup)
+    }
+
+    pub fn open_card(&self) -> Option<&SlotId> {
+        self.selected.as_ref().map(|s| &s.slot)
+    }
+
+    #[cfg(test)]
     pub fn show(&mut self, ui: &mut Ui, report: &UsageReport, screens: &[Rect]) -> Option<Action> {
+        let mut plugs = crate::plug::tests::plugs(ui.ctx(), Vec::new());
+        self.draw(ui, report, &mut plugs, screens)
+    }
+
+    pub fn draw(&mut self, ui: &mut Ui, report: &UsageReport, plugs: &mut Plugs, screens: &[Rect]) -> Option<Action> {
         #[cfg(windows)]
         crate::platform::nonactivating("Pulse rings");
         let before = self.dock;
@@ -348,6 +405,7 @@ impl Rail {
         let pixel = |p: Pos2| pos2(p.x * scale, p.y * scale);
         let fallback = pixel(frame.center());
         let home = monitor_at(screens, self.dock.monitor.unwrap_or(fallback))?;
+        answer(plugs.host.card.take(), &mut self.selected);
         let pointer_present = ctx.input(|i| i.pointer.hover_pos().is_some());
         let global = pointer.map(|p| pixel(frame.min + (p - actual.min)));
         #[cfg(all(windows, not(test)))]
@@ -431,7 +489,10 @@ impl Rail {
         let area = dock::logical_rect(area_px, scale);
         let vertical = self.dock.edge.vertical();
         let tucked = self.dock.tucked && !peeking && self.selected.is_none() && self.preview_expanded().is_none();
-        let count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
+        let ink = Ink { marks: &self.marks, palette, remaining: self.dock.remaining };
+        let slots = slots(report, &plugs.features, &ink);
+        let cup = slots.iter().any(|s| s.id == SlotId::Cup);
+        let count = slots.len() - usize::from(cup);
         if count == 0 {
             self.selected = None;
             self.drop_pending |= self.dock != before;
@@ -449,7 +510,7 @@ impl Rail {
         }
         let (expansion, faces) = self.shape;
         let caption_opacity = egui::remap_clamp(expansion.min(faces), 0.82..=1.0, 0.0..=1.0);
-        let rail_size = |expansion, faces| rail_metrics(area, vertical, count, expansion, faces);
+        let rail_size = |expansion, faces| rail_metrics(area, vertical, count, cup, expansion, faces);
         let (size, stride, cross) = rail_size(expansion, faces);
         let docked = |size| {
             if self.fixed_window {
@@ -485,6 +546,7 @@ impl Rail {
             }
         }
         let desired = capsule.translate(displacement);
+        let moving = drag.is_some() || flying;
         let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
         let window = if self.fixed_window {
@@ -540,121 +602,163 @@ impl Rail {
         self.last_frame = Some(desired);
         let radius = surface.size().min_elem() / 2.0;
         ui.painter().rect_filled(surface, radius, palette.surface);
-        let mut index = 0;
-        let mut card = None;
+        let mut anchors = Vec::with_capacity(slots.len());
         let mut open_card = None;
-        for provider in &report.providers {
-            for ring in &provider.rings {
-                let reading = Reading { provider, ring, remaining: self.dock.remaining };
-                let length = if vertical { size.y } else { size.x };
-                let along = length * 0.5 + (index as f32 + 0.5 - count as f32 * 0.5) * stride;
-                let center = bounds.min + if vertical { vec2(cross / 2.0, along) } else { vec2(along, cross / 2.0) };
-                let mut anchor = center;
-                let cell = if vertical { vec2(cross, stride) } else { vec2(stride, cross) };
-                let mut rect = Rect::from_center_size(center, cell);
-                let axis = usize::from(vertical);
-                if index == 0 {
-                    rect.min[axis] = bounds.min[axis];
-                }
-                if index + 1 == count {
-                    rect.max[axis] = bounds.max[axis];
-                }
-                let response =
-                    ui.interact(rect, ui.scope_id().with((provider.id, ring.color_index)), Sense::click_and_drag());
-                let action = if tucked { "Restore rings" } else { "Open usage card" };
-                let label = format!("{} · {action}. {}", reading.name(), reading.description());
-                response.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, &label));
-                if response.has_focus() {
-                    ui.painter().rect_stroke(
-                        rect.shrink(1.0),
-                        4,
-                        ui.visuals().selection.stroke,
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                if faces < 1.0
-                    && let Some(n) = reading.percent(ring.outer)
-                {
-                    let axis = if vertical { Vec2::Y } else { Vec2::X };
-                    let half = (2.0 + 8.0 * n / 100.0).min(stride / 2.0);
-                    let tick = axis * half;
-                    let color = if ring.longest_limit_spent { palette.alert } else { reading.color(palette) };
-                    let mut painter = ui.painter().clone();
-                    if provider.stale {
-                        painter.set_opacity(palette.stale);
-                    }
-                    painter.multiply_opacity(1.0 - faces);
-                    painter.line_segment([center - tick, center + tick], Stroke::new(3.0, color));
-                    if reading.near_limit() && !ring.longest_limit_spent {
-                        painter.circle_filled(center - tick - axis * 4.0, 2.0, palette.alert);
-                    }
-                }
-                if faces > 0.0 {
-                    // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
-                    let stacked = vertical || full_stride < 111.0;
-                    let caption_fits = expansion > 0.0 && (vertical || full_stride >= 42.0);
-                    let offset = if !caption_fits {
-                        Vec2::ZERO
-                    } else if stacked {
-                        vec2(0.0, if vertical { -12.5 } else { -9.5 })
-                    } else {
-                        vec2(-21.5, 0.0)
-                    };
-                    let diameter = egui::lerp(28.0..=if !vertical && stacked { 38.0 } else { 52.0 }, expansion);
-                    let mut painter = ui.painter().clone();
-                    painter.multiply_opacity(faces);
-                    let ring_center = center + offset * expansion;
-                    anchor = ring_center;
-                    let diameter = diameter.min(stride).min(cross);
-                    reading.paint(&painter, &self.marks, ring_center, diameter, palette);
-                    if caption_fits && caption_opacity > 0.0 {
-                        let (offset, align) = if stacked {
-                            (vec2(0.0, if vertical { 29.0 } else { 19.0 }), Align2::CENTER_CENTER)
-                        } else {
-                            (vec2(13.5, 0.0), Align2::LEFT_CENTER)
-                        };
-                        let color = if provider.stale {
-                            palette.primary.gamma_multiply(palette.stale)
-                        } else {
-                            palette.primary
-                        };
-                        let label = painter.layout_no_wrap(reading.caption(), self.caption_font.clone(), color);
-                        let pos = align.anchor_size(center + offset, label.size()).min;
-                        let ink = label.mesh_bounds.translate(pos.to_vec2());
-                        let next = ring_center + if vertical { vec2(0.0, stride) } else { vec2(stride, 0.0) };
-                        let clearance =
-                            ink.distance_to_pos(ring_center).min(ink.distance_to_pos(next)) - diameter * 0.56;
-                        let caption_bounds = if stacked { rect } else { bounds };
-                        if caption_bounds.contains_rect(ink) && clearance > 0.0 {
-                            painter.multiply_opacity(caption_opacity * clearance.min(1.0));
-                            painter.galley(pos, label, color);
-                        }
-                    }
-                }
-                if response.clicked() && release.is_none() && !flying && !flight_press {
-                    if tucked {
-                        self.dock.tucked = false;
-                        ctx.request_repaint();
-                    } else if !response.clicked_by(egui::PointerButton::Primary) {
-                        self.selected = None;
-                        open_card = Some(Action::OpenCard(provider.id, ring.pool.clone()));
-                    } else {
-                        let same =
-                            self.selected.as_ref().is_some_and(|s| s.provider == provider.id && s.pool == ring.pool);
-                        self.selected = (!same).then(|| SelectedCard {
-                            provider: provider.id,
-                            pool: ring.pool.clone(),
-                            #[cfg(windows)]
-                            dismiss: Default::default(),
-                        });
-                        ctx.request_repaint();
-                    }
-                }
-                if self.selected.as_ref().is_some_and(|s| s.provider == provider.id && s.pool == ring.pool) {
-                    card = Some((reading, desired.min + (anchor - bounds.min)));
-                }
-                index += 1;
+        let mut clicked = None;
+        let ctrl = ctx.input(|i| i.modifiers.ctrl);
+        // The rail never has the keyboard, so Windows doesn't tell it which keys are down.
+        #[cfg(all(windows, not(test)))]
+        let ctrl = ctrl || crate::platform::ctrl_down();
+        let cup_length = cup_length(vertical, cup, expansion);
+        let shows_cup = cup && caption_opacity > 0.0;
+        for (index, slot) in slots.iter().enumerate() {
+            let is_cup = slot.id == SlotId::Cup;
+            if is_cup && !shows_cup {
+                continue;
             }
+            let length = if vertical { size.y } else { size.x } - cup_length;
+            let (along, extent) = if is_cup {
+                ((length + count as f32 * stride + cup_length) * 0.5, cup_length)
+            } else {
+                (length * 0.5 + (index as f32 + 0.5 - count as f32 * 0.5) * stride, stride)
+            };
+            let center = bounds.min + if vertical { vec2(cross / 2.0, along) } else { vec2(along, cross / 2.0) };
+            let mut anchor = center;
+            let cell = if vertical { vec2(cross, extent) } else { vec2(extent, cross) };
+            let mut rect = Rect::from_center_size(center, cell);
+            let axis = usize::from(vertical);
+            if index == 0 {
+                rect.min[axis] = bounds.min[axis];
+            }
+            if index + 1 == count + usize::from(shows_cup) {
+                rect.max[axis] = bounds.max[axis];
+            }
+            let response = ui.interact(rect, ui.scope_id().with(&slot.id), Sense::click_and_drag());
+            let action = if tucked { "Restore rings" } else { slot.action };
+            let label = format!("{} · {action}. {}", slot.name, slot.value);
+            response.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, &label));
+            if response.has_focus() {
+                ui.painter().rect_stroke(rect.shrink(1.0), 4, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+            }
+            if faces < 1.0
+                && let Some(Tick { length, color, dot }) = slot.tick
+            {
+                let axis = if vertical { Vec2::Y } else { Vec2::X };
+                let tick = axis * (length.min(stride) / 2.0);
+                let mut painter = ui.painter().clone();
+                if slot.stale {
+                    painter.set_opacity(palette.stale);
+                }
+                painter.multiply_opacity(1.0 - faces);
+                painter.line_segment([center - tick, center + tick], Stroke::new(3.0, color));
+                if dot {
+                    painter.circle_filled(center - tick - axis * 4.0, 2.0, palette.alert);
+                }
+            }
+            if is_cup {
+                let mut painter = ui.painter().clone();
+                painter.multiply_opacity(caption_opacity);
+                (slot.paint)(&painter, center, CUP.min(cross), &ink);
+            } else if faces > 0.0 {
+                // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
+                let stacked = vertical || full_stride < 111.0;
+                let caption_fits = expansion > 0.0 && (vertical || full_stride >= 42.0);
+                let offset = if !caption_fits {
+                    Vec2::ZERO
+                } else if stacked {
+                    vec2(0.0, if vertical { -12.5 } else { -9.5 })
+                } else {
+                    vec2(-21.5, 0.0)
+                };
+                let diameter = egui::lerp(28.0..=if !vertical && stacked { 38.0 } else { 52.0 }, expansion);
+                let mut painter = ui.painter().clone();
+                painter.multiply_opacity(faces);
+                let ring_center = center + offset * expansion;
+                anchor = ring_center;
+                let diameter = diameter.min(stride).min(cross);
+                let swell = match slot.pulse {
+                    Some((since, color)) if duration > 0.0 => {
+                        let since = since.elapsed();
+                        let swell = crate::plug::swell(since);
+                        if since < Duration::from_secs(15) {
+                            ctx.request_repaint_after(Duration::from_millis(33));
+                        }
+                        let glow = egui::Shadow {
+                            offset: [0, 0],
+                            blur: (diameter * 0.4 * swell) as u8,
+                            spread: 0,
+                            color: color.gamma_multiply(0.8 * swell),
+                        };
+                        let face = Rect::from_center_size(ring_center, Vec2::splat(diameter * 1.12));
+                        painter.add(glow.as_shape(face, egui::CornerRadius::same((diameter * 0.56) as u8)));
+                        swell
+                    }
+                    _ => 0.0,
+                };
+                (slot.paint)(&painter, ring_center, diameter * (1.0 + 0.08 * swell), &ink);
+                let (caption_offset, align) = if stacked {
+                    (vec2(0.0, if vertical { 29.0 } else { 19.0 }), Align2::CENTER_CENTER)
+                } else {
+                    (vec2(13.5, 0.0), Align2::LEFT_CENTER)
+                };
+                let shows_caption = caption_fits && caption_opacity > 0.0;
+                if let Caption::Button(name, paint) = &slot.caption
+                    && shows_caption
+                {
+                    let center = center + caption_offset + if stacked { Vec2::ZERO } else { vec2(12.0, 0.0) };
+                    let hit = if stacked { vec2(52.0, 24.0) } else { vec2(24.0, 52.0) };
+                    let hit = Rect::from_center_size(center, hit).intersect(rect);
+                    let button = ui.interact(hit, response.id.with("caption"), Sense::click_and_drag());
+                    button.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, *name));
+                    painter.multiply_opacity(caption_opacity);
+                    paint(&painter, center, 15.0, &ink);
+                    if button.clicked() && release.is_none() && !flying && !flight_press {
+                        clicked = Some((slot.id.clone(), Click::Caption));
+                    }
+                } else if let Caption::Number(text, color) = &slot.caption
+                    && shows_caption
+                {
+                    let offset = caption_offset;
+                    let color = if slot.stale { color.gamma_multiply(palette.stale) } else { *color };
+                    let label = painter.layout_no_wrap(text.clone(), self.caption_font.clone(), color);
+                    let pos = align.anchor_size(center + offset, label.size()).min;
+                    let ink = label.mesh_bounds.translate(pos.to_vec2());
+                    let next = ring_center + if vertical { vec2(0.0, stride) } else { vec2(stride, 0.0) };
+                    let clearance = ink.distance_to_pos(ring_center).min(ink.distance_to_pos(next)) - diameter * 0.56;
+                    let caption_bounds = if stacked { rect } else { bounds };
+                    if caption_bounds.contains_rect(ink) && clearance > 0.0 {
+                        painter.multiply_opacity(caption_opacity * clearance.min(1.0));
+                        painter.galley(pos, label, color);
+                    }
+                }
+            }
+            if response.clicked() && release.is_none() && !flying && !flight_press {
+                if tucked {
+                    self.dock.tucked = false;
+                    ctx.request_repaint();
+                } else if let SlotId::Usage(id, pool) = &slot.id {
+                    if response.clicked_by(egui::PointerButton::Primary) {
+                        answer(Some(CardAsk::Toggle(slot.id.clone())), &mut self.selected);
+                        ctx.request_repaint();
+                    } else {
+                        self.selected = None;
+                        open_card = Some(Action::OpenCard(*id, pool.clone()));
+                    }
+                } else {
+                    clicked = Some((slot.id.clone(), if ctrl { Click::Ctrl } else { Click::Primary }));
+                }
+            } else if response.secondary_clicked() && !tucked && !flying {
+                clicked = Some((slot.id.clone(), Click::Right));
+            }
+            anchors.push((slot.id.clone(), desired.min + (anchor - bounds.min)));
+        }
+        drop(slots);
+        if let Some((slot, click)) = clicked
+            && let Some((feature, host)) = plugs.owner(&slot, &ink)
+        {
+            feature.click(&slot, click, host);
+            answer(host.card.take(), &mut self.selected);
+            ctx.request_repaint();
         }
         if palette.gloss {
             classic::finish(ui, surface, radius, &self.marks.gloss, true, None);
@@ -666,33 +770,109 @@ impl Rail {
         if open_card.is_some() {
             return open_card;
         }
-        if let Some((reading, anchor)) = card {
-            let placement = crate::usage::CardPlacement {
-                area_px,
-                rail_px: desired * scale,
-                anchor_px: anchor * scale,
-                edge: self.dock.edge,
-            };
-            let (close, refresh) = crate::usage::card(
-                ui,
-                reading,
-                placement,
-                &self.marks,
-                report.refreshing,
-                self.dock,
-                #[cfg(windows)]
-                (self.preview.and_then(|preview| preview.card_index(count)).is_none())
-                    .then_some(&mut self.selected.as_mut()?.dismiss),
-            );
-            if close {
-                self.selected = None;
-                ctx.request_repaint();
+        let anchor_of = |id: &SlotId| anchors.iter().find(|(slot, _)| slot == id).map(|(_, anchor)| *anchor);
+        let placement = |anchor: Pos2, clear_of_px| CardPlacement {
+            area_px,
+            rail_px: desired * scale,
+            anchor_px: anchor * scale,
+            edge: self.dock.edge,
+            clear_of_px,
+        };
+        let card = self.selected.as_ref().and_then(|s| Some((s.slot.clone(), anchor_of(&s.slot)?)));
+        let mut beside_rail = None;
+        if !moving {
+            let Plugs { features, host, .. } = &mut *plugs;
+            for feature in features {
+                let Some(popup) = feature.popup() else { continue };
+                let (id, anchor, tail) = match &popup.at {
+                    Spot::Slot(_) if card.is_some() => continue,
+                    Spot::Slot(slot) => (ViewportId::from_hash_of(("pop-up", slot)), anchor_of(slot), true),
+                    Spot::Rail => (ViewportId::from_hash_of("rail pop-up"), Some(desired.center()), false),
+                };
+                let Some(anchor) = anchor else { continue };
+                let window = Beside {
+                    id,
+                    title: if tail { "Pulse pop-up" } else { "Pulse countdown" },
+                    width: popup.width,
+                    margin: 0,
+                    tail,
+                    ..Beside::card(&self.marks, self.dock)
+                };
+                crate::usage::beside(
+                    ui,
+                    placement(anchor, None),
+                    window,
+                    #[cfg(windows)]
+                    None,
+                    &mut |ui| (false, feature.draw_popup(ui, host).ceil()),
+                );
+                if !tail {
+                    beside_rail = ctx.input(|i| Some(i.raw.viewports.get(&id)?.inner_rect? * scale));
+                }
             }
-            refresh.then_some(Action::Refresh)
-        } else {
-            self.selected = None;
-            None
         }
+        let Some((slot, anchor)) = card else {
+            self.selected = None;
+            return None;
+        };
+        let place = placement(anchor, beside_rail);
+        #[cfg(windows)]
+        let dismiss = match self.preview.and_then(|preview| preview.card_index(count)) {
+            None => self.selected.as_mut().map(|s| &mut s.dismiss),
+            Some(_) => None,
+        };
+        let mut refresh = false;
+        let mut close = true;
+        if let SlotId::Usage(id, pool) = &slot {
+            let provider = report.providers.iter().find(|p| p.id == *id);
+            if let Some((provider, ring)) = provider.and_then(|p| Some((p, p.rings.iter().find(|r| r.pool == *pool)?)))
+            {
+                (close, refresh) = crate::usage::card(
+                    ui,
+                    Reading { provider, ring, remaining: self.dock.remaining },
+                    place,
+                    &self.marks,
+                    report.refreshing,
+                    self.dock,
+                    #[cfg(windows)]
+                    dismiss,
+                );
+            }
+        } else if let Some((feature, host)) = plugs.owner(&slot, &ink) {
+            let window = Beside {
+                width: feature.card_width(&slot),
+                types: feature.card_types(&slot),
+                ..Beside::card(&self.marks, self.dock)
+            };
+            let margin = f32::from(window.margin);
+            close = crate::usage::beside(
+                ui,
+                place,
+                window,
+                #[cfg(windows)]
+                dismiss,
+                &mut |ui| (false, (feature.card(&slot, ui, host) + margin).ceil()),
+            );
+        }
+        if close {
+            self.selected = None;
+            ctx.request_repaint();
+        }
+        refresh.then_some(Action::Refresh)
+    }
+
+    /// Tells the features which card is open now, and gives the keyboard back once no open card holds it. Run after
+    /// `draw`, and after `hide`.
+    pub fn settle(&mut self, plugs: &mut Plugs, dark: bool) {
+        let ink = self.ink(dark);
+        let open = self.open_card();
+        plugs.card_is(open, &ink);
+        let types = open.is_some_and(|slot| plugs.owner(slot, &ink).is_some_and(|(f, _)| f.card_types(slot)));
+        #[cfg(windows)]
+        if self.typing && !types {
+            crate::platform::return_keyboard(crate::usage::CARD_TITLE);
+        }
+        self.typing = types;
     }
 }
 
@@ -781,7 +961,8 @@ mod tests {
         for count in [1, 5, 8] {
             for vertical in [true, false] {
                 for expanded in [false, true] {
-                    let (size, stride, cross) = rail_metrics(area, vertical, count, u8::from(expanded) as f32, 1.0);
+                    let (size, stride, cross) =
+                        rail_metrics(area, vertical, count, false, u8::from(expanded) as f32, 1.0);
                     let (item, diameter, end, side) = match (expanded, vertical) {
                         (false, _) => (28.0, 28.0, 14.0, 8.0),
                         (true, true) => (77.0, 52.0, 16.0, 12.0),
@@ -802,10 +983,10 @@ mod tests {
             Rect::from_min_size(pos2(-1600.0, 0.0), vec2(1600.0, 900.0)),
         ];
         let mut rail = Rail::new(&egui::Context::default(), Some(screens[1].center()), Dock::default());
-        let frame = rail.initial_window(&screens, 1.25, 5).unwrap() * 1.25;
+        let frame = rail.initial_window(&screens, 1.25, (5, false)).unwrap() * 1.25;
         assert_eq!(frame.round(), Rect::from_min_size(pos2(-115.0, 160.0), vec2(95.0, 581.0)));
         rail.revealed = true;
-        assert!(rail.initial_window(&screens, 1.25, 5).is_none());
+        assert!(rail.initial_window(&screens, 1.25, (5, false)).is_none());
     }
 
     #[test]
@@ -815,7 +996,7 @@ mod tests {
             for edge in [Left, Right, Top, Bottom] {
                 for origin in [Pos2::ZERO, pos2(-1920.0, -1040.0)] {
                     let area = Rect::from_min_size(origin, vec2(1920.0, 1040.0));
-                    let full = rail_metrics(area / scale, edge.vertical(), 5, 1.0, 1.0).0;
+                    let full = rail_metrics(area / scale, edge.vertical(), 5, false, 1.0, 1.0).0;
                     for fraction in [0.0, 0.5, 1.0] {
                         let dock = Dock { edge, fraction, ..Dock::default() };
                         let host = pixel_aligned_frame(&dock, area, full, scale);
@@ -949,7 +1130,7 @@ mod tests {
             let ctx = egui::Context::default();
             let mut rail = Rail::new(&ctx, None, Dock { edge, remaining: true, ..Dock::default() });
             rail.set_preview(Some(crate::preview::Preview::Expanded), &report);
-            let frame = rail.initial_window(&[area], 1.0, 5).unwrap();
+            let frame = rail.initial_window(&[area], 1.0, (5, false)).unwrap();
             let local = Rect::from_min_size(Pos2::ZERO, frame.size());
             let mut input = RawInput { screen_rect: Some(local), ..Default::default() };
             input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(frame);
@@ -1077,6 +1258,77 @@ mod tests {
         }
     }
 
+    #[test]
+    fn features_rings_take_their_places_around_the_usage_rings_and_open_their_cards() {
+        use crate::plug::tests::Sample;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::set_reduced_motion(&ctx, true);
+        let mut rail = Rail::new(&ctx, None, Dock::default());
+        let battery = Sample { popup: Some(Spot::Slot(SlotId::Battery)), ..Sample::new(SlotId::Battery) };
+        let log = battery.log.clone();
+        let countdown = Sample { popup: Some(Spot::Rail), ..Sample::new(SlotId::Cup) };
+        let mut plugs = crate::plug::tests::plugs(
+            &ctx,
+            vec![Box::new(countdown), Box::new(battery), Box::new(Sample::new(SlotId::Agents))],
+        );
+        let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        assert_eq!(rail.count(true, &report, &plugs), (7, true));
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        let mut time = 0.0;
+        // The rail's buttons from the top, and how many cards and pop-ups there are.
+        let mut frame = |rail: &mut Rail, plugs: &mut Plugs, inside: bool, event: Option<Event>| {
+            time += 0.1;
+            let window = rail.window_frame.unwrap_or(screen);
+            let mut input = RawInput {
+                time: Some(time),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, window.size())),
+                ..Default::default()
+            };
+            input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(window);
+            if inside {
+                input.events.push(Event::PointerMoved(rail.last_frame.unwrap().center() - window.min.to_vec2()));
+            }
+            input.events.extend(event);
+            let mut out = ctx.run_ui(input, |ui| {
+                rail.draw(ui, &report, plugs, &[screen]);
+                rail.settle(plugs, true);
+            });
+            out.textures_delta.clear();
+            let shown = |text: &str| {
+                let shapes = crate::palette::tests::painted_shapes(&out);
+                shapes.iter().filter(|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == text)).count()
+            };
+            let shown = (shown("Sample card"), shown("Sample pop-up"));
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let mut rings: Vec<_> = tree
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|l| l.contains(" · ")))
+                .map(|(id, n)| (*id, n.label().unwrap().to_owned(), n.bounds().unwrap()))
+                .collect();
+            rings.sort_by(|a, b| a.2.y0.total_cmp(&b.2.y0));
+            (rings, shown)
+        };
+        frame(&mut rail, &mut plugs, false, None);
+        let (rest, _) = frame(&mut rail, &mut plugs, false, None);
+        assert_eq!(rest.len(), 7, "the cup waits for the rail to grow");
+        frame(&mut rail, &mut plugs, true, None);
+        let (grown, shown) = frame(&mut rail, &mut plugs, true, None);
+        let samples: Vec<_> = grown.iter().map(|(_, label, _)| label.starts_with("Sample")).collect();
+        assert_eq!(samples, [true, false, false, false, false, false, true, true]);
+        assert_eq!(shown, (0, 2));
+        assert!(grown.windows(2).all(|w| w[0].2.y1 <= w[1].2.y0 + 0.01), "{grown:?}");
+
+        frame(&mut rail, &mut plugs, true, Some(crate::tests::click(grown[6].0)));
+        let (_, shown) = frame(&mut rail, &mut plugs, true, None);
+        assert_eq!(rail.open_card(), Some(&SlotId::Battery));
+        assert_eq!(shown, (1, 1), "the ring's own pop-up gives way to the card, the rail's stays");
+        frame(&mut rail, &mut plugs, true, Some(crate::tests::click(grown[6].0)));
+        assert_eq!(rail.open_card(), None);
+        assert_eq!(*log.lock().unwrap(), ["Primary", "card true", "Primary", "card false"]);
+    }
+
     fn click_during_expansion_opens_the_ring_on_each_edge(fixed_window: bool) {
         for edge in [dock::Edge::Left, dock::Edge::Right, dock::Edge::Top, dock::Edge::Bottom] {
             let ctx = egui::Context::default();
@@ -1092,7 +1344,7 @@ mod tests {
             assert!(rail.last_frame.unwrap().size().length() < expanded_host.size().length());
             paint(&mut rail, 0.07, Some(true));
             paint(&mut rail, 0.09, Some(false));
-            assert!(rail.selected.as_ref().is_some_and(|s| s.provider == ProviderId::Grok), "{edge:?}");
+            assert!(matches!(rail.open_card(), Some(SlotId::Usage(ProviderId::Grok, _))), "{edge:?}");
             assert_eq!(rail.window_frame, Some(expanded_host));
         }
     }

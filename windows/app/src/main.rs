@@ -8,11 +8,19 @@ mod classic;
 mod dock;
 mod palette;
 mod platform;
+// The parts that plug in use these; until they have all landed, some of it has no caller.
+#[allow(dead_code)]
+mod plug;
+mod prefs;
 mod preview;
 mod rail;
 mod relaunch;
 mod ring;
 mod settings;
+#[allow(dead_code)]
+mod shortcut;
+#[allow(dead_code)]
+mod sound;
 #[cfg(any(windows, test))]
 mod system_font;
 #[cfg(any(windows, test))]
@@ -149,9 +157,16 @@ fn repaint_child(ctx: &egui::Context, id: Id, repaint_children: bool) {
 }
 
 enum Action {
-    Usage { anchor: Option<Rect>, card: Option<(pulse_core::ProviderId, Option<String>)> },
-    Settings,
+    Usage {
+        anchor: Option<Rect>,
+        card: Option<(pulse_core::ProviderId, Option<String>)>,
+    },
+    /// Opens Settings, on this pane or where it is.
+    Settings(Option<plug::Pane>),
     CloseSettings,
+    /// A shortcut went down or came up.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Shortcut(usize, bool),
     PreviewTheme(egui::ThemePreference),
     PreviewLook(dock::Look),
     PreviewEdge(dock::Edge),
@@ -301,6 +316,13 @@ fn run(attempt: u32) -> eframe::Result {
             let tray = builder.with_icon_templated(tray_icon(false)?).build()?;
             #[cfg(windows)]
             platform::watch_theme_changes(tray.window_handle().cast(), &cc.egui_ctx);
+            #[cfg(windows)]
+            {
+                let d = dispatch.clone();
+                platform::watch_shortcuts(tray.window_handle().cast(), move |number, down| {
+                    d.send(Action::Shortcut(number, down));
+                });
+            }
             let d = dispatch.clone();
             TrayIconEvent::set_event_handler(Some(move |event| {
                 if let TrayIconEvent::Click {
@@ -322,7 +344,7 @@ fn run(attempt: u32) -> eframe::Result {
             let d = dispatch.clone();
             MenuEvent::set_event_handler(Some(Arc::new(move |event| match event.id.as_ref() {
                 "usage" => d.tray_usage(None),
-                "settings" => d.send(Action::Settings),
+                "settings" => d.send(Action::Settings(None)),
                 "quit" => d.send(Action::Quit),
                 _ => {}
             })));
@@ -345,8 +367,11 @@ fn run(attempt: u32) -> eframe::Result {
                 )
             });
             service.start();
+            let wake = plug::Wake::new(&cc.egui_ctx);
+            let features = plug::features(&wake);
             Ok(Box::new(Pulse {
                 service,
+                plugs: Arc::new(Mutex::new(plug::Plugs::new(wake, prefs::Prefs::load(), features))),
                 rail: Arc::new(Mutex::new(rail::Rail::new(&cc.egui_ctx, monitor, dock))),
                 #[cfg(windows)]
                 system_font: system_font::SystemFont::from_system(),
@@ -378,7 +403,9 @@ struct Pulse {
     repaint_children: bool,
     browser: usage::Browser,
     service: Arc<dyn UsageService>,
+    /// Locked before `plugs`, and `plugs` before `settings` and `alert`.
     rail: Arc<Mutex<rail::Rail>>,
+    plugs: Arc<Mutex<plug::Plugs>>,
     #[cfg(windows)]
     system_font: Option<system_font::SystemFont>,
     _tray: Option<TrayIcon>,
@@ -410,6 +437,23 @@ fn screens(frame: &eframe::Frame) -> Vec<Rect> {
             #[cfg(windows)]
             let rect = dock::work_area(rect);
             rect
+        })
+        .collect()
+}
+
+/// The displays in pixels, whole, the main one first.
+fn displays(frame: &eframe::Frame) -> Vec<Rect> {
+    let Some(window) = frame.winit_window() else { return Vec::new() };
+    let main = window.primary_monitor();
+    let others = window.available_monitors().filter(|m| Some(m) != main.as_ref());
+    main.iter()
+        .cloned()
+        .chain(others)
+        .map(|m| {
+            Rect::from_min_size(
+                pos2(m.position().x as f32, m.position().y as f32),
+                vec2(m.size().width as f32, m.size().height as f32),
+            )
         })
         .collect()
 }
@@ -560,6 +604,7 @@ impl eframe::App for Pulse {
         if rail.take_settled_drop() {
             rail.save();
         }
+        self.plugs.lock().unwrap().quit();
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -602,13 +647,19 @@ impl eframe::App for Pulse {
                     ctx.send_viewport_cmd(Cmd::Focus);
                     ctx.request_repaint();
                 }
-                Action::Settings => {
-                    self.settings.get_or_insert_with(|| Arc::new(Mutex::new(settings::Settings::new())));
+                Action::Settings(pane) => {
+                    let new = || Arc::new(Mutex::new(settings::Settings::new(Default::default())));
+                    let settings = self.settings.get_or_insert_with(new);
+                    if let Some(pane) = pane {
+                        settings.lock().unwrap().pane = pane;
+                    }
                     self.focus_settings = true;
                 }
                 Action::CloseSettings => {
                     self.settings = None;
+                    self.plugs.lock().unwrap().host.shortcuts.stop_recording();
                 }
+                Action::Shortcut(number, down) => self.plugs.lock().unwrap().shortcut(number, down),
                 Action::PreviewTheme(theme) => {
                     let mut rail = self.rail.lock().unwrap();
                     rail.dock.theme = theme;
@@ -634,7 +685,7 @@ impl eframe::App for Pulse {
                     self.about = state == Some(Preview::About);
                     self.preview_more = state == Some(Preview::More);
                     self.settings = matches!(state, Some(Preview::Settings | Preview::SettingsLook)).then(|| {
-                        let mut settings = settings::Settings::new();
+                        let mut settings = settings::Settings::new(Default::default());
                         settings.preview_look = state == Some(Preview::SettingsLook);
                         Arc::new(Mutex::new(settings))
                     });
@@ -666,6 +717,20 @@ impl eframe::App for Pulse {
                     ctx.send_viewport_cmd(Cmd::Close);
                 }
             }
+        }
+        {
+            let mut plugs = self.plugs.lock().unwrap();
+            let (next, changed) = plugs.tick(std::time::Instant::now());
+            if let Some(next) = next {
+                ctx.request_repaint_after(next);
+            }
+            if changed {
+                wake_root(ctx);
+            }
+            if let Some(pane) = plugs.host.pane.take() {
+                self.dispatch.send(Action::Settings(Some(pane)));
+            }
+            plugs.sync_shortcuts(platform::register_shortcut);
         }
         #[cfg(windows)]
         platform::sync_title_bar(ctx, USAGE_TITLE, self.rail.lock().unwrap().dock);
@@ -738,7 +803,7 @@ impl eframe::App for Pulse {
                         self.browser.focus_entry(&settings);
                     }
                     if settings.clicked() {
-                        self.dispatch.send(Action::Settings);
+                        self.dispatch.send(Action::Settings(None));
                     }
                     more_menu(ui, &mut rail.dock, &self.dispatch, self.preview_more)
                 })
@@ -754,22 +819,28 @@ impl eframe::App for Pulse {
             rail.save();
             repaint_children = true;
         }
-        let ring_count: usize = report.providers.iter().map(|p| p.rings.len()).sum();
-        let visible = (rail.dock.show || rail.preview_expanded().is_some()) && ring_count > 0;
+        let dark = ui.visuals().dark_mode;
+        let count = rail.count(dark, &report, &self.plugs.lock().unwrap());
+        let visible = (rail.dock.show || rail.preview_expanded().is_some()) && count.0 > 0;
+        let look = rail.dock.look;
         let topmost = rail.dock.topmost;
         let remaining = rail.dock.remaining;
         if !visible {
             rail.hide();
+            let mut plugs = self.plugs.lock().unwrap();
+            plugs.host.card = None; // there is no ring to open one beside
+            rail.settle(&mut plugs, dark);
             if rail.take_settled_drop() {
                 rail.save();
             }
         }
         let screens = screens(frame);
         #[cfg(windows)]
-        let initial_window = rail.initial_window(&screens, ctx.pixels_per_point(), ring_count);
+        let initial_window = rail.initial_window(&screens, ctx.pixels_per_point(), count);
         drop(rail);
         if visible {
             let rail = self.rail.clone();
+            let plugs = self.plugs.clone();
             let service = self.service.clone();
             let d = self.dispatch.clone();
             let areas = screens.clone();
@@ -780,7 +851,10 @@ impl eframe::App for Pulse {
                 if let Some(initial) = initial_window { prepare_hidden_rail(&ctx, builder, initial) } else { builder };
             ctx.show_viewport_deferred(rail::id(), builder, move |ui, _| {
                 let mut rail = rail.lock().unwrap();
-                match rail.show(ui, &service.report(SystemTime::now()), &areas) {
+                let mut plugs = plugs.lock().unwrap();
+                let action = rail.draw(ui, &service.report(SystemTime::now()), &mut plugs, &areas);
+                rail.settle(&mut plugs, ui.visuals().dark_mode);
+                match action {
                     Some(rail::Action::Refresh) => service.refresh(),
                     Some(rail::Action::OpenCard(id, pool)) => {
                         d.send(Action::Usage { anchor: None, card: Some((id, pool)) })
@@ -798,11 +872,11 @@ impl eframe::App for Pulse {
         if let Some(settings) = self.settings.clone() {
             let service = self.service.clone();
             let rail = self.rail.clone();
+            let plugs = self.plugs.clone();
             let d = self.dispatch.clone();
-            let areas = screens.clone();
             let id = Id::from_hash_of("settings");
             let state = settings.lock().unwrap();
-            let builder = state.viewport(&ctx, &areas);
+            let builder = state.viewport(&ctx, &screens);
             #[cfg(windows)]
             let focus_settings = if state.opening {
                 request_hidden_child_paint(&ctx, id);
@@ -819,8 +893,9 @@ impl eframe::App for Pulse {
                 let mut rail = rail.lock().unwrap();
                 let before = rail.dock;
                 let rail::Rail { dock, marks, .. } = &mut *rail;
+                let mut plugs = plugs.lock().unwrap();
                 let mut settings = settings.lock().unwrap();
-                settings.draw(ui, service.as_ref(), dock, marks, &areas);
+                settings.draw(ui, service.as_ref(), dock, marks, &mut plugs);
                 #[cfg(windows)]
                 settings.show_with_title_bar(ui.ctx(), *dock);
                 if before != rail.dock {
@@ -834,8 +909,13 @@ impl eframe::App for Pulse {
                 repaint_child(&ctx, id, repaint_children);
             }
         }
-        let alert = self.alert.lock().unwrap();
-        if alert.is_open() {
+        let mut plugs = self.plugs.lock().unwrap();
+        plugs.host.palette = Palette::of(look, ui.visuals().dark_mode);
+        plugs.windows(&ctx, &displays(frame));
+        let mut alert = self.alert.lock().unwrap();
+        if !alert.is_open() && !plugs.alert_open() {
+            alert.closed();
+        } else {
             let scale = ctx.pixels_per_point();
             let area = dock::monitor_at(
                 &screens,
@@ -846,21 +926,24 @@ impl eframe::App for Pulse {
                 || ctx.input(|i| i.viewport().monitor_size.unwrap_or(i.content_rect().size())),
                 |r| r.size(),
             );
-            let size = alert.size(ui, remaining, available);
+            let size = alert.size_with(ui, remaining, &mut plugs, available);
             drop(alert);
+            drop(plugs);
             let mut builder = overlay("Pulse limit alert").with_inner_size(size).with_always_on_top();
             if let Some(area) = area {
                 builder = builder.with_position(area.center() - size / 2.0);
             }
             let alert = self.alert.clone();
             let rail = self.rail.clone();
+            let plugs = self.plugs.clone();
             ctx.show_viewport_deferred(Id::from_hash_of("limit alert"), builder, move |ui, _| {
                 let rail = rail.lock().unwrap();
                 let palette = Palette::of(rail.dock.look, ui.visuals().dark_mode);
                 if palette.gloss {
                     classic::panel(ui, 26.0, &rail.marks.gloss, true, None);
                 }
-                alert.lock().unwrap().draw(ui, rail.dock.remaining);
+                let mut plugs = plugs.lock().unwrap();
+                alert.lock().unwrap().draw(ui, rail.dock.remaining, &mut plugs);
             });
             repaint_child(&ctx, Id::from_hash_of("limit alert"), repaint_children);
         }

@@ -247,6 +247,8 @@ pub struct CardPlacement {
     pub rail_px: Rect,
     pub anchor_px: Pos2,
     pub edge: Edge,
+    /// A pop-up at the middle of the rail, which the card moves along to stay clear of.
+    pub clear_of_px: Option<Rect>,
 }
 
 impl CardPlacement {
@@ -260,7 +262,19 @@ impl CardPlacement {
             Edge::Top => pos2(self.anchor_px.x - size.x / 2.0, self.rail_px.bottom() + gap),
             Edge::Bottom => pos2(self.anchor_px.x - size.x / 2.0, self.rail_px.top() - size.y - gap),
         };
-        clamp_origin(p, size, self.area_px) / card_scale
+        let mut p = clamp_origin(p, size, self.area_px);
+        if let Some(other) = self.clear_of_px.filter(|r| r.intersects(Rect::from_min_size(p, size))) {
+            let axis = usize::from(self.edge.vertical());
+            let gap = 10.0 * rail_scale;
+            let before = other.min[axis] - gap - size[axis];
+            let after = other.max[axis] + gap;
+            // The side its ring is on, unless only the other has room.
+            let fits = [before >= self.area_px.min[axis], after + size[axis] <= self.area_px.max[axis]];
+            let first = self.anchor_px[axis] < other.center()[axis];
+            p[axis] = if (first && fits[0]) || !fits[1] { before } else { after };
+            p = clamp_origin(p, size, self.area_px);
+        }
+        p / card_scale
     }
 
     #[cfg(any(windows, test))]
@@ -311,6 +325,8 @@ pub fn card_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("usage card")
 }
 
+pub const CARD_TITLE: &str = "Pulse usage card";
+
 pub fn card(
     ui: &mut egui::Ui,
     reading: ring::Reading<'_>,
@@ -318,20 +334,76 @@ pub fn card(
     marks: &ring::Marks,
     busy: bool,
     dock: crate::dock::Dock,
-    #[cfg(windows)] mut dismiss: Option<&mut CardDismiss>,
+    #[cfg(windows)] dismiss: Option<&mut CardDismiss>,
 ) -> (bool, bool) {
-    let id = card_id();
+    let palette = Palette::of(dock.look, ui.visuals().dark_mode);
+    let window = Beside { width: 332.0, ..Beside::card(marks, dock) };
+    let mut refresh = false;
+    let close = beside(
+        ui,
+        placement,
+        window,
+        #[cfg(windows)]
+        dismiss,
+        &mut |ui| {
+            let (close, refreshed, height) = card_contents(ui, &reading, marks, busy, false, palette);
+            refresh |= refreshed;
+            (close, height)
+        },
+    );
+    (close, refresh)
+}
+
+/// Contents that scroll once a card has no more room, with the end they would like, for `Feature::card` to return.
+#[allow(dead_code)] // the first card with a list uses it
+pub fn scrolled(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) -> f32 {
+    let scroll = egui::ScrollArea::vertical().show(ui, contents);
+    scroll.inner_rect.top() + scroll.content_size.y
+}
+
+/// A window beside the rail: a card, or a pop-up.
+pub struct Beside<'a> {
+    pub id: egui::ViewportId,
+    pub title: &'a str,
+    /// Without the tail.
+    pub width: f32,
+    pub margin: i8,
+    /// Has a tail pointing at its ring; without one it's a capsule beside the rail.
+    pub tail: bool,
+    /// Holds the keyboard.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub types: bool,
+    pub marks: &'a ring::Marks,
+    pub dock: crate::dock::Dock,
+}
+
+impl<'a> Beside<'a> {
+    pub fn card(marks: &'a ring::Marks, dock: crate::dock::Dock) -> Self {
+        Self { id: card_id(), title: CARD_TITLE, width: 320.0, margin: 16, tail: true, types: false, marks, dock }
+    }
+}
+
+/// Shows a window beside the rail. `contents` returns whether to close it and the height it would like, margin
+/// included; it runs once more, unseen, as the window opens.
+pub fn beside(
+    ui: &mut egui::Ui,
+    placement: CardPlacement,
+    window: Beside<'_>,
+    #[cfg(windows)] mut dismiss: Option<&mut CardDismiss>,
+    contents: &mut dyn FnMut(&mut egui::Ui) -> (bool, f32),
+) -> bool {
+    let Beside { id, title, marks, dock, .. } = window;
     let rail_scale = ui.ctx().pixels_per_point();
     let available = placement.area_px.size() / rail_scale;
     let palette = Palette::of(dock.look, ui.visuals().dark_mode);
     let tail = crate::classic::tail_margin(placement.edge);
-    let width = available.x.min(332.0 + tail.sum().x);
+    let width = available.x.min(window.width + tail.sum().x);
     let frame = egui::Frame::central_panel(ui.style())
         .corner_radius(18)
-        .inner_margin(egui::Margin::same(12) + tail)
+        .inner_margin(egui::Margin::same(window.margin) + tail)
         .fill(CLEAR);
     let opening = ui.input(|i| !i.raw.viewports.contains_key(&id));
-    let mut builder = crate::overlay("Pulse usage card");
+    let mut builder = crate::overlay(title);
     if opening {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, available.y)) - frame.total_margin();
         let mut measure = ui.new_child(
@@ -342,7 +414,7 @@ pub fn card(
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         measure.ctx().accesskit_node_builder(measure.unique_id(), |node| node.set_hidden());
-        let (_, _, height) = card_contents(&mut measure, &reading, marks, busy, false, palette);
+        let (_, height) = contents(&mut measure);
         let size = vec2(width, (height + f32::from(tail.bottom)).min(available.y));
         builder = builder.with_inner_size(size).with_position(placement.origin(size, rail_scale, rail_scale));
         // Win32 can show a window before applying its initial position. Reveal it after the first paint.
@@ -356,7 +428,11 @@ pub fn card(
     }
     ui.ctx().show_viewport_immediate(id, builder, |ui, _| {
         #[cfg(windows)]
-        crate::platform::nonactivating("Pulse usage card");
+        if window.types {
+            crate::platform::take_keyboard(title);
+        } else {
+            crate::platform::nonactivating(title);
+        }
         let card_scale = ui.ctx().pixels_per_point();
         let mut close = ui.ctx().input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
         #[cfg(windows)]
@@ -367,24 +443,36 @@ pub fn card(
             let outside = placement.pointer_outside(cursor, frame, card_scale, rail_scale);
             let (escape, mouse) = crate::platform::card_buttons_down();
             let now = ui.ctx().input(|i| i.time);
+            if window.types {
+                dismiss.outside_since = None; // only a click elsewhere closes it, not the pointer leaving
+            }
             close |= dismiss.update(outside, escape, mouse, now);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
-        let mut refresh = false;
         let size = ui.max_rect().size();
         let origin = ui
             .input(|i| i.viewport().inner_rect.map(|r| r.min))
             .unwrap_or_else(|| placement.origin(size, rail_scale, card_scale));
         let anchor = ui.max_rect().min + (placement.anchor_px / card_scale - origin);
-        if palette.gloss {
-            crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor)));
-        } else {
-            flat_card_surface(ui, palette, placement.edge, anchor);
+        match (window.tail, palette.gloss) {
+            (true, true) => crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor))),
+            (true, false) => flat_card_surface(ui, palette, placement.edge, anchor),
+            (false, gloss) => {
+                // The tail's room stays empty, so it keeps a card's distance from the rail.
+                let body = ui.max_rect() - tail;
+                let radius = body.size().min_elem() / 2.0;
+                if gloss {
+                    let mut capsule = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                    crate::classic::panel(&mut capsule, radius, &marks.gloss, true, None);
+                } else {
+                    let stroke = egui::Stroke::new(1.0, palette.border);
+                    ui.painter().rect(body, radius, palette.surface, stroke, egui::StrokeKind::Inside);
+                }
+            }
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            let (dismissed, refreshed, height) = card_contents(ui, &reading, marks, busy, false, palette);
+            let (dismissed, height) = contents(ui);
             close |= dismissed;
-            refresh = refreshed;
             let height = (height + f32::from(tail.bottom)).min(available.y);
             let desired = vec2(width, height);
             let origin = placement.origin(desired, rail_scale, card_scale);
@@ -400,7 +488,7 @@ pub fn card(
         if opening {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
-        (close, refresh)
+        close
     })
 }
 
@@ -667,6 +755,7 @@ mod tests {
                             rail_px: Rect::from_min_size(pos2(350.0, 700.0), vec2(300.0, 100.0)),
                             anchor_px: pos2(500.0, 750.0),
                             edge: Edge::Bottom,
+                            clear_of_px: None,
                         };
                         card(
                             ui,
@@ -710,7 +799,8 @@ mod tests {
                     } else {
                         ring.x = coordinate
                     }
-                    let placement = CardPlacement { area_px: area, rail_px: rail, anchor_px: ring, edge };
+                    let placement =
+                        CardPlacement { area_px: area, rail_px: rail, anchor_px: ring, edge, clear_of_px: None };
                     let origin = placement.origin(size, 1.0, 1.0);
                     let bounds = Rect::from_min_size(Pos2::ZERO, size);
                     let body = bounds - tail;
@@ -929,7 +1019,7 @@ mod tests {
                 pos2(-402.0, 830.0),
             ),
         ] {
-            let placement = CardPlacement { area_px, rail_px, anchor_px: rail_px.center(), edge };
+            let placement = CardPlacement { area_px, rail_px, anchor_px: rail_px.center(), edge, clear_of_px: None };
             for current in [primary, target] {
                 let origin = placement.origin(size, target, current);
                 assert!(expected_px.distance(origin * current) < 0.01);

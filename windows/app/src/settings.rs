@@ -2,14 +2,21 @@ use crate::{
     dock::{Dock, Look},
     palette::{CLEAR, Palette},
     platform,
+    plug::{Pane, Plugs},
     ring::Marks,
 };
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Role, Stroke, ThemePreference, Ui, pos2, vec2};
 use pulse_core::{ProviderId, UsageService};
 use std::time::SystemTime;
 
-const WIDTH: f32 = 480.0;
-const MINIMUM: egui::Vec2 = vec2(380.0, 240.0);
+const SIDEBAR: f32 = 190.0;
+const SIZE: egui::Vec2 = vec2(SIDEBAR + 460.0, 600.0);
+/// The sidebar's list, Launch at login and the version still fit.
+const MINIMUM: egui::Vec2 = vec2(SIZE.x, 376.0);
+/// The shell's own. The rest show once a feature draws them.
+const OWN_PANES: [Pane; 4] = [Pane::Appearance, Pane::Accounts, Pane::Rings, Pane::Agents];
+const PEEK: &str = "Peek when the pointer rests on the minimized rings";
+const DOCKING: &str = "Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.";
 const SWITCH_WIDTH: f32 = 76.0;
 const TITLE: &str = "Pulse Settings";
 
@@ -19,8 +26,9 @@ pub struct Settings {
     login: bool,
     #[cfg(windows)]
     pub opening: bool,
+    pub pane: Pane,
+    login_error: Option<String>,
     message: String,
-    fitted_content: Option<f32>,
     #[cfg(any(windows, test))]
     minimum_scale: Option<f32>,
     initial_viewport: std::cell::OnceCell<egui::ViewportBuilder>,
@@ -29,16 +37,19 @@ pub struct Settings {
     version_copied_until: f64,
 }
 
-fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
+/// A group of rows in a pane, under its title when it has one.
+pub fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
     ui.add_space(8.0);
-    let header = crate::semibold(ui, RichText::new(title).size(14.0), egui::Sense::hover());
-    ui.ctx().accesskit_node_builder(header.id, |n| {
-        n.set_role(Role::Heading);
-        n.set_level(2);
-        n.set_label(title);
-        n.clear_value();
-    });
-    ui.add_space(4.0);
+    if !title.is_empty() {
+        let header = crate::semibold(ui, RichText::new(title).size(14.0), egui::Sense::hover());
+        ui.ctx().accesskit_node_builder(header.id, |n| {
+            n.set_role(Role::Heading);
+            n.set_level(2);
+            n.set_label(title);
+            n.clear_value();
+        });
+        ui.add_space(4.0);
+    }
     Frame::new()
         .inner_margin(Margin::symmetric(12, 4))
         .corner_radius(8)
@@ -50,11 +61,11 @@ fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn row<R>(ui: &mut Ui, height: f32, contents: impl FnOnce(&mut Ui) -> R) -> R {
+pub fn row<R>(ui: &mut Ui, height: f32, contents: impl FnOnce(&mut Ui) -> R) -> R {
     ui.allocate_ui_with_layout(vec2(ui.available_width(), height), Layout::left_to_right(Align::Center), contents).inner
 }
 
-fn choice<T: Copy + PartialEq>(
+pub fn choice<T: Copy + PartialEq>(
     ui: &mut Ui,
     label: &'static str,
     salt: &'static str,
@@ -102,12 +113,12 @@ fn choice<T: Copy + PartialEq>(
     });
 }
 
-fn divider(ui: &mut Ui) {
+pub fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
     ui.painter().hline(rect.x_range(), rect.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
 }
 
-fn caption(ui: &Ui, text: &str) -> RichText {
+pub fn caption(ui: &Ui, text: &str) -> RichText {
     RichText::new(text).size(12.0).color(ui.visuals().weak_text_color())
 }
 
@@ -148,7 +159,7 @@ fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked:
     response.changed()
 }
 
-fn toggle_row(ui: &mut Ui, look: Look, label: &str, description: &str, value: &mut bool) -> bool {
+pub fn toggle_row(ui: &mut Ui, look: Look, label: &str, description: &str, value: &mut bool) -> bool {
     let text: egui::WidgetText = if description.is_empty() {
         label.into()
     } else {
@@ -188,15 +199,16 @@ fn move_button(ui: &mut Ui, id: ProviderId, up: bool, enabled: bool, focus: &mut
 }
 
 impl Settings {
-    pub fn new() -> Self {
+    pub fn new(pane: Pane) -> Self {
         Self {
+            pane,
+            login_error: None,
             preview_look: false,
             #[cfg(windows)]
             login: crate::preview::Preview::requested().is_none() && platform::launch_enabled(),
             #[cfg(windows)]
             opening: true,
             message: String::new(),
-            fitted_content: None,
             #[cfg(any(windows, test))]
             minimum_scale: None,
             initial_viewport: Default::default(),
@@ -211,7 +223,7 @@ impl Settings {
             .get_or_init(|| {
                 let mut builder = egui::ViewportBuilder::default()
                     .with_title(TITLE)
-                    .with_inner_size([WIDTH, 680.0])
+                    .with_inner_size(SIZE)
                     .with_min_inner_size(MINIMUM);
                 #[cfg(windows)]
                 {
@@ -221,7 +233,7 @@ impl Settings {
                 let center = ctx.input(|i| i.viewport().outer_rect.map_or(egui::Pos2::ZERO, |r| r.center()));
                 if let Some(area) = crate::dock::monitor_at(screens, center * scale) {
                     let area = crate::dock::logical_rect(area, scale);
-                    let size = vec2(WIDTH, 680.0_f32.min((area.height() - 48.0).max(MINIMUM.y)));
+                    let size = vec2(SIZE.x, SIZE.y.min((area.height() - 48.0).max(MINIMUM.y)));
                     builder =
                         builder.with_inner_size(size).with_position(area.center() - (size + vec2(0.0, 48.0)) / 2.0);
                 }
@@ -239,19 +251,12 @@ impl Settings {
         }
     }
 
-    pub fn draw(
-        &mut self,
-        ui: &mut Ui,
-        service: &dyn UsageService,
-        dock: &mut Dock,
-        marks: &Marks,
-        areas: &[egui::Rect],
-    ) {
+    pub fn draw(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &mut Dock, marks: &Marks, plugs: &mut Plugs) {
         #[cfg(any(windows, test))]
         crate::enforce_window_minimum(ui.ctx(), MINIMUM, &mut self.minimum_scale);
         let palette = Palette::of(dock.look, ui.visuals().dark_mode);
         let stroke = if palette.gloss { Stroke::NONE } else { ui.visuals().window_stroke };
-        let panel = Frame::new().inner_margin(12).fill(palette.surface).stroke(stroke);
+        let panel = Frame::new().fill(palette.surface).stroke(stroke);
         egui::CentralPanel::default().frame(panel).show(ui, |ui| {
             ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
@@ -260,49 +265,132 @@ impl Settings {
             scroll.floating_width = 4.0;
             scroll.dormant_handle_opacity = scroll.active_handle_opacity;
             let gutter = Margin { right: (scroll.bar_width + scroll.bar_inner_margin).ceil() as i8, ..Margin::ZERO };
-            let content =
-                egui::ScrollArea::vertical().content_margin(gutter).auto_shrink([false, true]).show(ui, |ui| {
-                    self.controls(ui, service, dock, marks);
-                    crate::scroll_to_keyboard_focus(ui);
-                });
-            let (outer, inner, monitor) =
-                ui.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().monitor_size));
-            let scale = ui.ctx().pixels_per_point();
-            let area = outer
-                .and_then(|r| crate::dock::monitor_at(areas, r.center() * scale))
-                .map(|r| crate::dock::logical_rect(r, scale));
-            let chrome = outer.zip(inner).map_or(vec2(0.0, 48.0), |(o, i)| (o.size() - i.size()).max(egui::Vec2::ZERO));
-            if let Some(space) = area.map(|r| r.height()).or(monitor.map(|m| m.y)) {
-                let height = (content.content_size.y.ceil() + 24.0).min((space - chrome.y).max(MINIMUM.y));
-                if self.fitted_content != Some(height) {
-                    self.fitted_content = Some(height);
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(
-                        ui.ctx().content_rect().width().max(MINIMUM.x),
-                        height,
-                    )));
-                    if let Some((area, outer)) = area.zip(outer) {
-                        let p = crate::usage::clamp_origin(outer.min, vec2(outer.width(), height + chrome.y), area);
-                        if p.distance(outer.min) > 0.5 {
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(p));
-                        }
+            let area = ui.max_rect();
+            let (side, rest) = area.split_left_right_at_x(area.left() + SIDEBAR);
+            let layout = Layout::top_down(Align::Min);
+            let mut sidebar =
+                ui.new_child(egui::UiBuilder::new().max_rect(side.shrink(10.0)).layout(layout).id_salt("sidebar"));
+            self.sidebar(&mut sidebar, plugs);
+            ui.painter().vline(side.right(), area.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
+            // Only the pane scrolls. Each keeps its own place, and the window keeps its size.
+            let mut pane = ui.new_child(
+                egui::UiBuilder::new().max_rect(rest.shrink(12.0)).layout(layout).id_salt(self.pane.title()),
+            );
+            egui::ScrollArea::vertical().content_margin(gutter).auto_shrink([false, false]).show(&mut pane, |ui| {
+                self.draw_pane(ui, service, dock, marks, plugs);
+                crate::scroll_to_keyboard_focus(ui);
+            });
+        });
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui, plugs: &mut Plugs) {
+        let panes: Vec<_> = Pane::ALL
+            .into_iter()
+            .filter(|pane| OWN_PANES.contains(pane) || plugs.features.iter().any(|f| f.panes().contains(pane)))
+            .collect();
+        let before = self.pane;
+        let mut moved = false;
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (i, &pane) in panes.iter().enumerate() {
+            let chosen = pane == before;
+            let title = pane.title();
+            // One stop for Tab, as a list is: the arrows choose.
+            let sense = if chosen { egui::Sense::click() } else { egui::Sense::CLICK };
+            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 30.0));
+            let row = ui.interact(rect, ui.make_persistent_id(pane.title()), sense);
+            row.widget_info(|| egui::WidgetInfo::selected(Role::Tab, true, chosen, title));
+            if row.clicked() {
+                self.pane = pane;
+                moved = true;
+            }
+            if chosen && row.has_focus() {
+                let arrows = egui::EventFilter { vertical_arrows: true, ..Default::default() };
+                ui.memory_mut(|m| m.set_focus_lock_filter(row.id, arrows));
+                for (key, next) in [(egui::Key::ArrowUp, i.checked_sub(1)), (egui::Key::ArrowDown, Some(i + 1))] {
+                    if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
+                        && let Some(&next) = next.and_then(|n| panes.get(n))
+                    {
+                        self.pane = next;
+                        moved = true;
                     }
                 }
+                ui.painter().rect_stroke(rect, 6, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+            }
+            let ink = ui.visuals().text_color();
+            if chosen {
+                ui.painter().rect_filled(rect, 6, ink.gamma_multiply(0.14));
+            }
+            let text = RichText::new(title).size(14.0);
+            let text = if chosen { text.variation(b"wght", 600.0) } else { text };
+            let galley = egui::WidgetText::from(text).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Body);
+            let place = pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0);
+            ui.painter().galley(place, galley, ink);
+        }
+        if moved {
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(self.pane.title())));
+            plugs.host.shortcuts.stop_recording();
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(8.0);
+        divider(ui);
+        ui.add_space(8.0);
+        #[cfg(windows)]
+        if ui.checkbox(&mut self.login, "Launch at login").changed() && crate::preview::Preview::requested().is_none() {
+            self.login_error = platform::launch_at_login(self.login).err().map(|e| e.to_string());
+            self.login = platform::launch_enabled();
+        }
+        if let Some(error) = &self.login_error {
+            ui.label(RichText::new(error).size(12.0).color(ui.visuals().error_fg_color));
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            if let Some(result) = version_row(ui, &mut self.version_copied_until, platform::copy_text) {
+                self.message = result.err().map_or_else(String::new, |e| format!("Copy failed: {e}"));
             }
         });
     }
 
-    fn controls(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &mut Dock, marks: &Marks) {
-        let title = crate::semibold(ui, RichText::new("Settings").size(28.0), egui::Sense::hover());
+    fn draw_pane(
+        &mut self,
+        ui: &mut Ui,
+        service: &dyn UsageService,
+        dock: &mut Dock,
+        marks: &Marks,
+        plugs: &mut Plugs,
+    ) {
+        let name = self.pane.title();
+        let title = crate::semibold(ui, RichText::new(name).size(28.0), egui::Sense::hover());
         ui.ctx().accesskit_node_builder(title.id, |n| {
             n.set_role(Role::Heading);
             n.set_level(1);
-            n.set_label("Settings");
+            n.set_label(name);
             n.clear_value();
         });
+        ui.add_space(4.0);
+        if let Some(feature) = plugs.features.iter_mut().find(|f| f.panes().contains(&self.pane)) {
+            feature.pane(self.pane, ui, dock, &mut plugs.host);
+        } else {
+            match self.pane {
+                Pane::Appearance => self.appearance(ui, dock),
+                Pane::Accounts => self.accounts(ui, service, dock, marks),
+                Pane::Rings => rings(ui, dock),
+                Pane::Agents => self.usage_command(ui),
+                Pane::Battery | Pane::CodexPet | Pane::Breaks => {}
+            }
+        }
+        for message in [Some(&self.message), plugs.host.prefs.error.as_ref()].into_iter().flatten() {
+            if !message.is_empty() {
+                ui.add_space(8.0);
+                let status = ui.label(message);
+                ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            }
+        }
+    }
+
+    fn accounts(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &Dock, marks: &Marks) {
         let mut prefs = service.prefs();
         let before = prefs.clone();
         let report = service.report_all(SystemTime::now());
-        section(ui, "Accounts", |ui| {
+        section(ui, "", |ui| {
             for (i, id) in before.order.iter().copied().enumerate() {
                 ui.push_id(id, |ui| {
                     if i > 0 {
@@ -363,28 +451,10 @@ impl Settings {
             service.set_prefs(prefs);
             crate::wake_root(ui.ctx());
         }
-        section(ui, "Desktop rings", |ui| {
-            toggle_row(ui, dock.look, "Show desktop rings", "", &mut dock.show);
-            divider(ui);
-            toggle_row(ui, dock.look, "Always on top", "", &mut dock.topmost);
-            divider(ui);
-            toggle_row(
-                ui,
-                dock.look,
-                "Show remaining usage",
-                "Display the percentage left in each limit.",
-                &mut dock.remaining,
-            );
-            divider(ui);
-            toggle_row(
-                ui,
-                dock.look,
-                "Expand on hover",
-                "Rest the pointer on minimized rings to open them.",
-                &mut dock.peek,
-            );
-        });
-        section(ui, "Appearance", |ui| {
+    }
+
+    fn appearance(&mut self, ui: &mut Ui, dock: &mut Dock) {
+        section(ui, "", |ui| {
             let previous = (dock.look, dock.theme);
             choice(
                 ui,
@@ -416,17 +486,9 @@ impl Settings {
                 }
             }
         });
-        #[cfg(windows)]
-        section(ui, "Startup", |ui| {
-            if toggle_row(ui, dock.look, "Launch at login", "", &mut self.login)
-                && crate::preview::Preview::requested().is_none()
-            {
-                if let Err(e) = platform::launch_at_login(self.login) {
-                    self.message = format!("Couldn’t change launch at login: {e}");
-                }
-                self.login = platform::launch_enabled();
-            }
-        });
+    }
+
+    fn usage_command(&mut self, ui: &mut Ui) {
         section(ui, "Usage command", |ui| {
             ui.label(caption(
                 ui,
@@ -456,16 +518,36 @@ impl Settings {
                 }
             }
         });
-        section(ui, "About", |ui| {
-            if let Some(result) = version_row(ui, &mut self.version_copied_until, platform::copy_text) {
-                self.message = result.err().map_or_else(String::new, |e| format!("Copy failed: {e}"));
-            }
-        });
-        if !self.message.is_empty() {
-            let status = ui.label(&self.message);
-            ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
-        }
     }
+}
+
+fn rings(ui: &mut Ui, dock: &mut Dock) {
+    section(ui, "", |ui| {
+        toggle_row(ui, dock.look, "Show usage rings on desktop", "", &mut dock.show);
+        divider(ui);
+        ui.add_enabled_ui(dock.show, |ui| {
+            toggle_row(ui, dock.look, "Always on top", "", &mut dock.topmost);
+            ui.add(egui::Label::new(caption(ui, DOCKING)).wrap());
+            ui.add_space(8.0);
+            divider(ui);
+            toggle_row(
+                ui,
+                dock.look,
+                PEEK,
+                "The rings slide out while the pointer stays on the sliver, and back when it leaves. Off, only a click brings them back.",
+                &mut dock.peek,
+            );
+        });
+        divider(ui);
+        // The usage window reads it too, so it stays on without the rings.
+        toggle_row(
+            ui,
+            dock.look,
+            "Show what’s left",
+            "Rings, bars and percentages show what’s left of each limit instead of what’s used, emptying as you use it.",
+            &mut dock.remaining,
+        );
+    });
 }
 
 fn powershell(path: &str) -> String {
@@ -766,37 +848,25 @@ mod tests {
         ctx.enable_accesskit();
         let marks = Marks::load(&ctx);
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
-        let mut settings = Settings {
-            preview_look: false,
-            #[cfg(windows)]
-            login: false,
-            #[cfg(windows)]
-            opening: false,
-            message: String::new(),
-            fitted_content: None,
-            minimum_scale: None,
-            focus_move: None,
-            initial_viewport: Default::default(),
-            copied_until: 0.0,
-            version_copied_until: 0.0,
-        };
+        let mut settings = Settings::new(Pane::Accounts);
+        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
         let mut dock = Dock::default();
-        let mut render = |mut input: egui::RawInput| {
-            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(410.0, 320.0)));
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+        let mut render = |pane, mut input: egui::RawInput| {
+            settings.pane = pane;
+            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, MINIMUM));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &mut plugs));
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
-        render(Default::default());
         let mut reached = std::collections::HashSet::new();
         let mut order = Vec::new();
-        for _ in 0..100 {
-            let tree = render(key(egui::Key::Tab, egui::Modifiers::NONE));
-            if let Some(label) = focused(&tree) {
-                reached.insert(label.to_owned());
-                order.push(label.to_owned());
-                if label == "Copy version" {
-                    break;
+        for pane in OWN_PANES {
+            render(pane, Default::default());
+            for _ in 0..30 {
+                let tree = render(pane, key(egui::Key::Tab, egui::Modifiers::NONE));
+                if let Some(label) = focused(&tree) {
+                    reached.insert(label.to_owned());
+                    order.push(label.to_owned());
                 }
             }
         }
@@ -812,10 +882,12 @@ mod tests {
             "Antigravity",
             "Move Antigravity up",
             "Claude and GPT as a separate ring",
-            "Show desktop rings",
+            "Accounts",
+            "Rings",
+            "Show usage rings on desktop",
             "Always on top",
-            "Show remaining usage",
-            "Expand on hover",
+            "Show what’s left",
+            PEEK,
             "App theme",
             "Agent instructions",
             "Copy agent instructions",
@@ -836,16 +908,16 @@ mod tests {
         ctx.enable_accesskit();
         let marks = Marks::load(&ctx);
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
-        let mut settings = Settings::new();
+        let mut settings = Settings::new(Pane::Appearance);
+        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
         let mut dock = Dock::default();
         let mut render = |events| {
-            let mut input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(380.0, 1000.0))),
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, MINIMUM)),
                 events,
                 ..Default::default()
             };
-            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().monitor_size = Some(vec2(1280.0, 1080.0));
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &mut plugs));
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
@@ -879,7 +951,11 @@ mod tests {
             for (_, n) in &tree.nodes {
                 if matches!(n.role(), Role::Switch | Role::Button | Role::ComboBox | Role::TextInput) {
                     let bounds = n.bounds().unwrap();
-                    assert!(bounds.x0 >= 0.0 && bounds.x1 <= 380.0, "{:?} at {bounds:?}", n.label());
+                    assert!(
+                        bounds.x0 >= 0.0 && bounds.x1 <= f64::from(MINIMUM.x) && bounds.y1 <= f64::from(MINIMUM.y),
+                        "{:?} at {bounds:?}",
+                        n.label()
+                    );
                 }
             }
         }
@@ -897,9 +973,8 @@ mod tests {
         }
         render(vec![action(combo, egui::accesskit::Action::Expand)]);
         let open = render(vec![]);
-        let switch =
-            open.nodes.iter().find(|(_, n)| n.label() == Some("Always on top") && n.role() == Role::Switch).unwrap();
-        let bounds = switch.1.bounds().unwrap();
+        let chosen = open.nodes.iter().find(|(_, n)| n.role() == Role::Tab && n.label() == Some("Appearance")).unwrap();
+        let bounds = chosen.1.bounds().unwrap();
         let pos = pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
         for pressed in [true, false] {
             render(vec![
@@ -914,7 +989,7 @@ mod tests {
         }
         tree = render(vec![]);
         assert_eq!(tree.nodes.iter().find(|(id, _)| *id == combo).unwrap().1.is_expanded(), Some(false));
-        assert_eq!(focused(&tree), Some("Always on top"));
+        assert_eq!(focused(&tree), Some("Appearance"));
         for (choice, is_gloss) in [("Gloss", true), ("Windows", false)] {
             let look = find(&tree, "Look");
             render(vec![action(look, egui::accesskit::Action::Expand)]);
@@ -928,10 +1003,42 @@ mod tests {
             let theme = tree.nodes.iter().find(|(_, n)| n.label() == Some("App theme"));
             assert_eq!(theme.and_then(|(_, n)| n.value()), if is_gloss { None } else { Some("Light") });
         }
-        let version = &tree.nodes.iter().find(|(_, n)| n.label() == Some("Copy version")).unwrap().1;
-        let bottom = version.bounds().unwrap().y1 as f32;
-        let height = settings.fitted_content.unwrap();
-        assert!(height >= bottom && height - bottom < 48.0, "content ends at {bottom}, window height {height}");
+    }
+
+    #[test]
+    fn the_sidebar_lists_the_panes_there_are_and_the_arrows_choose() {
+        use crate::plug::{SlotId, tests::Sample};
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let marks = Marks::load(&ctx);
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let mut settings = Settings::new(Pane::Rings);
+        let mut plugs = crate::plug::tests::plugs(&ctx, vec![Box::new(Sample::new(SlotId::Battery))]);
+        let mut render = |input| {
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut Dock::default(), &marks, &mut plugs));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let tree = render(Default::default());
+        let mut tabs: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.role() == Role::Tab).collect();
+        tabs.sort_by(|a, b| a.bounds().unwrap().y0.total_cmp(&b.bounds().unwrap().y0));
+        let tabs: Vec<_> = tabs.iter().map(|n| n.label()).collect();
+        assert_eq!(tabs, ["Appearance", "Accounts", "Rings", "Battery", "Agents"].map(Some));
+        render(key(egui::Key::Tab, egui::Modifiers::NONE));
+        for (arrow, chosen) in [
+            (egui::Key::ArrowDown, "Battery"),
+            (egui::Key::ArrowDown, "Agents"),
+            (egui::Key::ArrowDown, "Agents"),
+            (egui::Key::ArrowUp, "Battery"),
+        ] {
+            render(key(arrow, egui::Modifiers::NONE));
+            let tree = render(Default::default());
+            assert_eq!(focused(&tree), Some(chosen));
+            let title = tree.nodes.iter().find(|(_, n)| n.role() == Role::Heading && n.level() == Some(1)).unwrap();
+            assert_eq!(title.1.label(), Some(chosen));
+            let sample = tree.nodes.iter().any(|(_, n)| n.value().or(n.label()) == Some("Sample pane"));
+            assert_eq!(sample, chosen == "Battery", "the feature draws its own pane");
+        }
     }
 
     #[test]
@@ -967,42 +1074,33 @@ mod tests {
         ctx.enable_accesskit();
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let marks = Marks::load(&ctx);
-        let mut settings = Settings::new();
+        let mut settings = Settings::new(Pane::Rings);
+        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
         let mut dock = Dock::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(MINIMUM.x, 1600.0))),
             ..Default::default()
         };
-        let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+        let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &mut plugs));
         out.textures_delta.clear();
         let tree = out.platform_output.accesskit_update.unwrap();
-        for (label, min_lines, next) in
-            [("Claude and GPT as a separate ring", 2, "Desktop rings"), ("Expand on hover", 3, "Appearance")]
-        {
-            let control = tree
-                .nodes
+        let control = tree.nodes.iter().map(|(_, n)| n).find(|n| n.role() == Role::Switch && n.label() == Some(PEEK));
+        let control = control.unwrap().bounds().unwrap();
+        let text = |prefix: &str| {
+            out.shapes
                 .iter()
-                .find(|(_, n)| n.role() == Role::Switch && n.label() == Some(label))
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().starts_with(prefix) => Some(t),
+                    _ => None,
+                })
                 .unwrap()
-                .1
-                .bounds()
-                .unwrap();
-            let text = |prefix: &str| {
-                out.shapes
-                    .iter()
-                    .find_map(|s| match &s.shape {
-                        egui::Shape::Text(t) if t.galley.text().starts_with(prefix) => Some(t),
-                        _ => None,
-                    })
-                    .unwrap()
-            };
-            let painted = text(label);
-            assert!(painted.galley.rows.len() >= min_lines, "{label} should wrap");
-            let bounds = painted.visual_bounding_rect();
-            assert!(f64::from(bounds.right()) <= control.x0, "{label} overlaps its switch");
-            assert!(bounds.bottom() < text(next).visual_bounding_rect().top());
-            assert!(control.x1 <= f64::from(MINIMUM.x));
-        }
+        };
+        let painted = text(PEEK);
+        assert!(painted.galley.rows.len() >= 3, "it should wrap");
+        let bounds = painted.visual_bounding_rect();
+        assert!(f64::from(bounds.right()) <= control.x0, "it overlaps its switch");
+        assert!(bounds.bottom() < text("Show what’s left").visual_bounding_rect().top());
+        assert!(control.x1 <= f64::from(MINIMUM.x));
     }
 
     #[test]
@@ -1049,7 +1147,9 @@ mod tests {
         let group = Palette::of(Look::Windows, ctx.theme() == egui::Theme::Dark).group;
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let marks = Marks::load(&ctx);
-        let mut settings = Settings::new();
+        const WIDTH: f32 = SIZE.x;
+        let mut settings = Settings::new(Pane::Accounts);
+        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
         let mut time = 0.0;
         let mut paint = |height, events| {
             time += 1.0;
@@ -1059,7 +1159,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut Dock::default(), &marks, &[]));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut Dock::default(), &marks, &mut plugs));
             out.textures_delta.clear();
             let mut cards = Vec::new();
             let mut thumb = None;
@@ -1099,16 +1199,16 @@ mod tests {
         let (right, none) = paint(1600.0, vec![]);
         assert!(none.is_none());
         for _ in 0..3 {
-            paint(540.0, vec![]);
+            paint(240.0, vec![]);
         }
-        let (before, idle) = paint(540.0, vec![]);
+        let (before, idle) = paint(240.0, vec![]);
         let idle = idle.expect("visible overflow thumb before any pointer input");
         assert_eq!(right, before);
         assert!(right < idle.left());
         paint(
-            540.0,
+            240.0,
             vec![
-                egui::Event::PointerMoved(pos2(150.0, 240.0)),
+                egui::Event::PointerMoved(pos2(400.0, 150.0)),
                 egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     delta: vec2(0.0, -160.0),
@@ -1118,7 +1218,7 @@ mod tests {
                 },
             ],
         );
-        let (after, moved) = paint(540.0, vec![]);
+        let (after, moved) = paint(240.0, vec![]);
         assert_eq!(right, after);
         let moved = moved.unwrap();
         assert!(moved.top() > idle.top() && moved.left() > right);
@@ -1131,7 +1231,7 @@ mod tests {
             egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 960.0)),
             egui::Rect::from_min_size(pos2(1280.0, 0.0), vec2(960.0, 640.0)),
         ];
-        let settings = Settings::new();
+        let settings = Settings::new(Pane::Appearance);
         let viewport = |settings: &Settings, monitor| {
             let mut input = egui::RawInput::default();
             input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().outer_rect = Some(monitor);
@@ -1143,9 +1243,12 @@ mod tests {
         assert!(monitors[0].contains(initial.position.unwrap()));
         let (commands, recreate) = initial.patch(viewport(&settings, monitors[1]));
         assert!(commands.is_empty() && !recreate);
-        let reopened = viewport(&Settings::new(), monitors[1]);
-        assert!(monitors[1].contains(reopened.position.unwrap()));
+        let reopened = viewport(&Settings::new(Pane::Appearance), monitors[1]);
         assert!(reopened.inner_size.unwrap().y < initial.inner_size.unwrap().y);
+        // A title bar and the frame take up to 39 points.
+        let window =
+            egui::Rect::from_min_size(reopened.position.unwrap(), reopened.inner_size.unwrap() + vec2(16.0, 39.0));
+        assert!(monitors[1].contains_rect(window), "{window:?}");
     }
 
     #[test]
@@ -1153,11 +1256,12 @@ mod tests {
         let ctx = egui::Context::default();
         let marks = Marks::load(&ctx);
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
-        let mut settings = Settings::new();
+        let mut settings = Settings::new(Pane::Appearance);
+        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
         let mut dock = Dock::default();
         let settings_id = egui::ViewportId::from_hash_of("settings");
         for (scale, width, reset_limit) in
-            [(1.0, 480.0, true), (2.0, 190.0, true), (2.0, 380.0, false), (1.0, 760.0, true)]
+            [(1.0, 700.0, true), (2.0, 325.0, true), (2.0, 650.0, false), (1.0, 1300.0, true)]
         {
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 500.0));
             let mut input = egui::RawInput { viewport_id: settings_id, screen_rect: Some(rect), ..Default::default() };
@@ -1166,11 +1270,11 @@ mod tests {
             view.native_pixels_per_point = Some(scale);
             view.inner_rect = Some(rect);
             view.monitor_size = Some(vec2(1600.0, 1000.0));
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut dock, &marks, &mut plugs));
             out.textures_delta.clear();
             let commands = &out.viewport_output[&settings_id].commands;
-            assert_eq!(commands.contains(&egui::ViewportCommand::MinInnerSize(vec2(380.0, 240.0))), reset_limit);
-            if width < 380.0 {
+            assert_eq!(commands.contains(&egui::ViewportCommand::MinInnerSize(vec2(650.0, 376.0))), reset_limit);
+            if width < MINIMUM.x {
                 let sizes: Vec<_> = commands
                     .iter()
                     .filter_map(|c| match c {
@@ -1178,39 +1282,8 @@ mod tests {
                         _ => None,
                     })
                     .collect();
-                assert!(!sizes.is_empty() && sizes.iter().all(|s| s.x >= 380.0 && s.y >= 240.0), "{sizes:?}");
+                assert!(!sizes.is_empty() && sizes.iter().all(|s| s.x >= MINIMUM.x && s.y >= MINIMUM.y), "{sizes:?}");
             }
-        }
-    }
-
-    #[test]
-    fn settings_fit_with_the_title_bar_above_the_taskbar() {
-        let ctx = egui::Context::default();
-        let service = StubService::new(Scenario::Typical, Duration::ZERO);
-        let marks = Marks::load(&ctx);
-        for height in [720.0, 852.0] {
-            let area = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(1366.0, height));
-            let outer = egui::Rect::from_min_size(pos2(147.0, 147.0), vec2(496.0, 719.0));
-            let inner = egui::Rect::from_min_size(pos2(155.0, 178.0), vec2(480.0, 680.0));
-            let mut settings = Settings::new();
-            let mut input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, inner.size())),
-                ..Default::default()
-            };
-            let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
-            viewport.inner_rect = Some(inner);
-            viewport.outer_rect = Some(outer);
-            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, &mut Dock::default(), &marks, &[area]));
-            out.textures_delta.clear();
-            let cmds = &out.viewport_output[&egui::ViewportId::ROOT].commands;
-            let origin = cmds
-                .iter()
-                .find_map(|c| if let egui::ViewportCommand::OuterPosition(p) = c { Some(*p) } else { None })
-                .unwrap_or(outer.min);
-            assert!(area.contains_rect(egui::Rect::from_min_size(
-                origin,
-                vec2(outer.width(), settings.fitted_content.unwrap() + 39.0)
-            )));
         }
     }
 
@@ -1224,28 +1297,18 @@ mod tests {
         let mut prefs = service.prefs();
         prefs.hidden_pools.push("antigravity.Claude and GPT".to_owned());
         service.set_prefs(prefs);
-        let mut settings = Settings {
-            preview_look: false,
-            #[cfg(windows)]
-            login: false,
-            #[cfg(windows)]
-            opening: false,
-            message: String::new(),
-            fitted_content: None,
-            minimum_scale: None,
-            focus_move: None,
-            initial_viewport: Default::default(),
-            copied_until: 0.0,
-            version_copied_until: 0.0,
-        };
+        let mut settings = Settings::new(Pane::Accounts);
+        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
         let mut dock = Dock::default();
-        let mut render = |events| {
+        let mut render_pane = |pane, events| {
+            settings.pane = pane;
             let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
-                settings.draw(ui, &service, &mut dock, &marks, &[])
+                settings.draw(ui, &service, &mut dock, &marks, &mut plugs)
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
         };
+        let mut render = |events| render_pane(Pane::Accounts, events);
         let tree = render(vec![]);
         let down = tree.nodes.iter().find(|(_, n)| n.label() == Some("Move Grok down")).unwrap();
         assert_eq!(down.1.description(), None);
@@ -1267,7 +1330,9 @@ mod tests {
         assert!(!service.prefs().is_enabled(id));
         let tree = render(vec![]);
         assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some("Antigravity")));
-        render(vec![click(find("Always on top"))]);
+        let tree = render_pane(Pane::Rings, vec![]);
+        let topmost = tree.nodes.iter().find(|(_, n)| n.label() == Some("Always on top")).unwrap().0;
+        render_pane(Pane::Rings, vec![click(topmost)]);
         assert!(!dock.topmost);
     }
 }

@@ -1,3 +1,4 @@
+use crate::plug::Plugs;
 use eframe::egui;
 use pulse_core::{ProviderId, Window};
 use std::collections::BTreeMap;
@@ -7,6 +8,7 @@ use std::time::{Duration, Instant};
 pub struct Alert {
     entries: BTreeMap<(ProviderId, String), Window>,
     shown: Option<Instant>,
+    sounded: bool,
     announce_in_usage: bool,
     routed_remaining: Option<bool>,
 }
@@ -103,6 +105,39 @@ impl Alert {
         (egui::vec2(width.ceil(), height.ceil()) + margin).min(available)
     }
 
+    /// The panel's size with the features' parts under the limits.
+    pub fn size_with(
+        &self,
+        ui: &mut egui::Ui,
+        remaining: bool,
+        plugs: &mut Plugs,
+        available: egui::Vec2,
+    ) -> egui::Vec2 {
+        let limits = self.size(ui, remaining, available);
+        if !plugs.alert_open() {
+            return limits;
+        }
+        let margin = Self::frame(ui.style()).total_margin().sum();
+        let width = available.x.min(360.0);
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2((width - margin.x).max(1.0), available.y));
+        let layout = egui::Layout::top_down(egui::Align::Min);
+        let mut measure =
+            ui.new_child(egui::UiBuilder::new().id_salt("measure alert").max_rect(area).invisible().layout(layout));
+        plugs.draw_alerts(&mut measure, self.is_open());
+        let mut height = measure.min_rect().height() + ui.spacing().item_spacing.y;
+        if self.is_open() {
+            height += limits.y;
+        } else {
+            height += ui.spacing().interact_size.y + ui.spacing().item_spacing.y + 8.0 + margin.y;
+        }
+        egui::vec2(width, height.ceil()).min(available)
+    }
+
+    /// Nothing is left on the panel, so the next alert's button waits its second again.
+    pub fn closed(&mut self) {
+        self.shown = None;
+    }
+
     fn dismiss_button(&mut self, ui: &mut egui::Ui, label: &str, now: Instant) -> bool {
         let elapsed = self.shown.map_or(Duration::ZERO, |shown| now.saturating_duration_since(shown));
         let wait = Duration::from_secs(1).saturating_sub(elapsed);
@@ -115,6 +150,7 @@ impl Alert {
     fn dismiss(&mut self, ctx: &egui::Context) {
         self.entries.clear();
         self.shown = None;
+        self.sounded = false;
         self.routed_remaining = None;
         self.announce_in_usage = false;
         crate::wake_root(ctx);
@@ -130,22 +166,31 @@ impl Alert {
         }
     }
 
-    pub fn draw(&mut self, ui: &mut egui::Ui, remaining: bool) {
+    pub fn draw(&mut self, ui: &mut egui::Ui, remaining: bool, plugs: &mut Plugs) {
         #[cfg(windows)]
         {
             crate::platform::nonactivating("Pulse limit alert");
             self.route_announcement(remaining, crate::platform::usage_foreground);
         }
-        self.draw_at(ui, remaining, Instant::now(), crate::platform::beep);
+        self.draw_with(ui, remaining, plugs, Instant::now(), crate::platform::beep);
     }
 
+    #[cfg(test)]
     pub(crate) fn draw_at(&mut self, ui: &mut egui::Ui, remaining: bool, now: Instant, beep: impl FnOnce()) {
+        let mut plugs = crate::plug::tests::plugs(ui.ctx(), Vec::new());
+        self.draw_with(ui, remaining, &mut plugs, now, beep);
+    }
+
+    fn draw_with(&mut self, ui: &mut egui::Ui, remaining: bool, plugs: &mut Plugs, now: Instant, beep: impl FnOnce()) {
         if self.shown.is_none() {
             self.shown = Some(now);
+        }
+        // Once for the limits, also under a feature's alert that was there first. That one brings its own sound.
+        if self.is_open() && !std::mem::replace(&mut self.sounded, true) {
             beep();
         }
         egui::CentralPanel::default().frame(Self::frame(ui.style())).show(ui, |ui| {
-            let heading = crate::heading(ui, "Usage limit alert");
+            let heading = self.is_open().then(|| crate::heading(ui, "Usage limit alert"));
             ui.add_space(4.0);
             let footer = ui.spacing().interact_size.y + ui.spacing().item_spacing.y + 4.0;
             egui::ScrollArea::vertical()
@@ -162,12 +207,15 @@ impl Alert {
                             ui.weak(reset);
                         }
                     }
-                    ui.ctx().accesskit_node_builder(heading, |node| {
-                        if !self.announce_in_usage {
-                            node.set_live(egui::accesskit::Live::Assertive);
-                        }
-                        node.set_label(self.announcement(remaining));
-                    });
+                    if let Some(heading) = heading {
+                        ui.ctx().accesskit_node_builder(heading, |node| {
+                            if !self.announce_in_usage {
+                                node.set_live(egui::accesskit::Live::Assertive);
+                            }
+                            node.set_label(self.announcement(remaining));
+                        });
+                    }
+                    plugs.draw_alerts(ui, heading.is_some());
                 });
             ui.add_space(4.0);
             if ui
@@ -176,6 +224,7 @@ impl Alert {
                 })
                 .inner
             {
+                plugs.dismiss_alerts();
                 self.dismiss(ui.ctx());
             }
         });
@@ -346,6 +395,51 @@ mod tests {
         alert.merge(ProviderId::Codex, vec![w]);
         check(&mut alert, false, true, true);
         check(&mut alert, true, false, false);
+    }
+
+    #[test]
+    fn a_features_alert_shares_the_panel_and_its_dismiss_button() {
+        use crate::plug::{SlotId, tests::Sample};
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut plugs =
+            crate::plug::tests::plugs(&ctx, vec![Box::new(Sample { alert: true, ..Sample::new(SlotId::Battery) })]);
+        let mut alert = Alert::default();
+        let start = Instant::now();
+        let mut beeps = 0;
+        let mut draw = |alert: &mut Alert, plugs: &mut Plugs, seconds, events| {
+            let mut size = egui::Vec2::ZERO;
+            let available = egui::vec2(1280.0, 800.0);
+            ctx.run_ui(Default::default(), |ui| size = alert.size_with(ui, false, plugs, available))
+                .textures_delta
+                .clear();
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                alert.draw_with(ui, false, plugs, start + Duration::from_secs(seconds), || beeps += 1);
+            });
+            out.textures_delta.clear();
+            let texts: Vec<_> = crate::palette::tests::painted_shapes(&out)
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().bottom())),
+                    _ => None,
+                })
+                .collect();
+            let bottom = texts.iter().find(|(text, _)| text == "Dismiss").unwrap().1;
+            assert!((14.0..=28.0).contains(&(size.y - bottom)), "panel {size:?}, Dismiss ends at {bottom}");
+            let button = |(_, n): &&(_, egui::accesskit::Node)| n.label() == Some("Dismiss");
+            let tree = out.platform_output.accesskit_update.unwrap();
+            (texts.into_iter().map(|(text, _)| text).collect::<Vec<_>>(), tree.nodes.iter().find(button).unwrap().0)
+        };
+        let (alone, _) = draw(&mut alert, &mut plugs, 0, vec![]);
+        assert_eq!(alone, ["Sample alert", "Dismiss"]);
+        let report = StubService::new(Scenario::NearLimit, Duration::ZERO).report(SystemTime::now());
+        alert.merge(ProviderId::Claude, report.providers[0].windows[..1].to_vec());
+        let (both, dismiss) = draw(&mut alert, &mut plugs, 1, vec![]);
+        assert!(both.iter().any(|t| t == "Usage limit alert") && both.iter().any(|t| t == "Sample alert"), "{both:?}");
+        draw(&mut alert, &mut plugs, 2, vec![click(dismiss)]);
+        assert!(!alert.is_open() && !plugs.alert_open());
+        assert_eq!(beeps, 1, "for the limit that joined, not for the feature's own alert");
     }
 
     #[test]

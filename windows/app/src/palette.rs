@@ -150,6 +150,18 @@ impl Palette {
         self.surface == WINDOWS_LIGHT.surface
     }
 
+    /// The battery ring at a normal charge.
+    #[allow(dead_code)] // until the battery ring lands
+    pub fn battery(self) -> Color32 {
+        if self.light() { Color32::from_rgb(52, 199, 89) } else { Color32::from_rgb(48, 209, 88) }
+    }
+
+    /// The battery ring at a low charge.
+    #[allow(dead_code)] // until the battery ring lands
+    pub fn low(self) -> Color32 {
+        if self.light() { Color32::from_rgb(255, 204, 0) } else { Color32::from_rgb(255, 214, 10) }
+    }
+
     pub fn cap_well(self) -> Color32 {
         if self.light() { Color32::from_rgb(198, 201, 209) } else { Color32::from_white_alpha(36) }
     }
@@ -191,6 +203,7 @@ pub fn gloss_rim(depth: f32) -> Color32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::plug::Pane;
     use egui::{Rect, Shape, Stroke, epaint::RectShape};
     use pulse_core::{Scenario, StubService};
     use std::{fs, path::Path};
@@ -269,14 +282,21 @@ pub(crate) mod tests {
             let palette = Palette::of(look, dark);
             let service = StubService::new(Scenario::Typical, std::time::Duration::ZERO);
             let marks = crate::ring::Marks::load(&ctx);
-            let mut settings = crate::settings::Settings::new();
+            let mut settings = crate::settings::Settings::new(Default::default());
+            let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
             let mut dock = crate::dock::Dock { look, ..Default::default() };
             let frame = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1050.0));
             let input = egui::RawInput { screen_rect: Some(frame), ..Default::default() };
-            let mut out = ctx.run_ui(input.clone(), |ui| settings.draw(ui, &service, &mut dock, &marks, &[]));
-            out.textures_delta.clear();
+            let mut paint = |pane| {
+                settings.pane = pane;
+                let mut out =
+                    ctx.run_ui(input.clone(), |ui| settings.draw(ui, &service, &mut dock, &marks, &mut plugs));
+                out.textures_delta.clear();
+                out
+            };
+            let out = paint(Pane::Appearance);
             let shapes = painted_shapes(&out);
-            let bounds = |prefix: &str| {
+            let bounds = |shapes: &[&Shape], prefix: &str| {
                 shapes
                     .iter()
                     .find_map(|shape| match shape {
@@ -295,27 +315,30 @@ pub(crate) mod tests {
             });
             assert_eq!(outer, Some(control_outline), "Settings outer edge for {look:?}, dark={dark}");
             let look_name = if look == Look::Classic { "Gloss" } else { "Windows" };
-            let look_bounds = bounds(look_name);
+            let look_bounds = bounds(&shapes, look_name);
             let control = smallest_frame_around(&shapes, look_bounds);
             assert_eq!(control.fill, palette.control, "resting Look control fill for {look:?}, dark={dark}");
             assert_eq!(control.stroke, control_outline, "resting Look control edge for {look:?}, dark={dark}");
             assert!(shapes.iter().any(|shape| matches!(shape, Shape::Rect(rect)
                 if rect.fill == palette.group && rect.rect.contains_rect(control.rect) && rect.rect != control.rect)));
-            let commands = smallest_frame_around(&shapes, bounds("- Pulse reports plan usage"));
+            let out = paint(Pane::Agents);
+            let shapes = painted_shapes(&out);
+            let commands = smallest_frame_around(&shapes, bounds(&shapes, "- Pulse reports plan usage"));
             assert_eq!(commands.fill, palette.surface, "command box fill for {look:?}, dark={dark}");
             assert_eq!(commands.stroke, outline, "command box edge for {look:?}, dark={dark}");
             assert!(
                 shapes.iter().any(|shape| matches!(shape, Shape::Rect(rect)
                 if rect.fill == palette.group && rect.rect.contains_rect(commands.rect) && rect.fill != commands.fill))
             );
-            let copy = smallest_frame_around(&shapes, bounds("Copy"));
+            let copy = smallest_frame_around(&shapes, bounds(&shapes, "Copy"));
             assert_eq!(copy.fill, palette.control, "resting Copy fill for {look:?}, dark={dark}");
             assert_eq!(copy.stroke, control_outline, "resting Copy edge for {look:?}, dark={dark}");
 
+            settings.pane = Pane::Appearance;
             settings.preview_look = true;
             let mut render = |time| {
                 ctx.run_ui(egui::RawInput { time: Some(time), ..input.clone() }, |ui| {
-                    settings.draw(ui, &service, &mut dock, &marks, &[]);
+                    settings.draw(ui, &service, &mut dock, &marks, &mut plugs);
                 })
             };
             render(0.25).textures_delta.clear();

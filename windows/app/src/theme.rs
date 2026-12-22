@@ -113,7 +113,8 @@ mod tests {
             tray_light: false,
             events,
             dispatch: crate::Dispatch { sender, ctx: ctx.clone() },
-            settings: Some(Arc::new(Mutex::new(crate::settings::Settings::new()))),
+            plugs: Arc::new(Mutex::new(crate::plug::tests::plugs(&ctx, Vec::new()))),
+            settings: Some(Arc::new(Mutex::new(crate::settings::Settings::new(Default::default())))),
             focus_settings: false,
             alert: Arc::new(Mutex::new(alert)),
             about: false,
@@ -158,7 +159,7 @@ mod tests {
             tree.nodes.iter().find(|(_, node)| node.label() == Some(label)).unwrap().0
         };
         let settings = render_settings(initial.clone(), vec![]);
-        assert_surface_and_title(&settings, dark, "Settings", "before Auto");
+        assert_surface_and_title(&settings, dark, "Appearance", "before Auto");
         let mut expand = crate::tests::click(find_control(&settings, "App theme"));
         let egui::Event::AccessKitActionRequest(request) = &mut expand else { unreachable!() };
         request.action = egui::accesskit::Action::Expand;
@@ -199,7 +200,7 @@ mod tests {
             ] {
                 assert!(requests.lock().unwrap().contains(&id), "{case}: {name} never requested a repaint");
             }
-            assert_surface_and_title(&render_settings(input, vec![]), expected, "Settings", case);
+            assert_surface_and_title(&render_settings(input, vec![]), expected, "Appearance", case);
         }
     }
 
@@ -215,7 +216,8 @@ mod tests {
         }));
         Palette::install(&ctx, Look::Windows);
         let dock = Dock::default();
-        let mut settings = crate::settings::Settings::new();
+        let mut settings = crate::settings::Settings::new(Default::default());
+        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
         let mut alert = crate::alert::Alert::default();
         let service = StubService::new(Scenario::Typical, Duration::ZERO);
         let report = service.report(SystemTime::now());
@@ -251,6 +253,7 @@ mod tests {
             rail_px: Rect::from_min_size(pos2(1120.0, 200.0), vec2(76.0, 460.0)),
             anchor_px: pos2(1158.0, 605.0),
             edge: Edge::Right,
+            clear_of_px: None,
         };
         let render_usage = |input| {
             let mut out = ctx.run_ui(input, |ui| {
@@ -303,10 +306,10 @@ mod tests {
                     let mut settings_dock = dock;
                     let id = ViewportId::from_hash_of("settings");
                     let mut settings_out = ctx.run_ui(input(id, old, vec2(480.0, 1050.0)), |ui| {
-                        settings.draw(ui, &service, &mut settings_dock, &marks, &[]);
+                        settings.draw(ui, &service, &mut settings_dock, &marks, &mut plugs);
                     });
                     settings_out.textures_delta.clear();
-                    assert_surface_and_title(&settings_out, next, "Settings", &case);
+                    assert_surface_and_title(&settings_out, next, "Appearance", &case);
                 }
                 let out = render_rail(input(crate::rail::id(), new, vec2(76.0, 460.0)), root, settings_open);
                 assert_surface_and_title(&out, next, "Antigravity Usage", &case);

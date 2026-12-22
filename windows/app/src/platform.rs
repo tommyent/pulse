@@ -128,6 +128,11 @@ pub fn beep() {
     }
 }
 
+#[cfg(not(windows))]
+pub fn register_shortcut(_number: usize, _combo: Option<crate::shortcut::Combo>) -> bool {
+    true
+}
+
 #[cfg(any(windows, test))]
 fn overlay_style(style: i32) -> i32 {
     const WS_EX_NOACTIVATE: i32 = 0x08000000;
@@ -207,11 +212,13 @@ pub use win::*;
 mod win {
     mod accessibility;
     mod clipboard;
+    mod player;
     mod title_bar;
     use super::*;
     pub use accessibility::WindowAccessibility;
     pub use accessibility::trace::{start as start_alert_trace, usage_tree as trace_usage_tree};
     pub use clipboard::copy_text;
+    pub use player::Player;
     use std::{
         ffi::c_void,
         os::windows::{ffi::OsStrExt, process::CommandExt},
@@ -268,7 +275,17 @@ mod win {
         fn SetFocus(hwnd: Hwnd) -> Hwnd;
         fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
         fn IsIconic(hwnd: Hwnd) -> i32;
+        fn IsWindowVisible(hwnd: Hwnd) -> i32;
+        fn RegisterHotKey(hwnd: Hwnd, id: i32, modifiers: u32, key: u32) -> i32;
+        fn UnregisterHotKey(hwnd: Hwnd, id: i32) -> i32;
+        fn SetTimer(hwnd: Hwnd, id: usize, ms: u32, proc: *const c_void) -> usize;
+        fn KillTimer(hwnd: Hwnd, id: usize) -> i32;
     }
+    // What `overlay_frame` is told about its window.
+    const RAIL: usize = 1;
+    const TYPES: usize = 2;
+    // The first shortcut's number with Windows. Its timer has the same one, clear of the tray icon's own.
+    const SHORTCUT: usize = 0x5000;
     #[link(name = "gdi32")]
     unsafe extern "system" {
         fn PatBlt(dc: *mut c_void, x: i32, y: i32, w: i32, h: i32, op: u32) -> i32;
@@ -379,10 +396,11 @@ mod win {
         unsafe { GetClientRect(hwnd, &raw mut rect) != 0 && PatBlt(dc, 0, 0, rect[2], rect[3], 0x42) != 0 }
     }
 
-    unsafe extern "system" fn overlay_frame(hwnd: Hwnd, msg: u32, w: usize, l: isize, id: usize, rail: usize) -> isize {
+    unsafe extern "system" fn overlay_frame(hwnd: Hwnd, msg: u32, w: usize, l: isize, id: usize, kind: usize) -> isize {
         match msg {
+            0x0021 if kind == TYPES => return unsafe { DefSubclassProc(hwnd, msg, w, l) }, // a click may activate it
             // winit writes both styles again when it shows the window or changes its topmost flag.
-            0x007c if rail != 0 && l != 0 => {
+            0x007c if kind == RAIL && l != 0 => {
                 // WM_STYLECHANGING, STYLESTRUCT { styleOld, styleNew }
                 let next = unsafe { &mut (*(l as *mut [i32; 2]))[1] };
                 match w as i32 {
@@ -391,7 +409,7 @@ mod win {
                     _ => {}
                 }
             }
-            0x0014 if rail != 0 && clear_rail_background(hwnd, w as *mut c_void) => return 1, // WM_ERASEBKGND
+            0x0014 if kind == RAIL && clear_rail_background(hwnd, w as *mut c_void) => return 1, // WM_ERASEBKGND
             0x0083 if w != 0 => return 0, // WM_NCCALCSIZE: the whole borderless window is client area.
             0x0082 => unsafe {
                 RemoveWindowSubclass(hwnd, overlay_frame, id);
@@ -492,8 +510,10 @@ mod win {
         let (popup, updated) =
             if rail { super::rail_popup_styles(normal, style) } else { (normal, super::overlay_style(style)) };
         let mut data = 0;
-        let new_frame = unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) } == 0
-            && unsafe { SetWindowSubclass(hwnd, overlay_frame, 1, usize::from(rail)) } != 0;
+        let framed = unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) } != 0;
+        // A card that was typed in is an ordinary overlay again.
+        let new_frame =
+            (!framed || data == TYPES) && unsafe { SetWindowSubclass(hwnd, overlay_frame, 1, usize::from(rail)) } != 0;
         if popup != normal {
             unsafe { SetWindowLongW(hwnd, -16, popup) };
         }
@@ -523,6 +543,110 @@ mod win {
                 }
             } // FRAMECHANGED without moving or activating
         }
+    }
+
+    thread_local! {
+        /// The window that had the keyboard before an overlay took it.
+        static LENDER: std::cell::Cell<Hwnd> = const { std::cell::Cell::new(ptr::null_mut()) };
+        static SHORTCUTS: std::cell::RefCell<Option<Shortcuts>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Lets this overlay be typed in, and moves the keyboard to it the first time it's asked.
+    pub fn take_keyboard(title: &str) {
+        let Some(hwnd) = window_named(title) else { return };
+        let mut data = 0;
+        unsafe {
+            // A card opens hidden, and a hidden window can't take the keyboard. Its next frame asks again.
+            let taken = GetWindowSubclass(hwnd, overlay_frame, 1, &raw mut data) != 0 && data == TYPES;
+            if taken || IsWindowVisible(hwnd) == 0 {
+                return;
+            }
+            SetWindowSubclass(hwnd, overlay_frame, 1, TYPES);
+            let style = super::overlay_style(GetWindowLongW(hwnd, -20)) & !0x08000000; // WS_EX_NOACTIVATE
+            SetWindowLongW(hwnd, -20, style);
+            SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37);
+            LENDER.set(GetForegroundWindow());
+            // Allowed: the click on the ring, or the shortcut, was this app's input.
+            SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
+        }
+    }
+
+    /// Gives the keyboard back, unless the user has already moved to another window.
+    pub fn return_keyboard(title: &str) {
+        let lender = LENDER.replace(ptr::null_mut());
+        if !lender.is_null() && window_named(title) == Some(unsafe { GetForegroundWindow() }) {
+            unsafe { SetForegroundWindow(lender) };
+        }
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn ctrl_down() -> bool {
+        unsafe { GetAsyncKeyState(0x11) < 0 }
+    }
+
+    struct Shortcuts {
+        window: Hwnd,
+        pressed: Box<dyn Fn(usize, bool)>,
+        keys: Vec<u32>,
+    }
+
+    /// Reports each registered shortcut's number as it goes down (true) and comes up. `hwnd` is the tray icon's window.
+    pub fn watch_shortcuts(hwnd: Hwnd, pressed: impl Fn(usize, bool) + 'static) {
+        unsafe extern "system" fn proc(hwnd: Hwnd, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
+            let report = |down| {
+                SHORTCUTS.with_borrow(|s| {
+                    if let Some(s) = s {
+                        (s.pressed)(w - SHORTCUT, down);
+                    }
+                });
+            };
+            let ours =
+                w >= SHORTCUT && SHORTCUTS.with_borrow(|s| s.as_ref().is_some_and(|s| w - SHORTCUT < s.keys.len()));
+            match msg {
+                0x0312 if ours => {
+                    // WM_HOTKEY says nothing about the release, so a timer looks for it while the key is down.
+                    unsafe { SetTimer(hwnd, w, 15, ptr::null()) };
+                    report(true);
+                    return 0;
+                }
+                0x0113 if ours => {
+                    let key = SHORTCUTS.with_borrow(|s| s.as_ref().map_or(0, |s| s.keys[w - SHORTCUT]));
+                    if unsafe { GetAsyncKeyState(key as i32) } >= 0 {
+                        unsafe { KillTimer(hwnd, w) };
+                        report(false);
+                    }
+                    return 0;
+                }
+                0x0082 => {
+                    unsafe { RemoveWindowSubclass(hwnd, proc, 2) };
+                    SHORTCUTS.with_borrow_mut(|s| *s = None);
+                }
+                _ => {}
+            }
+            unsafe { DefSubclassProc(hwnd, msg, w, l) }
+        }
+        SHORTCUTS
+            .with_borrow_mut(|s| *s = Some(Shortcuts { window: hwnd, pressed: Box::new(pressed), keys: Vec::new() }));
+        unsafe {
+            SetWindowSubclass(hwnd, proc, 2, 0);
+        }
+    }
+
+    /// Registers a shortcut under its number, or gives it up. False when another app has the keys.
+    pub fn register_shortcut(number: usize, combo: Option<crate::shortcut::Combo>) -> bool {
+        SHORTCUTS.with_borrow_mut(|s| {
+            let Some(s) = s else { return false };
+            let id = (SHORTCUT + number) as i32;
+            let Some(combo) = combo else { return unsafe { UnregisterHotKey(s.window, id) != 0 } };
+            let Some(key) = combo.virtual_key() else { return false };
+            // MOD_ALT, MOD_CONTROL, MOD_SHIFT and MOD_NOREPEAT
+            let held = [(combo.alt, 1), (combo.ctrl, 2), (combo.shift, 4), (true, 0x4000)];
+            let modifiers = held.iter().filter(|(on, _)| *on).map(|(_, bit)| bit).sum();
+            s.keys.resize(s.keys.len().max(number + 1), 0);
+            s.keys[number] = key;
+            unsafe { RegisterHotKey(s.window, id, modifiers, key) != 0 }
+        })
     }
 
     pub fn launch_enabled() -> bool {

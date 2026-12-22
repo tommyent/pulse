@@ -1,10 +1,11 @@
 use crate::palette::{self, Palette, TEXTURE_TINT};
+use crate::plug::{Caption, Slot, SlotId, Tick};
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, Vec2};
 use pulse_core::{Provider, ProviderId, Ring};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 // Classic's Circle.stroke is centered. epaint's circle_stroke draws outside its radius.
-fn arc(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke, percent: f32) {
+pub fn arc(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke, percent: f32) {
     if percent <= 0.0 {
         return;
     }
@@ -21,6 +22,14 @@ fn arc(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke, percent: f3
             painter.circle_filled(cap, stroke.width / 2.0, stroke.color);
         }
     }
+}
+
+/// A ring's track with one arc on it, as the usage rings': `percent` of the way round.
+pub fn gauge(painter: &Painter, center: Pos2, size: f32, percent: f32, color: Color32, palette: Palette) {
+    if percent < 100.0 {
+        arc(painter, center, size * 0.5, Stroke::new(size * 0.12, palette.track), 100.0);
+    }
+    arc(painter, center, size * 0.5, Stroke::new(size * 0.12, color), percent);
 }
 
 pub struct Marks {
@@ -99,7 +108,7 @@ pub struct Reading<'a> {
     pub remaining: bool,
 }
 
-impl Reading<'_> {
+impl<'a> Reading<'a> {
     pub fn percent(&self, index: Option<usize>) -> Option<f32> {
         let window = self.provider.windows.get(index?)?;
         window.percent_shown(self.remaining).map(|n| n.clamp(0.0, 100.0) as f32)
@@ -144,6 +153,27 @@ impl Reading<'_> {
         text
     }
 
+    /// The ring's place on the rail.
+    pub fn slot(self, palette: Palette) -> Slot<'a> {
+        let tick = self.percent(self.ring.outer).map(|n| Tick {
+            length: 4.0 + 16.0 * n / 100.0,
+            color: if self.ring.longest_limit_spent { palette.alert } else { self.color(palette) },
+            dot: self.near_limit() && !self.ring.longest_limit_spent,
+        });
+        Slot {
+            action: "Open usage card",
+            value: self.description(),
+            caption: Caption::Number(self.caption(), palette.primary),
+            stale: self.provider.stale,
+            tick,
+            ..Slot::new(
+                SlotId::Usage(self.provider.id, self.ring.pool.clone()),
+                self.name(),
+                move |painter, center, size, ink| self.paint(painter, ink.marks, center, size, ink.palette),
+            )
+        }
+    }
+
     pub fn paint(&self, painter: &Painter, marks: &Marks, center: Pos2, size: f32, palette: Palette) {
         let mut face = painter.clone();
         if self.provider.stale {
@@ -167,11 +197,7 @@ impl Reading<'_> {
             let rim = (2.0 * radius * 0.03).max(0.5);
             arc(&face, center, radius - rim / 2.0, Stroke::new(rim, palette.cap_edge()), 100.0);
         }
-        let outer = self.percent(self.ring.outer).unwrap_or_default();
-        if outer < 100.0 {
-            arc(&face, center, size * 0.5, Stroke::new(size * 0.12, palette.track), 100.0);
-        }
-        arc(&face, center, size * 0.5, Stroke::new(size * 0.12, self.color(palette)), outer);
+        gauge(&face, center, size, self.percent(self.ring.outer).unwrap_or_default(), self.color(palette), palette);
         if let Some(inner) = self.percent(self.ring.inner) {
             arc(&face, center, size * 0.34, Stroke::new(size * 0.07, self.color(palette)), inner);
         }

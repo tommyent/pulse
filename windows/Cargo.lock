@@ -2318,6 +2318,7 @@ dependencies = [
  "pulse-core",
  "tray-icon",
  "wgpu",
+ "windows",
 ]
 
 [[package]]

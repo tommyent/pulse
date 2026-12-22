@@ -146,7 +146,7 @@ mod tests {
         let marks = crate::ring::Marks::load(&ctx);
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         rail.set_preview(Some(Preview::CardLast), &report);
-        let frame = rail.initial_window(&[area], 2.0, 5).unwrap();
+        let frame = rail.initial_window(&[area], 2.0, (5, false)).unwrap();
         let uploaded = Rc::new(RefCell::new(ColorImage::default()));
         let card_upload = uploaded.clone();
         let card_output = Rc::new(RefCell::new(None));
