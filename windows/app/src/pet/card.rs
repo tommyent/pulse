@@ -233,9 +233,7 @@ impl Card {
             let line = ui.text_style_height(&egui::TextStyle::Body);
             let id = ui.make_persistent_id("message to Codex");
             // Enter sends, Shift+Enter starts a line.
-            let enter = ui.is_visible()
-                && ui.memory(|m| m.has_focus(id))
-                && ui.input_mut(take_enter);
+            let enter = ui.is_visible() && ui.memory(|m| m.has_focus(id)) && ui.input_mut(take_enter);
             let field = ui.allocate_ui(vec2(width, 0.0), |ui| {
                 let area = egui::ScrollArea::vertical().id_salt("field").max_height(line * 4.0 + 8.0);
                 area.show(ui, |ui| {
@@ -291,9 +289,7 @@ impl Card {
 /// Enter without Shift; `consume_key` would take both.
 fn take_enter(input: &mut egui::InputState) -> bool {
     let before = input.events.len();
-    let sends = |e: &egui::Event| {
-        matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if !modifiers.shift)
-    };
+    let sends = |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if !modifiers.shift);
     input.events.retain(|e| !sends(e));
     input.events.len() < before
 }

@@ -264,6 +264,65 @@ fn a_model_that_cannot_run_the_helpers_effort_waits_for_the_next_open() {
 }
 
 #[test]
+fn a_pick_is_pending_only_while_it_differs_from_what_the_helpers_run_at() {
+    let mut r = Rig::with(picked(Some("team-model"), Some("medium")));
+    r.call();
+    assert_eq!((r.s.shown_effort(), r.s.helper_effort()), (Some("medium"), None), "one effort needs no split");
+    assert_eq!(r.s.pending_helper_effort(), None);
+    choose(&mut r, "team-model", "low");
+    assert_eq!(r.last("settings:"), "team-model:low");
+    assert_eq!((r.s.helper_effort(), r.s.pending_helper_effort()), (Some("medium"), Some("low")));
+
+    let mut r = Rig::with(picked(Some("team-model"), Some("high")));
+    r.call();
+    choose(&mut r, "team-model", "medium");
+    assert_eq!((r.s.helper_effort(), r.s.pending_helper_effort()), (Some("high"), Some("medium")));
+}
+
+#[test]
+fn a_model_set_without_an_effort_works_at_its_own_default() {
+    let model_only = || Ok(json(r#"{"model":"team-model","model_reasoning_effort":null}"#));
+    for (default, opens, shown) in [("low", "::low", ("low", None)), ("high", ":medium:high", ("medium", Some("high")))]
+    {
+        let mut r = Rig::new();
+        (r.f.team_default, r.f.start_model) = (Some(default), Some("team-model"));
+        r.f.configs.push_back((Duration::ZERO, model_only()));
+        r.call();
+        assert_eq!(r.last("start:"), opens);
+        assert_eq!((r.s.shown_effort(), r.s.helper_effort()), (Some(shown.0), shown.1));
+        assert_eq!(r.count("settings:"), 0, "set as it opens, not after");
+    }
+}
+
+#[test]
+fn a_new_server_is_asked_for_its_own_default() {
+    let null = || Ok(json(r#"{"model":null,"model_reasoning_effort":null}"#));
+    let mut r = Rig::new();
+    (r.f.catalog, r.f.team_default) = (Some("team"), Some("high"));
+    r.f.configs.push_back((Duration::ZERO, null()));
+    r.call();
+    assert_eq!(r.last("start:"), "team-model:medium:high");
+    r.lose_server();
+    (r.f.catalog, r.f.team_default) = (Some("team-low"), Some("low"));
+    r.f.configs.push_back((Duration::ZERO, null()));
+    r.s.clear();
+    r.s.send("the replacement server's default");
+    r.settle();
+    assert_eq!((r.last("start:"), r.s.helper_effort()), ("team-model::low", None));
+}
+
+#[test]
+fn a_picked_model_survives_a_failed_read_of_a_saved_conversation() {
+    let mut r = Rig::with(Saved { thread: Some("saved-team-thread".into()), ..picked(Some("team-model"), None) });
+    (r.f.catalog, r.f.team_default) = (Some("team"), Some("high"));
+    r.f.threads.push_back(Err("fixture thread read failed"));
+    r.s.reopen();
+    r.settle();
+    assert_eq!((r.last("resume-as:"), r.s.helper_effort()), ("team-model::", None));
+    assert_eq!((r.count("start:"), r.count("settings:")), (0, 0));
+}
+
+#[test]
 fn an_open_cut_off_by_new_conversation_sets_nothing_in_the_next() {
     let mut r = Rig::new();
     r.f.start_model = Some("team-model");
