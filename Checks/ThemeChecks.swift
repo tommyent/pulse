@@ -32,6 +32,7 @@ enum ThemeChecks {
 
     @MainActor static func run() {
         checkBreakGround()
+        checkSharedFiles()
         checkBuiltIns()
         checkRefusals()
         checkFormat()
@@ -430,7 +431,8 @@ enum ThemeChecks {
     // MARK: helpers
 
     /// A built-in's JSON with one value replaced (nil: the key removed). `path` is dot-separated; numbers index lists.
-    static func edited(_ file: PulseThemeFile, _ path: String, _ value: Any?) -> Data {
+    static func edited(_ file: PulseThemeFile, _ path: String, _ value: Any?) -> Data { edited(ThemeStore.file(file), path, value) }
+    static func edited(_ file: Data, _ path: String, _ value: Any?) -> Data {
         func put(_ object: Any, _ keys: ArraySlice<Substring>, _ value: Any?) -> Any {
             guard let key = keys.first else { return value ?? NSNull() }
             if var list = object as? [Any], let i = Int(key) { list[i] = put(list[i], keys.dropFirst(), value); return list }
@@ -438,7 +440,7 @@ enum ThemeChecks {
             if keys.count == 1, value == nil { dict[String(key)] = nil } else { dict[String(key)] = put(dict[String(key)] as Any, keys.dropFirst(), value) }
             return dict
         }
-        let object = try! JSONSerialization.jsonObject(with: ThemeStore.file(file))
+        let object = try! JSONSerialization.jsonObject(with: file)
         return try! JSONSerialization.data(withJSONObject: put(object, path.split(separator: ".")[...], value))
     }
 
@@ -499,6 +501,48 @@ enum ThemeChecks {
     static func both(_ id: String, classic: String = "classic-solid") -> ThemeChoice { ThemeChoice(mode: .auto, light: id, dark: id, classic: classic) }
 
     // MARK: the format
+
+    /// The theme files Pulse for Windows is held to as well (its tests read the same list and the same answers): each
+    /// file in Checks/ThemeFiles/cases.json gets the answer in answers.json, and Pulse's own themes the guide and its
+    /// light example, which Windows builds in from windows/core/src/themes/own, are written as here. After a deliberate change,
+    /// `--theme-files-record` writes the answers and those files again.
+    static func checkSharedFiles(record: Bool = false) {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let shared = repo.appending(path: "Checks/ThemeFiles"), own = repo.appending(path: "windows/core/src/themes/own")
+        let files = PulseThemeFile.pulseOwn + [("paper", ThemeGuide.paper)]
+        for (name, data) in files.map({ ("\($0.0).json", ThemeStore.file($0.1)) }) + [("guide.md", Data(ThemeGuide.text.utf8))] {
+            let url = own.appending(path: name)
+            if record { try! data.write(to: url) }
+            assert((try? Data(contentsOf: url)) == data, "windows/core/src/themes/own/\(name) isn't what Pulse writes: run with --theme-files-record")
+        }
+        let cases = try! JSONSerialization.jsonObject(with: Data(contentsOf: shared.appending(path: "cases.json"))) as! [[String: Any]]
+        var answers: [String: Any] = [:]
+        for one in cases {
+            var data = Data((one["text"] as? String ?? "").utf8)
+            if let deep = one["deep"] as? Int { data = Data((String(repeating: "[", count: deep) + String(repeating: "]", count: deep)).utf8) }
+            if let hex = one["hex"] as? String { data = Data(hex.split(separator: " ").map { UInt8($0, radix: 16)! }) }
+            if let base = one["base"] as? String {
+                var file = ThemeStore.file(files.first { $0.0 == base }!.1)
+                for path in one["remove"] as? [String] ?? [] { file = edited(file, path, nil) }
+                for (path, value) in (one["set"] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) { file = edited(file, path, value) }
+                data = file
+            }
+            switch ThemeStore.decode(data) {
+            case .failure(let problem): answers[one["name"] as! String] = ["refused": problem.text]
+            case .success(let file):
+                let hash = ThemeStore.file(file).reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }   // FNV-1a
+                answers[one["name"] as! String] = ["written": String(hash, radix: 16), "scheme": file.scheme == .light ? "light" : "dark"]
+            }
+        }
+        assert(answers.count == cases.count, "every case has a name of its own")
+        let url = shared.appending(path: "answers.json")
+        let text = try! JSONSerialization.data(withJSONObject: answers, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        if record { try! text.write(to: url) }
+        let kept = try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: NSDictionary]
+        for (name, answer) in answers { assert(kept[name] == answer as? NSDictionary, "\(name): \(answer), not \(String(describing: kept[name]))") }
+        assert(kept.count == answers.count, "answers.json has an answer for a case that's gone")
+        print("Shared theme files passed: \(cases.count) files")
+    }
 
     static func checkBuiltIns() {
         assert(PulseThemeFile.builtIn.map(\.id) == ["classic-glass", "classic-solid", "flat", "groove", "groove-white", "groove-black",
