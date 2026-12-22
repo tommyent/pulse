@@ -4,6 +4,7 @@
 mod pane;
 
 use crate::{
+    agents::Shared,
     dock::Dock,
     palette::{self, Palette},
     platform,
@@ -16,6 +17,7 @@ use pulse_core::json::{Json, obj};
 use pulse_core::signals::{Change, Signals};
 use pulse_core::time::{SystemClock, unix_secs};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, SystemTime};
 
@@ -37,6 +39,8 @@ pub struct Breaks {
     last_countdown: Option<breaks::Countdown>,
     pill_width: f32,
     pane: pane::State,
+    /// The agents in Rex, for the break screen. `None` in a test, which must never look for a real Rex.
+    agents: Option<Shared>,
 }
 
 fn now() -> f64 {
@@ -66,6 +70,17 @@ impl Breaks {
             last_countdown: None,
             pill_width: 150.0,
             pane: pane::State::default(),
+            agents: None,
+        }
+    }
+
+    pub fn with_agents(self, agents: Shared) -> Self {
+        Self { agents: Some(agents), ..self }
+    }
+
+    fn want_agents(&self, on: bool) {
+        if let Some(agents) = &self.agents {
+            agents.rex.want(on, NAME);
         }
     }
 
@@ -97,6 +112,7 @@ impl Breaks {
         }
         let phase = self.engine.phase();
         self.signals.set_break_on_screen(phase.on_screen());
+        self.want_agents(phase.on_screen() && self.engine.settings().show_agents);
         // The time left moves on; at rest nothing on screen does.
         if phase != self.shown || phase != Phase::Working {
             self.shown = phase;
@@ -236,6 +252,7 @@ impl Feature for Breaks {
     fn pane(&mut self, _: Pane, ui: &mut Ui, dock: &mut Dock, host: &mut Host) {
         let before = self.engine.settings().clone();
         let mut edited = before.clone();
+        self.pane.rex_found = self.agents.as_ref().is_some_and(|a| a.found.load(Ordering::Relaxed));
         pane::draw(ui, dock.look, &mut edited, &self.engine, &mut self.pane, &mut host.sounds);
         if edited != before {
             write(host, &edited);
@@ -247,6 +264,7 @@ impl Feature for Breaks {
 
     fn quit(&mut self) {
         self.engine.quit(now());
+        self.want_agents(false);
     }
 }
 

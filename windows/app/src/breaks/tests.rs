@@ -107,6 +107,27 @@ fn a_test_break_counts_down_starts_with_a_click_and_is_asked_for_once() {
 }
 
 #[test]
+fn the_agents_are_read_while_a_break_is_on_screen_and_the_pane_knows_rex() {
+    let mut app = App::new(&[on()]);
+    assert!(app.texts(PANE).iter().any(|text| text == "Get Rex…"));
+    let agents = Shared::default();
+    agents.rex.simulate(Some("claude-code working".to_owned()));
+    agents.found.store(true, Ordering::Relaxed);
+    let wake = Wake::new(&app.ctx);
+    let feature = Breaks::new(app.signals.clone(), &wake, None).with_agents(agents.clone());
+    app.plugs.features = vec![Box::new(feature)];
+    app.plugs.host.prefs.set(NAME, "simulatedBreak", "long");
+    app.tick();
+    assert!(!app.texts(PANE).iter().any(|text| text == "Get Rex…"));
+    assert!(agents.rex.agents().is_empty(), "not during the countdown");
+    app.click(POPUP, "5-min break");
+    assert_eq!(agents.rex.agents().len(), 1);
+    app.plugs.host.prefs.set(NAME, "showAgents", false);
+    app.tick();
+    assert!(agents.rex.agents().is_empty(), "Show agents is off");
+}
+
+#[test]
 fn the_cross_skips_the_countdown() {
     let mut app = App::new(&[on(), ("simulatedBreak", "micro".into())]);
     app.texts(POPUP);

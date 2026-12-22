@@ -28,10 +28,11 @@ pub fn features(wake: &Wake) -> Vec<Box<dyn Feature>> {
     }
     let folder = crate::dock::prefs_path().ok().filter(|_| live);
     let folder = folder.and_then(|rail| Some(rail.parent()?.to_owned()));
+    let agents = crate::agents::Shared::default();
     vec![
-        Box::new(crate::agents::Agents::from_system(wake)),
+        Box::new(crate::agents::Agents::from_system(wake, signals.clone(), agents.clone())),
         // battery
-        Box::new(crate::breaks::Breaks::new(signals, wake, folder)),
+        Box::new(crate::breaks::Breaks::new(signals, wake, folder).with_agents(agents)),
         // pet
         // themes
     ]

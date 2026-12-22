@@ -8,8 +8,8 @@ use crate::ring::Marks;
 use crate::tests::{click, key};
 use eframe::egui::{self, RawInput, Rect, Shape, accesskit::NodeId, vec2};
 use pulse_core::agents::{App, Kind};
+use pulse_core::signals::Session;
 use std::cell::Cell;
-use std::sync::Mutex;
 
 fn add_secs(time: SystemTime, seconds: f64) -> SystemTime {
     time + Duration::from_secs_f64(seconds)
@@ -19,7 +19,7 @@ struct Scene {
     ctx: egui::Context,
     plugs: Plugs,
     agents: Agents,
-    outside: Arc<Mutex<Outside>>,
+    signals: Signals,
     time: Cell<f64>,
 }
 
@@ -31,10 +31,9 @@ impl Scene {
         let mut plugs = plugs(&ctx, Vec::new());
         plugs.host.prefs.set("agents", "simulatedAgents", simulated);
         plugs.host.prefs.set("agents", "showOnRail", true);
-        let outside = Arc::new(Mutex::new(Outside::default()));
-        let read = outside.clone();
-        let agents = Agents::new(&Wake::new(&ctx), true, None, Box::new(move || *read.lock().unwrap()));
-        let mut scene = Scene { ctx, plugs, agents, outside, time: Cell::new(0.0) };
+        let signals = Signals::new();
+        let agents = Agents::new(&Wake::new(&ctx), true, None, signals.clone(), Shared::default());
+        let mut scene = Scene { ctx, plugs, agents, signals, time: Cell::new(0.0) };
         scene.tick();
         scene
     }
@@ -44,8 +43,7 @@ impl Scene {
     }
 
     fn update(&mut self, now: SystemTime) -> bool {
-        let outside = *self.outside.lock().unwrap();
-        self.agents.update(now, outside, &mut self.plugs.host)
+        self.agents.update(now, &mut self.plugs.host)
     }
 
     /// One frame of a part, with what it painted and the names of what can be clicked.
@@ -150,7 +148,7 @@ fn the_ring_shows_who_needs_you_and_only_while_it_is_wanted() {
 #[test]
 fn a_tick_that_changes_nothing_redraws_nothing() {
     let ctx = egui::Context::default();
-    let agents = Agents::new(&Wake::new(&ctx), true, None, Box::new(Outside::default));
+    let agents = Agents::new(&Wake::new(&ctx), true, None, Signals::new(), Shared::default());
     let mut plugs = plugs(&ctx, vec![Box::new(agents)]);
     plugs.host.prefs.set("agents", "showOnRail", true);
     plugs.host.prefs.set("agents", "simulatedAgents", "claude-code blocked question 2");
@@ -229,10 +227,10 @@ fn the_alert_comes_once_its_minutes_pass_and_waits_for_a_locked_screen() {
     let mut scene = Scene::new("claude-code blocked permission 0, codex working");
     let now = SystemTime::now();
     assert!(!scene.update(add_secs(now, 4.0 * 60.0)) && !scene.agents.alert_open());
-    scene.outside.lock().unwrap().away = true;
+    scene.signals.set_locked(true);
     assert!(!scene.update(add_secs(now, 6.0 * 60.0)) && !scene.agents.alert_open());
     assert!(scene.agents.view.popup.is_empty(), "the pop-up waits too");
-    scene.outside.lock().unwrap().away = false;
+    scene.signals.set_locked(false);
     assert!(scene.update(add_secs(now, 7.0 * 60.0)), "its sound");
     let drawn = scene.draw(alert);
     for text in ["1 agent needs you", "While the screen was locked", "claude-code 1"] {
@@ -243,10 +241,27 @@ fn the_alert_comes_once_its_minutes_pass_and_waits_for_a_locked_screen() {
 }
 
 #[test]
+fn a_break_on_screen_and_the_three_seconds_after_it_hold_the_popup() {
+    let mut scene = Scene::new("claude-code blocked permission 1");
+    assert!(scene.agents.popup().is_some());
+    scene.signals.set_break_on_screen(true);
+    scene.tick();
+    assert!(scene.agents.popup().is_none());
+    scene.signals.set_break_on_screen(false);
+    let ended = scene.signals.now().break_ended.unwrap();
+    scene.update(add_secs(ended, 2.0));
+    assert!(scene.agents.popup().is_none());
+    scene.update(add_secs(ended, 4.0));
+    assert!(scene.agents.popup().is_some());
+}
+
+#[test]
 fn a_call_keeps_the_alert_silent_and_the_card_says_what_waits() {
     let mut scene = Scene::new("claude-code blocked permission 0");
     scene.plugs.host.prefs.set("agents", "sound", "chimes");
-    scene.outside.lock().unwrap().call_active = true;
+    let session = Session { id: "1".into(), pid: 7, path: r"C:\Teams.exe".into() };
+    let since = Instant::now() - Duration::from_secs(11);
+    scene.signals.microphone(|m| m.sample(vec![session], true, since));
     scene.tick();
     assert!(scene.draw(card).has("The sound waits for your call to end"));
     assert!(!scene.update(add_secs(SystemTime::now(), 6.0 * 60.0)), "no sound");

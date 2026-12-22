@@ -23,9 +23,14 @@ use pulse_core::agents::{
 };
 use pulse_core::inbox::{InboxBoard, InboxMonitor};
 use pulse_core::json::Json;
+use pulse_core::signals::Signals;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::time::{Duration, Instant, SystemTime};
 
 const SHORTCUT: Shortcut =
@@ -35,17 +40,12 @@ const PREVIEW_AGENTS: &str = "claude-code working, codex working, claude-code id
 /// The waits and idle times count up.
 const COUNTS_UP: Duration = Duration::from_secs(30);
 
-/// What the quiet rules look at.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Outside {
-    /// Locked or asleep.
-    pub away: bool,
-    pub break_on_screen: bool,
-    pub break_ended: Option<SystemTime>,
-    /// A Pulse voice call.
-    pub voice_call: bool,
-    /// Another app has used the microphone for 10 seconds straight.
-    pub call_active: bool,
+/// The app's one connection to Rex, for whoever shows its agents: `rex.want(true, "break")` while they are on screen.
+#[derive(Clone, Default)]
+pub struct Shared {
+    pub rex: Arc<RexAgents>,
+    /// Rex is on this PC. Known from the first tick on.
+    pub found: Arc<AtomicBool>,
 }
 
 /// The alert in the middle of the screen.
@@ -88,10 +88,10 @@ enum Read {
 pub struct Agents {
     wake: Wake,
     preview: bool,
-    rex: Arc<RexAgents>,
+    shared: Shared,
     /// `None` in a preview, which shows made-up threads.
     inbox: Option<InboxMonitor>,
-    outside: Box<dyn Fn() -> Outside + Send>,
+    signals: Signals,
     /// When Rex and the Inbox were last looked for.
     looked: Option<Instant>,
     view: View,
@@ -120,23 +120,16 @@ pub struct Agents {
 }
 
 impl Agents {
-    pub fn from_system(wake: &Wake) -> Agents {
+    pub fn from_system(wake: &Wake, signals: Signals, shared: Shared) -> Agents {
         let preview = crate::preview::Preview::requested().is_some();
-        let inbox = (!preview).then(InboxMonitor::new);
-        // shortcut: the lock, breaks, voice calls and the microphone hold nothing yet; read them from
-        // `pulse_core::signals` once it is on main
-        Agents::new(wake, preview, inbox, Box::new(Outside::default))
+        Agents::new(wake, preview, (!preview).then(InboxMonitor::new), signals, shared)
     }
 
-    fn new(
-        wake: &Wake,
-        preview: bool,
-        inbox: Option<InboxMonitor>,
-        outside: Box<dyn Fn() -> Outside + Send>,
-    ) -> Agents {
-        let rex = Arc::new(RexAgents::new());
+    fn new(wake: &Wake, preview: bool, inbox: Option<InboxMonitor>, signals: Signals, shared: Shared) -> Agents {
         let woken = wake.clone();
-        rex.on_change(move || woken.now());
+        shared.rex.on_change(move || woken.now());
+        let woken = wake.clone();
+        signals.subscribe(move |_, _| woken.now()); // what was held may go now
         if let Some(inbox) = &inbox {
             let woken = wake.clone();
             inbox.on_change(move || woken.now());
@@ -144,9 +137,9 @@ impl Agents {
         Agents {
             wake: wake.clone(),
             preview,
-            rex,
+            shared,
             inbox,
-            outside,
+            signals,
             looked: None,
             view: View::default(),
             agents: Vec::new(),
@@ -182,7 +175,8 @@ impl Agents {
     }
 
     /// Takes in what changed. Returns whether the alert's own sound is due.
-    fn update(&mut self, now: SystemTime, outside: Outside, host: &mut Host) -> bool {
+    fn update(&mut self, now: SystemTime, host: &mut Host) -> bool {
+        let pc = self.signals.now();
         let agents = &self.agents;
         // an agent that ran again can fail again
         self.dismissed.retain(|id, wait| agents.iter().any(|a| a.id == *id && a.failed && a.wait() == *wait));
@@ -194,8 +188,8 @@ impl Agents {
             self.view.arrived = None;
         }
         let settings = &self.view.settings;
-        let on_break = AgentHold::break_holds(outside.break_on_screen, outside.break_ended, now);
-        let rule = AgentHold::current(settings, outside.away, on_break, outside.voice_call, || outside.call_active)
+        let on_break = AgentHold::break_holds(pc.break_on_screen, pc.break_ended, now);
+        let rule = AgentHold::current(settings, pc.away(), on_break, pc.voice_call, || pc.call_active())
             .filter(|_| !needing.is_empty());
         self.view.hold = AgentHold::explained(rule, !settings.sound.is_empty());
         let notice = self.notifier.step(&needing, now, settings, rule);
@@ -536,10 +530,12 @@ impl Feature for Agents {
             }
         }
         self.view.rex_found |= simulated.is_some();
+        self.shared.found.store(self.view.rex_found, Ordering::Relaxed);
         self.view.on_rail = host.rings && self.view.settings.on_rail(self.view.rex_found);
-        self.rex.simulate(simulated);
-        self.rex.want(self.view.on_rail, "rail");
-        self.agents = if self.view.on_rail { self.rex.agents() } else { Vec::new() };
+        let rex = &self.shared.rex;
+        rex.simulate(simulated);
+        rex.want(self.view.on_rail, "rail");
+        self.agents = if self.view.on_rail { rex.agents() } else { Vec::new() };
         if let Some(inbox) = &self.inbox {
             self.view.inbox_found = inbox.found();
             inbox.want(host.rings && self.view.inbox_on);
@@ -551,7 +547,7 @@ impl Feature for Agents {
         }
         self.take_results();
         // never from a test, which would sound on the machine that runs it
-        if self.update(SystemTime::now(), (self.outside)(), host) && !cfg!(test) {
+        if self.update(SystemTime::now(), host) && !cfg!(test) {
             crate::platform::beep();
         }
         if self.view != before {
@@ -565,7 +561,7 @@ impl Feature for Agents {
     }
 
     fn quit(&mut self) {
-        self.rex.want(false, "rail");
+        self.shared.rex.want(false, "rail");
         if let Some(inbox) = &self.inbox {
             inbox.want(false);
         }
