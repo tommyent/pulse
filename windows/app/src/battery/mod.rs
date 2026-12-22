@@ -346,7 +346,7 @@ impl Feature for Battery {
                 Self::sound_row(ui, host, &self.sounds, "Critical sound", &mut s.critical_sound, &mut s.critical_loops);
             });
             divider(ui);
-            row(ui, 44.0, |ui| {
+            row(ui, 60.0, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Import Sounds…").clicked() {
                         #[cfg(windows)]
@@ -359,6 +359,7 @@ impl Feature for Battery {
                         }
                     }
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.add_space(6.0);
                         ui.label("Your own sounds");
                         let hint = "Any audio file Windows plays. Copied into Pulse's folder.";
                         let text = if self.import_result.is_empty() { hint } else { &self.import_result };

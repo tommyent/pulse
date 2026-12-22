@@ -180,6 +180,7 @@ impl CodexPet {
                 }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(6.0);
                     ui.label("Remembered approvals");
                     ui.add(egui::Label::new(caption(ui, &state)).wrap());
                 });

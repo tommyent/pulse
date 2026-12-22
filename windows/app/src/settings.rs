@@ -171,7 +171,7 @@ pub fn toggle_row(ui: &mut Ui, look: Look, label: &str, description: &str, value
     };
     let width = (ui.available_width() - SWITCH_WIDTH - ui.spacing().item_spacing.x).max(1.0);
     let galley = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body);
-    let height = galley.size().y.max(if description.is_empty() { 32.0 } else { 44.0 });
+    let height = (galley.size().y + 12.0).max(if description.is_empty() { 32.0 } else { 44.0 });
     row(ui, height, |ui| {
         let text = ui.label(galley).rect;
         let clicked = ui.interact(text, ui.make_persistent_id((label, "label")), egui::Sense::CLICK).clicked();
