@@ -17,6 +17,7 @@ use eframe::egui::{
 use pulse_core::agents::Agent;
 use pulse_core::breaks::scene::whiten;
 use pulse_core::breaks::{Backdrop, BreakAction, BreakScreen};
+use pulse_core::themes::glass::{GlassLevel, Picture, WallpaperCrop, WallpaperReading};
 use pulse_core::time::{Civil, LocalClock, SystemClock, try_from_unix, unix_secs};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::path::PathBuf;
@@ -27,14 +28,33 @@ const IDEA: Color32 = Color32::from_gray(235);
 const PAUSED: Color32 = Color32::from_gray(140);
 const WHOLE: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
 
-/// What lies under the background: the look's surface, or with a glass look the picture behind the glass.
+/// What lies under the background: the look's surface, or at a finish Pulse's own dark picture.
 #[derive(Clone, Default)]
 pub struct Ground {
     pub palette: Option<Palette>,
-    pub glass: Option<Arc<ColorImage>>,
+}
+
+/// The picture under a break's background, made off the UI thread for one size of screen.
+struct Behind {
+    level: GlassLevel,
+    size: Vec2,
+    made: Arc<Mutex<Option<ColorImage>>>,
+    texture: Option<TextureHandle>,
+}
+
+/// Pulse's picture at a finish, with the wash that lets words be read on it.
+fn behind(picture: &Picture, size: Vec2, scale: f32, level: GlassLevel) -> Option<ColorImage> {
+    let (points, crop) = ((f64::from(size.x), f64::from(size.y)), WallpaperCrop::default());
+    let reading = WallpaperReading::read(picture, points, &crop);
+    let done = picture.finished(points, f64::from(scale), &crop, level, reading.as_ref())?;
+    Some(ColorImage::from_rgba_unmultiplied([done.width, done.height], &done.rgba))
 }
 
 impl Ground {
+    fn glass(&self) -> Option<GlassLevel> {
+        Some(self.palette?.dress?.backdrop.as_ref()?.level)
+    }
+
     /// The break's words are white, so a light look's break lies on Gloss's dark instead.
     fn color(&self) -> Color32 {
         let classic = Palette::of(Look::Classic, true).surface;
@@ -274,7 +294,7 @@ struct View {
     films: Option<PathBuf>,
     now: Option<Given>,
     canvas: Canvas,
-    glass: Option<(Arc<ColorImage>, TextureHandle)>,
+    glass: Option<Behind>,
     art: Art,
     film: Option<Film>,
     /// Whether this break's film has been looked for.
@@ -364,15 +384,26 @@ impl View {
 
     fn backdrop(&mut self, ui: &Ui, given: &Given, size: Vec2, still: bool, left: f64) {
         let screen = &given.screen;
-        let glass = given.ground.glass.as_ref();
-        if let Some(picture) = glass {
-            if self.glass.as_ref().is_none_or(|(old, _)| !Arc::ptr_eq(old, picture)) {
-                let texture = ui.ctx().load_texture("break glass", picture.clone(), TextureOptions::LINEAR);
-                self.glass = Some((picture.clone(), texture));
+        let glass = given.ground.glass();
+        if let Some(level) = glass {
+            if self.glass.as_ref().is_none_or(|b| b.level != level || b.size != size) {
+                let made = Arc::new(Mutex::new(None));
+                self.glass = Some(Behind { level, size, made: made.clone(), texture: None });
+                let (ctx, window, scale) = (ui.ctx().clone(), ui.ctx().viewport_id(), ui.ctx().pixels_per_point());
+                std::thread::spawn(move || {
+                    let picture = crate::themes::own_dark();
+                    *made.lock().unwrap() = picture.and_then(|p| behind(&p, size, scale, level));
+                    ctx.request_repaint_of(window);
+                });
             }
-            if let Some((_, texture)) = &self.glass {
-                let all = Rect::from_min_size(Pos2::ZERO, size);
-                ui.painter().image(texture.id(), all, WHOLE, Color32::WHITE);
+            if let Some(Behind { made, texture, .. }) = &mut self.glass {
+                if let Some(image) = made.lock().unwrap().take() {
+                    *texture = Some(ui.ctx().load_texture("break glass", image, TextureOptions::LINEAR));
+                }
+                if let Some(texture) = texture {
+                    let all = Rect::from_min_size(Pos2::ZERO, size);
+                    ui.painter().image(texture.id(), all, WHOLE, Color32::WHITE);
+                }
             }
         }
         let scenery = Scenery {

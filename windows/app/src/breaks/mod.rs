@@ -290,7 +290,7 @@ impl Feature for Breaks {
 
     fn windows(&mut self, ctx: &egui::Context, displays: &[Rect], host: &mut Host) {
         let Some(screen) = self.engine.screen(now()) else { return self.screens.hide() };
-        let ground = Ground { palette: Some(host.palette), glass: None };
+        let ground = Ground { palette: Some(host.palette) };
         let company = self.company(host);
         let (asks, wake) = (self.asks.0.clone(), self.wake.clone());
         self.screens.show(ctx, displays, &screen, &company, &ground, move |action| {

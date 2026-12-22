@@ -163,6 +163,16 @@ pub mod tests {
         look(&chosen, built_ins(), Comfort::default(), &|_| None)
     }
 
+    /// A dark theme at a finish, its wallpaper ready.
+    pub fn finished(level: GlassLevel) -> Look {
+        let grey = pulse_core::themes::glass::Picture::new(40, 40, [90, 90, 90, 255].repeat(1600)).unwrap();
+        let backdrop = Backdrop::new(&std::sync::Arc::new(grey), Default::default(), level);
+        let mut chosen = Appearance::default();
+        chosen.choose(ColorScheme::Dark, Some("synthwave-chrome"));
+        chosen.level = Some(level);
+        look(&chosen, built_ins(), Comfort::default(), &|_| backdrop.clone())
+    }
+
     #[test]
     fn each_mode_has_its_own_palette_and_the_windows_look_stays_itself() {
         let mut chosen = Appearance::default();

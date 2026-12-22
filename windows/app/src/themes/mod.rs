@@ -14,5 +14,8 @@ pub use draw::{Dial, bar, before_letters, bubble, dial, finish, letters, logo, s
 pub use feature::Themes;
 #[cfg(any(windows, test))]
 pub use look::Side;
+#[cfg(test)]
+pub use look::tests::finished;
 pub use look::{Comfort, Dress, Worn};
 pub use pane::note_rail;
+pub use wallpaper::{own_dark, read};
