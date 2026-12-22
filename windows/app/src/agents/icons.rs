@@ -1,18 +1,22 @@
-//! The agents' app icons, in colour and grey, and the small marks the agents and Inbox parts are drawn with.
+//! The agents' app icons, in colour and grey, the Inbox's mascot, and the small marks both parts are drawn with.
 
-use crate::palette::TEXTURE_TINT;
+use crate::palette::{Palette, TEXTURE_TINT};
+use crate::themes;
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, Vec2, pos2, vec2};
 use pulse_core::agents::App;
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
-/// Each app's icon, in colour and in grey. Loaded the first time one is drawn.
+/// Each app's icon, in colour and in grey, and Plannotator's mascot. Loaded the first time one is drawn.
 #[derive(Default)]
-pub struct Icons(OnceLock<[[TextureHandle; 2]; 4]>);
+pub struct Icons {
+    apps: OnceLock<[[TextureHandle; 2]; 4]>,
+    inbox: OnceLock<(egui::IconData, TextureHandle)>,
+}
 
 impl Icons {
     pub fn paint(&self, painter: &Painter, app: App, grey: bool, center: Pos2, size: f32, ink: Color32) {
-        let icons = self.0.get_or_init(|| {
+        let icons = self.apps.get_or_init(|| {
             let files: [(&str, &[u8]); 4] = [
                 ("claude", include_bytes!("../../assets/claude.png")),
                 ("codex", include_bytes!("../../assets/codex.png")),
@@ -38,11 +42,29 @@ impl Icons {
             App::Grok => (2, ink), // a white mark
             App::Antigravity => (3, TEXTURE_TINT),
         };
-        let texture = &icons[index][usize::from(grey)];
-        let aspect = texture.aspect_ratio();
-        let bounds = Rect::from_center_size(center, vec2(size * aspect.min(1.0), size / aspect.max(1.0)));
-        painter.image(texture.id(), bounds, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
+        fitted(painter, &icons[index][usize::from(grey)], center, size, tint);
     }
+
+    /// Plannotator's mascot, for the Inbox ring: raised off a sculpted theme's hub, as the usage rings' logos.
+    pub fn inbox(&self, painter: &Painter, center: Pos2, size: f32, palette: Palette) {
+        let (icon, texture) = self.inbox.get_or_init(|| {
+            let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/inbox.png")).expect("the mascot");
+            let image =
+                egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
+            let texture = painter.ctx().load_texture("Inbox", image, egui::TextureOptions::LINEAR);
+            (icon, texture)
+        });
+        match palette.groove() {
+            Some(groove) => themes::raised(painter, "Inbox", icon, center, size, groove),
+            None => fitted(painter, texture, center, size, TEXTURE_TINT),
+        }
+    }
+}
+
+fn fitted(painter: &Painter, texture: &TextureHandle, center: Pos2, size: f32, tint: Color32) {
+    let aspect = texture.aspect_ratio();
+    let bounds = Rect::from_center_size(center, vec2(size * aspect.min(1.0), size / aspect.max(1.0)));
+    painter.image(texture.id(), bounds, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
 }
 
 fn desaturate(pixel: &mut [u8; 4]) {

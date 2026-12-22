@@ -275,8 +275,8 @@ final class InboxMonitor: ObservableObject {
     }
 }
 
-/// The Inbox ring's icon, `Resources/inbox.png` once there is one, and a tray until then. A PNG: a detailed SVG can take
-/// about 80 ms to draw at each new size, too slow while the rail grows.
+/// The Inbox ring's icon: Plannotator's own mascot (`Resources/inbox-LICENSE.txt`), or a tray without the file. A PNG: a
+/// detailed SVG can take about 80 ms to draw at each new size, too slow while the rail grows.
 private let inboxMark = Bundle.pulseResources.url(forResource: "Resources/inbox", withExtension: "png").flatMap(NSImage.init(contentsOf:))
 
 extension InboxBoard.Tone {

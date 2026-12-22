@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes windows/THIRD-PARTY-NOTICES.txt: the licence notices of the crates built into pulse-app.exe and pulse.exe
-for the two Windows targets, and of the fonts egui embeds.
+for the two Windows targets, of the fonts egui embeds, and of Plannotator's mascot.
 
     cd windows && python3 tools/third-party-notices.py [--offline] [--check]
 
@@ -102,7 +102,8 @@ def main():
             entry[1].append(target)
     assert len(crates) > 50 and all(crate in packages for crate in crates), "cargo tree's list could not be read"
 
-    texts = {}  # licence text -> ["crate version (file)", ...]
+    mascot = (WINDOWS / "tools" / "licences" / "plannotator.txt").read_text(encoding="utf-8")
+    texts = {tidy(mascot): ["Plannotator's mascot (LICENSE-MIT)"]}  # licence text -> ["crate version (file)", ...]
     without, rows, fonts, font_features = [], [], [], set()
     for (name, version), (features, targets) in sorted(crates.items()):
         package = packages[(name, version)]
@@ -138,7 +139,7 @@ def main():
         "",
         "Pulse for Windows (pulse-app.exe and pulse.exe) is MIT licensed; see LICENSE at the top of the repository.",
         "The two programs are built from the open-source Rust crates listed here, and pulse-app.exe embeds the",
-        "fonts listed below. Their licences ask that these notices travel with the programs.",
+        "fonts and the picture listed below. Their licences ask that these notices travel with the programs.",
         "",
         "This file is generated: cd windows && python3 tools/third-party-notices.py",
         "It covers every crate the two programs are built from through normal dependencies, as",
@@ -152,6 +153,10 @@ def main():
         "Their licence texts are below, each under the crate's name with its file in fonts/.",
         "The Windows look also reads Segoe UI fonts from the PC's own Fonts folder when it runs; those are not inside",
         "the program.",
+        "",
+        RULE, "PICTURES", RULE,
+        "The Inbox ring's icon is Plannotator's mascot, packages/inbox/assets/favicon/tater-source.png in",
+        "https://github.com/backnotprop/plannotator, licensed Apache-2.0 or MIT and used here under MIT.",
         "",
         RULE, "THE RUST STANDARD LIBRARY", RULE,
         "Both programs contain the Rust standard library, licensed MIT OR Apache-2.0 like most crates above. Its",

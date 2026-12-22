@@ -7,7 +7,7 @@ use crate::palette::{CLEAR, Palette, TEXTURE_TINT, rgba as color, veil};
 use crate::ring::Marks;
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, TextureHandle, Ui, Vec2, pos2, vec2};
 use pulse_core::ProviderId;
-use pulse_core::themes::paint::{self, Canvas, Mask, RingBox};
+use pulse_core::themes::paint::{self, Canvas, Mark, Mask, RingBox};
 use pulse_core::themes::skin::{Groove, SkinShadow};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -301,6 +301,16 @@ pub fn logo(
             let marks = marks.pictures(id, pool, f64::from(size * scale), ink);
             paint::raised(groove, &marks, f64::from(size * scale), f64::from(scale))
         });
+    put(painter, &picture, Rect::from_center_size(center, picture.resolution_vec2() / scale));
+}
+
+/// A picture in its own colours, raised off a slab as a logo is.
+pub fn raised(painter: &Painter, name: &str, icon: &egui::IconData, center: Pos2, size: f32, groove: &Groove) {
+    let scale = painter.ctx().pixels_per_point();
+    let picture = texture(painter.ctx(), (name, address(groove), size.to_bits(), scale.to_bits()), || {
+        let mark = Mark { width: icon.width as usize, height: icon.height as usize, rgba: &icon.rgba, ink: None };
+        paint::raised(groove, &[(mark, 0.0, f64::from(size * scale))], f64::from(size * scale), f64::from(scale))
+    });
     put(painter, &picture, Rect::from_center_size(center, picture.resolution_vec2() / scale));
 }
 

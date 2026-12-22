@@ -149,11 +149,19 @@ pub fn agents_ring(
     }
 }
 
-pub fn inbox_ring(painter: &Painter, center: Pos2, size: f32, board: Option<&InboxBoard>, palette: Palette) {
+pub fn inbox_ring(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    board: Option<&InboxBoard>,
+    icons: &Icons,
+    palette: Palette,
+) {
     let tone = board.and_then(InboxBoard::tone).map(|tone| thread_color(tone, palette));
     band(painter, center, size, tone, palette);
-    let ink = palette.primary.gamma_multiply(if tone.is_some() { 1.0 } else { 0.5 });
-    icons::tray(painter, center, size * 0.34, ink);
+    let mut painter = painter.clone();
+    painter.multiply_opacity(if tone.is_some() { 1.0 } else { 0.5 });
+    icons.inbox(&painter, center, size * 0.5, palette);
 }
 
 // Text

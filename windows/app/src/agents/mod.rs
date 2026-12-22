@@ -402,7 +402,7 @@ impl Feature for Agents {
                 tick: board.zip(tone).map(|(board, color)| Tick { length: board.tick(), color, dot: false }),
                 pulse: pulse(view.inbox_arrived, tone),
                 ..Slot::new(SlotId::Inbox, "Plannotator Inbox", move |painter, center, size, ink| {
-                    draw::inbox_ring(painter, center, size, board, ink.palette);
+                    draw::inbox_ring(painter, center, size, board, &self.icons, ink.palette);
                 })
             });
         }

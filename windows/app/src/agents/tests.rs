@@ -9,6 +9,7 @@ use crate::tests::{click, key};
 use eframe::egui::{self, RawInput, Rect, Shape, accesskit::NodeId, vec2};
 use pulse_core::agents::{App, Kind};
 use pulse_core::signals::Session;
+use pulse_core::themes::ColorScheme;
 use std::cell::Cell;
 
 fn add_secs(time: SystemTime, seconds: f64) -> SystemTime {
@@ -334,6 +335,40 @@ fn what_an_agent_says_stays_plain_and_on_its_line() {
     }
     scene.agents.agents[0].msg = "x".repeat(201);
     assert!(scene.draw(card).has(&("x".repeat(199) + "…")));
+}
+
+#[test]
+fn the_inbox_ring_shows_the_mascot_flat_and_raised_and_half_as_strong_with_nothing_waiting() {
+    let scene = Scene::new("claude-code working");
+    let board = scene.agents.view.inbox.clone();
+    let center = egui::pos2(60.0, 60.0);
+    let sculpted = pulse_core::themes::built_ins()
+        .iter()
+        .find(|t| t.file.look.groove.is_some() && t.file.appearance.fits(ColorScheme::Dark))
+        .unwrap();
+    for theme in ["classic-solid", &sculpted.id] {
+        let palette = Palette::of(crate::themes::wearing(theme), true);
+        assert_eq!(palette.groove().is_some(), theme == sculpted.id);
+        for (board, alpha) in [(board.as_ref(), 255), (None, 128)] {
+            let mut mascots = 0;
+            let mut out = scene.ctx.run_ui(RawInput::default(), |ui| {
+                draw::inbox_ring(ui.painter(), center, 52.0, board, &scene.agents.icons, palette);
+            });
+            out.textures_delta.clear();
+            for shape in painted_shapes(&out) {
+                if let Shape::Mesh(m) = shape
+                    && m.texture_id != Default::default()
+                    && m.calc_bounds().center().distance(center) < 0.01
+                    && m.calc_bounds().height() < 45.0
+                {
+                    let color = m.vertices[0].color;
+                    assert!(color.a().abs_diff(alpha) <= 1, "{theme}: {color:?}");
+                    mascots += 1;
+                }
+            }
+            assert_eq!(mascots, 1, "{theme}: one mascot in the middle");
+        }
+    }
 }
 
 #[test]
