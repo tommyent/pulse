@@ -146,6 +146,31 @@ fn the_ring_shows_who_needs_you_and_only_while_it_is_wanted() {
 }
 
 #[test]
+fn new_waits_do_not_restart_the_pulse_while_the_card_is_open() {
+    let mut scene = Scene::new("claude-code working");
+    scene.agents.card_moved(&SlotId::Agents, true, &mut scene.plugs.host);
+    scene.plugs.host.prefs.set("agents", "simulatedAgents", "claude-code blocked");
+    scene.tick();
+    assert_eq!(scene.agents.view.arrived, None);
+    scene.agents.card_moved(&SlotId::Agents, false, &mut scene.plugs.host);
+    scene.tick();
+    assert_eq!(scene.agents.view.arrived, None);
+    scene.plugs.host.prefs.set("inbox", "showOnRail", true);
+    scene.tick();
+    scene.agents.card_moved(&SlotId::Inbox, true, &mut scene.plugs.host);
+    scene.plugs.host.prefs.set("agents", "simulatedAgents", "claude-code blocked, grok error");
+    scene.tick();
+    assert!(scene.agents.view.arrived.is_some());
+    scene.agents.card_moved(&SlotId::Inbox, false, &mut scene.plugs.host);
+    scene.agents.card_moved(&SlotId::Agents, true, &mut scene.plugs.host);
+    scene.plugs.host.rings = false;
+    scene.tick();
+    scene.plugs.host.rings = true;
+    scene.tick();
+    assert!(scene.agents.view.arrived.is_some(), "the card went away with the ring");
+}
+
+#[test]
 fn a_tick_that_changes_nothing_redraws_nothing() {
     let ctx = egui::Context::default();
     let agents = Agents::new(&Wake::new(&ctx), true, None, Signals::new(), Shared::default());
