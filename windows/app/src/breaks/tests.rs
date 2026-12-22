@@ -1,6 +1,7 @@
 use super::*;
 use crate::{palette::tests::painted_shapes, plug::Plugs, prefs::Prefs};
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
+use pulse_core::battery::sounds::Sound;
 
 struct App {
     ctx: egui::Context,
@@ -128,6 +129,33 @@ fn the_agents_are_read_while_a_break_is_on_screen_and_the_pane_knows_rex() {
 }
 
 #[test]
+fn the_break_screen_comes_with_the_break_and_its_buttons_reach_it() {
+    let mut app = App::new(&[on(), ("simulatedBreak", "long".into())]);
+    let mut breaks = Breaks::new(app.signals.clone(), &Wake::new(&app.ctx), None);
+    app.plugs.host.prefs.set(NAME, "simulatedBreak", "long");
+    let host = &mut app.plugs.host;
+    breaks.tick(host);
+    let displays = [Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0)); 2];
+    let pass = |breaks: &mut Breaks, host: &mut Host| {
+        let show = |ui: &mut Ui| breaks.windows(ui.ctx(), &displays, host);
+        app.ctx.run_ui(RawInput { max_texture_side: Some(8192), ..Default::default() }, show).textures_delta.clear();
+        breaks.screens.count()
+    };
+    assert_eq!(pass(&mut breaks, host), 0, "not during the countdown");
+    breaks.engine.start_now(now());
+    assert_eq!(pass(&mut breaks, host), 2, "one on each display");
+    let ask = |breaks: &mut Breaks, host: &mut Host, action| {
+        breaks.asks.0.send(action).unwrap();
+        breaks.tick(host);
+    };
+    ask(&mut breaks, host, BreakAction::TogglePause);
+    assert!(breaks.engine.screen(now()).unwrap().paused);
+    ask(&mut breaks, host, BreakAction::BackToWork);
+    assert!(breaks.engine.screen(now()).is_none());
+    assert_eq!(pass(&mut breaks, host), 0);
+}
+
+#[test]
 fn the_cross_skips_the_countdown() {
     let mut app = App::new(&[on(), ("simulatedBreak", "micro".into())]);
     app.texts(POPUP);
@@ -187,4 +215,25 @@ fn a_choice_made_in_another_pane_is_picked_up() {
     app.plugs.host.prefs.set(NAME, "microEvery", 600.0);
     app.tick();
     assert!(app.texts(PANE).contains(&"Next: micro in 10 min".into()));
+}
+
+#[test]
+fn the_usage_window_says_when_the_next_break_comes() {
+    assert_eq!(App::new(&[]).plugs.features[0].usage_line(), None);
+    let line = App::new(&[on(), ("longEnabled", false.into())]).plugs.features[0].usage_line();
+    assert_eq!(line.as_deref(), Some("Next: micro in 20 min"));
+}
+
+#[test]
+fn an_imported_sound_can_be_chosen() {
+    const PICKER: Draw = |_, ui, host| {
+        let list = ["gong", "chimes"].map(|name| Sound { name: name.into(), path: format!("{name}.mp3").into() });
+        let mut chosen = host.prefs.get(NAME, "startSound").as_str().unwrap_or("chimes").to_owned();
+        pane::sound_row(ui, "Sound at start", &mut chosen, &list, &mut host.sounds);
+        host.prefs.set(NAME, "startSound", chosen);
+    };
+    let mut app = App::new(&[on()]);
+    app.click(PICKER, "chimes");
+    app.click(PICKER, "gong");
+    assert_eq!(app.saved("startSound").as_str(), Some("gong"));
 }

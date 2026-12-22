@@ -73,8 +73,8 @@ impl From<crate::dock::Dock> for TitleBarAppearance {
                 inactive_text: u32::MAX,
             },
             theme => {
-                let dark = theme == ThemePreference::Dark;
-                let palette = crate::palette::Palette::of(dock.look, dark);
+                let palette = crate::palette::Palette::of(dock.look, theme == ThemePreference::Dark);
+                let dark = !palette.light(); // a mode's theme may be dark in light mode
                 let colorref = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]);
                 Self {
                     theme: if dark { SystemTheme::Dark } else { SystemTheme::Light },
@@ -269,6 +269,10 @@ pub use win::*;
 mod win {
     mod accessibility;
     mod clipboard;
+    mod cover;
+    mod files;
+    pub mod film;
+    mod picture;
     mod player;
     mod signals;
     mod title_bar;
@@ -276,6 +280,9 @@ mod win {
     pub use accessibility::WindowAccessibility;
     pub use accessibility::trace::{start as start_alert_trace, usage_tree as trace_usage_tree};
     pub use clipboard::copy_text;
+    pub use cover::{cover, hold_keyboard, release_keyboard};
+    pub use files::{explore, pick_files, recycle, reveal, save_file, watch_folder};
+    pub use picture::decode_picture;
     pub use player::Player;
     pub use signals::{debug_line, signed_in_at, start_signals};
     use std::{
@@ -473,6 +480,23 @@ mod win {
                 SetWindowSubclass(hwnd, pointer, ID, 0);
             }
         }
+    }
+
+    /// "Transparency effects" and the contrast themes, as they are now.
+    pub fn comfort() -> crate::themes::Comfort {
+        crate::themes::Comfort {
+            transparency: personalization_light("EnableTransparency").unwrap_or(true),
+            contrast: high_contrast(),
+        }
+    }
+
+    /// The desktop picture's file.
+    pub fn desktop_picture() -> Option<String> {
+        let mut path = [0u16; 1024];
+        // SPI_GETDESKWALLPAPER
+        let ok = unsafe { SystemParametersInfoW(0x0073, path.len() as u32, path.as_mut_ptr().cast(), 0) };
+        let end = path.iter().position(|c| *c == 0)?;
+        (ok != 0 && end > 0).then(|| String::from_utf16_lossy(&path[..end]))
     }
 
     pub fn watch_theme_changes(hwnd: Hwnd, ctx: &eframe::egui::Context) {
@@ -856,3 +880,8 @@ mod win {
         }
     }
 }
+
+#[cfg(not(windows))]
+mod elsewhere;
+#[cfg(not(windows))]
+pub use elsewhere::*;

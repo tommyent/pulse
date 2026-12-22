@@ -19,6 +19,7 @@ pub mod signals;
 pub mod snapshot;
 pub mod storage;
 pub mod stub;
+pub mod themes;
 pub mod time;
 pub mod updates;
 pub mod usage_command;

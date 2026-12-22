@@ -2323,6 +2323,7 @@ dependencies = [
  "eframe",
  "pulse-core",
  "tray-icon",
+ "vello_cpu",
  "webview2-com",
  "wgpu",
  "windows",

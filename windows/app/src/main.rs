@@ -23,6 +23,7 @@ mod preview;
 mod rail;
 mod relaunch;
 mod ring;
+mod scenes;
 mod settings;
 #[allow(dead_code)]
 mod shortcut;
@@ -32,6 +33,7 @@ mod sound;
 mod system_font;
 #[cfg(any(windows, test))]
 mod theme;
+mod themes;
 mod updates;
 mod usage;
 
@@ -794,6 +796,18 @@ impl eframe::App for Pulse {
                 self.dispatch.send(Action::Settings(Some(pane)));
             }
             plugs.sync_shortcuts(platform::register_shortcut);
+            let look = plugs.host.look.take();
+            drop(plugs);
+            if let Some(look) = look {
+                // Nobody chose here, so the rail's settings aren't saved.
+                let mut rail = self.rail.lock().unwrap();
+                rail.dock.look = look;
+                ctx.set_theme(rail.dock.effective_theme());
+                drop(rail);
+                Palette::install(ctx, look);
+                self.repaint_children = true;
+                wake_root(ctx);
+            }
         }
         #[cfg(windows)]
         platform::sync_title_bar(ctx, USAGE_TITLE, self.rail.lock().unwrap().dock);

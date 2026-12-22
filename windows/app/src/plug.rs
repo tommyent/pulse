@@ -33,9 +33,9 @@ pub fn features(wake: &Wake, service: &Arc<dyn UsageService>) -> Vec<Box<dyn Fea
     vec![
         Box::new(crate::agents::Agents::from_system(wake, signals.clone(), agents.clone())),
         Box::new(crate::battery::Battery::new(wake)),
-        Box::new(crate::breaks::Breaks::new(signals.clone(), wake, folder).with_agents(agents)),
+        Box::new(crate::breaks::Breaks::new(signals.clone(), wake, folder.clone()).with_agents(agents)),
         Box::new(crate::pet::CodexPet::new(signals, wake)),
-        // themes
+        Box::new(crate::themes::Themes::new(wake, folder, if live { Dock::load().look } else { Default::default() })),
         Box::new(crate::connect::Connect::new(service)),
         Box::new(crate::updates::Updates::new(wake)),
     ]
@@ -366,6 +366,8 @@ pub struct Host {
     pub rings: bool,
     /// The accounts switched on, in their order, for a card that offers `open_card` on one of their rings.
     pub accounts: Vec<ProviderId>,
+    /// The look to change to, set in `tick` with `changed()`: a theme's file was edited, or its wallpaper is ready.
+    pub look: Option<crate::dock::Look>,
     wake: Wake,
     pub(crate) card: Option<CardAsk>,
     pub(crate) pane: Option<Pane>,
@@ -420,6 +422,7 @@ impl Plugs {
                 palette: Palette::of(Default::default(), true),
                 rings: true,
                 accounts: Vec::new(),
+                look: None,
                 wake,
                 card: None,
                 pane: None,

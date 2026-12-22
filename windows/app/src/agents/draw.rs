@@ -2,7 +2,7 @@
 //! Everything an agent or a thread says is drawn as plain text, cut to its line.
 
 use super::icons::{self, Icons};
-use crate::palette::{BADGE, CLEAR, DISC, DISC_INK, DISC_RIM, Palette, TEXTURE_TINT};
+use crate::palette::{BADGE, CLEAR, DISC, DISC_RIM, Palette, TEXTURE_TINT};
 use crate::ring;
 use eframe::egui::{
     self, Align, Color32, FontId, Galley, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind,
@@ -84,6 +84,15 @@ fn band(painter: &Painter, center: Pos2, size: f32, tone: Option<Color32>, palet
     ring::gauge(painter, center, size, percent, tone.unwrap_or(palette.track), palette);
 }
 
+/// A sculpted theme's disc stands on the slab: its own colour, or `fill`. Otherwise false, and nothing is drawn.
+fn raised(painter: &Painter, center: Pos2, diameter: f32, fill: Option<Color32>, palette: Palette) -> bool {
+    let groove = palette.groove();
+    if let Some(groove) = groove {
+        crate::themes::bubble(painter, center, diameter, fill, groove);
+    }
+    groove.is_some()
+}
+
 /// Each agent sits on its own disc, a lone one too: a plain icon would pass for its app's usage ring. The first, who
 /// needs you most, is in front. With no agent at all a dimmed glyph keeps the ring's place.
 pub fn agents_ring(
@@ -95,7 +104,9 @@ pub fn agents_ring(
     icons: &Icons,
     palette: Palette,
 ) {
-    band(painter, center, size, agents_tone(board, palette), palette);
+    let tone = agents_tone(board, palette);
+    let percent = if tone.is_some() { 100.0 } else { 0.0 };
+    ring::open_gauge(painter, center, size, percent, tone.unwrap_or(palette.track), palette);
     let shown = board.bubbles();
     let count = shown.apps.len() + usize::from(shown.more > 0);
     if count == 0 {
@@ -105,8 +116,10 @@ pub fn agents_ring(
     let d = size * diameter;
     for (i, &(x, y)) in places.iter().enumerate().take(count).rev() {
         let center = center + vec2(x, y) * size;
-        painter.circle_filled(center, d / 2.0 + 1.0, palette.surface);
-        painter.circle(center, d / 2.0 - 0.3, DISC, Stroke::new(0.6, DISC_RIM));
+        if !raised(painter, center, d, None, palette) {
+            painter.circle_filled(center, d / 2.0 + 1.0, palette.surface);
+            painter.circle(center, d / 2.0 - 0.3, DISC, Stroke::new(0.6, DISC_RIM));
+        }
         if let Some(app) = shown.apps.get(i) {
             let idle = i >= shown.colour;
             let mut painter = painter.clone();
@@ -116,14 +129,16 @@ pub fn agents_ring(
             // at the resting size there's room for the sign only
             let text = if size >= 40.0 { format!("+{}", shown.more) } else { "+".to_owned() };
             let font = FontId::proportional((size * 0.15).max(7.0));
-            painter.text(center, egui::Align2::CENTER_CENTER, text, font, DISC_INK);
+            painter.text(center, egui::Align2::CENTER_CENTER, text, font, palette.on_bubble());
         }
     }
     let badge = (size * 0.28).max(11.0);
     let corner = (size - badge) / 2.0;
     let mark = |offset: Vec2, paint: fn(&Painter, Pos2, f32, Color32)| {
-        painter.circle_filled(center + offset, badge / 2.0 + 1.0, palette.surface);
-        painter.circle_filled(center + offset, badge / 2.0, BADGE);
+        if !raised(painter, center + offset, badge, Some(BADGE), palette) {
+            painter.circle_filled(center + offset, badge / 2.0 + 1.0, palette.surface);
+            painter.circle_filled(center + offset, badge / 2.0, BADGE);
+        }
         paint(painter, center + offset, badge * 0.56, TEXTURE_TINT);
     };
     if board.just_finished() {

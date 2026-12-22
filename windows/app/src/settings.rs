@@ -13,7 +13,7 @@ use std::time::SystemTime;
 const SIDEBAR: f32 = 190.0;
 const SIZE: egui::Vec2 = vec2(SIDEBAR + 460.0, 600.0);
 /// The sidebar's list, Launch at login and the version still fit.
-const MINIMUM: egui::Vec2 = vec2(SIZE.x, 376.0);
+pub const MINIMUM: egui::Vec2 = vec2(SIZE.x, 376.0);
 /// The shell's own. The rest show once a feature draws them.
 const OWN_PANES: [Pane; 4] = [Pane::Appearance, Pane::Accounts, Pane::Rings, Pane::Agents];
 const PEEK: &str = "Peek when the pointer rests on the minimized rings";
@@ -146,7 +146,7 @@ fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked:
     ui.painter().circle_filled(
         pos2(x, track.center().y),
         if response.hovered() { 7.0 } else { 6.0 },
-        if *value || look == Look::Classic { knob } else { ink },
+        if *value || palette.gloss { knob } else { ink },
     );
     if response.has_focus() {
         ui.painter().rect_stroke(track.expand(3.0), 12, Stroke::new(2.0, palette.primary), egui::StrokeKind::Outside);

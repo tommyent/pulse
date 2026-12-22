@@ -1,5 +1,6 @@
 use crate::dock::Edge;
 use crate::palette::{self, CLEAR, Palette, TEXTURE_TINT};
+use crate::themes;
 use eframe::egui::{self, Pos2, Rect, Ui, vec2};
 use egui::epaint::{PathStroke, RectShape, RoundedRect, tessellator::path};
 
@@ -67,6 +68,22 @@ pub fn bubble_outline(body: Rect, radius: f32, tail: Option<(Edge, Pos2)>) -> (V
 
 // The rail already paints its base below the rings. The other surfaces paint this finish below their controls.
 pub fn finish(ui: &Ui, rect: Rect, radius: f32, gloss: &egui::TextureHandle, rim: bool, tail: Option<(Edge, Pos2)>) {
+    finish_in(Palette::worn(ui), ui, rect, radius, gloss, rim, tail);
+}
+
+/// `finish` in a look that needn't be the one in use.
+pub fn finish_in(
+    palette: Palette,
+    ui: &Ui,
+    rect: Rect,
+    radius: f32,
+    gloss: &egui::TextureHandle,
+    rim: bool,
+    tail: Option<(Edge, Pos2)>,
+) {
+    if let Some(dress) = palette.dress {
+        return themes::finish(ui, rect, radius, gloss, rim, tail, dress);
+    }
     let palette = Palette::of(crate::dock::Look::Classic, true);
     let body = tail.map_or(rect, |(edge, _)| rect - tail_margin(edge));
     let uv = |p: Pos2| ((p - rect.min) / rect.size()).to_pos2();
@@ -85,19 +102,26 @@ pub fn finish(ui: &Ui, rect: Rect, radius: f32, gloss: &egui::TextureHandle, rim
         mesh.add_triangle(0, 1, 2);
         ui.painter().add(mesh);
     }
-    let rim = PathStroke::new_uv(1.0, move |_, p| {
+    ui.painter().add(egui::Shape::closed_line(outline, lit_rim(rect).inside()));
+}
+
+/// The rim's colour, lit from the top left of `rect`.
+pub fn lit_rim(rect: Rect) -> PathStroke {
+    PathStroke::new_uv(1.0, move |_, p| {
         let diagonal = rect.size();
         let t = ((p - rect.min).dot(diagonal) / diagonal.length_sq()).clamp(0.0, 1.0);
         palette::gloss_rim(t)
     })
-    .inside();
-    ui.painter().add(egui::Shape::closed_line(outline, rim));
 }
 
 pub fn panel(ui: &mut Ui, radius: f32, gloss: &egui::TextureHandle, rim: bool, tail: Option<(Edge, Pos2)>) {
     let rect = ui.max_rect();
     let body = tail.map_or(rect, |(edge, _)| rect - tail_margin(edge));
-    ui.painter().rect_filled(body, radius, ui.visuals().panel_fill);
+    if let Some(dress) = Palette::worn(ui).dress {
+        themes::surface(ui, rect, radius, tail, dress);
+    } else {
+        ui.painter().rect_filled(body, radius, ui.visuals().panel_fill);
+    }
     finish(ui, rect, radius, gloss, rim, tail);
     ui.visuals_mut().panel_fill = CLEAR;
 }

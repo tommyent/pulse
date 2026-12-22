@@ -27,6 +27,10 @@ enum SettingsStateChecks {
             print("Version checks passed: Settings line, About, and version copied for a bug report")
             return
         }
+        if CommandLine.arguments.contains(where: { $0.hasPrefix("--theme-files") }) {
+            ThemeChecks.checkSharedFiles(record: CommandLine.arguments.contains("--theme-files-record"))
+            return
+        }
         if CommandLine.arguments.contains("--break-only") {
             checkBreakPet()
             checkBreakOverlayEscape()

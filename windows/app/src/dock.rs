@@ -35,11 +35,13 @@ impl Edge {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Look {
     #[default]
     Windows,
     Classic,
+    /// A look for each mode, as Settings › Appearance has it. It's saved there; this file keeps the Windows look for it.
+    Themes(&'static crate::themes::Worn),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

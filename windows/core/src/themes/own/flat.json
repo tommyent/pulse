@@ -1,0 +1,22 @@
+{
+  "accents" : {
+    "antigravity" : "p3:0.46,0.16,0.98",
+    "antigravity2" : "p3:0.20,0.80,0.95",
+    "claude" : "p3:1,0.40,0.16",
+    "codex" : "p3:0.08,0.32,1",
+    "grok" : "p3:1,0.72,0.10"
+  },
+  "appearance" : "any",
+  "border" : "#3C3C3C",
+  "description" : "One flat dark gray surface with white headings, after Pulse on Windows.",
+  "format" : 1,
+  "gloss" : false,
+  "ink" : {
+    "primary" : "#FFFFFF",
+    "secondary" : "#CCCCCC"
+  },
+  "name" : "Flat",
+  "stale" : 0.5,
+  "surface" : "#202020",
+  "track" : "#454545"
+}

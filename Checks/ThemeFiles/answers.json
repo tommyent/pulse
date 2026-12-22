@@ -1,0 +1,1383 @@
+{
+  "a bar colour at 2.74:1" : {
+    "scheme" : "dark",
+    "written" : "738f57d7899bb461"
+  },
+  "a bar colour at 2.76:1" : {
+    "scheme" : "dark",
+    "written" : "16cbea5ac17b7cbb"
+  },
+  "a flat light theme with liquid off" : {
+    "refused" : "- appearance: a flat theme (no groove) is dark only; give it a dark surface, or groove"
+  },
+  "a flat light theme with the retired glass keys" : {
+    "scheme" : "light",
+    "written" : "cdcf209c1c48de72"
+  },
+  "a hub mark at 2.90:1" : {
+    "scheme" : "dark",
+    "written" : "6ec0a7bf34d3a140"
+  },
+  "a list hides the keys in it" : {
+    "refused" : "- extra: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "a mark across the hub's gradient" : {
+    "scheme" : "dark",
+    "written" : "cbf328c2d14e2f9a"
+  },
+  "a newer format with keys of its own" : {
+    "refused" : "- format 2: this theme was made for a newer Pulse, which writes format 2; this Pulse reads format 1. Update Pulse to use it."
+  },
+  "a very long key" : {
+    "refused" : "- kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk…"
+  },
+  "an unknown key and a missing one" : {
+    "refused" : "- zeta: not a key Pulse knows (a typo, or a newer Pulse's)\n- groove.floor: missing"
+  },
+  "an unknown object is named with its own keys" : {
+    "refused" : "- extra: not a key Pulse knows (a typo, or a newer Pulse's)\n- extra.one: not a key Pulse knows (a typo, or a newer Pulse's)\n- extra.two: not a key Pulse knows (a typo, or a newer Pulse's)\n- extra.two.three: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "as is: classic-glass" : {
+    "scheme" : "dark",
+    "written" : "2d9a39a052af1232"
+  },
+  "as is: classic-solid" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "as is: flat" : {
+    "scheme" : "dark",
+    "written" : "5c6cf8174c8cb91d"
+  },
+  "as is: groove" : {
+    "scheme" : "dark",
+    "written" : "9be646c43683c6db"
+  },
+  "as is: groove-black" : {
+    "scheme" : "light",
+    "written" : "c416f9b86091008e"
+  },
+  "as is: groove-white" : {
+    "scheme" : "light",
+    "written" : "14c85d973d4d1420"
+  },
+  "as is: paper" : {
+    "scheme" : "light",
+    "written" : "25adae858a80b79f"
+  },
+  "brackets and quotes in the metadata" : {
+    "scheme" : "dark",
+    "written" : "7079ba061068a502"
+  },
+  "classic-solid: accents.codex = \"#202060\"" : {
+    "scheme" : "dark",
+    "written" : "51f8dafa73454464"
+  },
+  "classic-solid: accents.codex = \"srgb:0.336,0.336,0.336\"" : {
+    "scheme" : "dark",
+    "written" : "ef46d142f2d48e3"
+  },
+  "classic-solid: accents.codex = \"srgb:0.337,0.337,0.337\"" : {
+    "scheme" : "dark",
+    "written" : "3d59d3dbdb119754"
+  },
+  "classic-solid: appearance = \"light\"" : {
+    "refused" : "- appearance: a flat theme (no groove) is dark only; give it a dark surface, or groove"
+  },
+  "classic-solid: backdrop = \"desktop\"" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: border = \"red\"" : {
+    "refused" : "- border: \"red\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: border = 4" : {
+    "refused" : "- border: should be a string"
+  },
+  "classic-solid: border = null" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: glass = \"yes\"" : {
+    "refused" : "- glass: should be Bool"
+  },
+  "classic-solid: glass = 1" : {
+    "refused" : "- glass: should be Bool"
+  },
+  "classic-solid: glass = false" : {
+    "scheme" : "dark",
+    "written" : "af4c794a3b65500b"
+  },
+  "classic-solid: glass = null" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: gloss = 0" : {
+    "refused" : "- gloss: should be Bool"
+  },
+  "classic-solid: gloss = true" : {
+    "scheme" : "dark",
+    "written" : "dd1decd6367b06a8"
+  },
+  "classic-solid: halo = [[0, 0, 3, \"#000000\", 0.6]]" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: halo = {\"a\": 1}" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: ink.secondary = \"srgb:0.459,0.459,0.459\"" : {
+    "scheme" : "dark",
+    "written" : "38bb4fe61be722b9"
+  },
+  "classic-solid: liqiud = true" : {
+    "refused" : "- liqiud: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "classic-solid: liquid = \"x\"" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: liquid = false" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: liquid = true" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: liquidMaterial = \"ultraThin\"" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "classic-solid: no stale" : {
+    "refused" : "- stale: missing"
+  },
+  "classic-solid: stale = 0" : {
+    "scheme" : "dark",
+    "written" : "339f6ba2dca36649"
+  },
+  "classic-solid: stale = 1" : {
+    "scheme" : "dark",
+    "written" : "b2491a0c3fc2aca4"
+  },
+  "classic-solid: stale = 1.0001" : {
+    "refused" : "- stale: 1.0001 is outside 0 to 1"
+  },
+  "classic-solid: surface = \"#F4F4F4\"" : {
+    "refused" : "- appearance: a flat theme (no groove) is dark only; give it a dark surface, or groove"
+  },
+  "classic-solid: track = \" 0.1 , 0.2 , 0.3 \"" : {
+    "scheme" : "dark",
+    "written" : "7dcfda7ab24db5b7"
+  },
+  "classic-solid: track = \"-0,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "52f2a2a40921c04c"
+  },
+  "classic-solid: track = \"-0.1,0,0\"" : {
+    "refused" : "- track: \"-0.1,0,0\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \".5,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "475059f9aa81a290"
+  },
+  "classic-solid: track = \"\"" : {
+    "refused" : "- track: \"\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"#\\uff11\\uff12\\uff13\\uff14\\uff15\\uff16\"" : {
+    "refused" : "- track: \"#１２３４５６\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"#12 456\"" : {
+    "refused" : "- track: \"#12 456\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"#ffffff\"" : {
+    "scheme" : "dark",
+    "written" : "c46cb955206dcf98"
+  },
+  "classic-solid: track = \"#FFFFFF80\"" : {
+    "scheme" : "dark",
+    "written" : "bdc1234982fa3218"
+  },
+  "classic-solid: track = \"#FFFFFFF\"" : {
+    "refused" : "- track: \"#FFFFFFF\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"+0.5,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "eb39fde811e12f63"
+  },
+  "classic-solid: track = \"0.1,\\n0.2,0.3\"" : {
+    "refused" : "- track: \"0.1,\n0.2,0.3\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"0.1,0.2,\"" : {
+    "refused" : "- track: \"0.1,0.2,\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"0.1,0.2,0.3,0.4,0.5\"" : {
+    "refused" : "- track: \"0.1,0.2,0.3,0.4,0.5\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"0.1,0.2,0.3,0.4\"" : {
+    "scheme" : "dark",
+    "written" : "32ef6b9857c8c495"
+  },
+  "classic-solid: track = \"0.1,0.2,0.3\"" : {
+    "scheme" : "dark",
+    "written" : "39b3a3cee7821623"
+  },
+  "classic-solid: track = \"0.1,0.2\"" : {
+    "refused" : "- track: \"0.1,0.2\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"0.1,0.2\\u00a0,0.3\"" : {
+    "scheme" : "dark",
+    "written" : "4dba697f2aac01e5"
+  },
+  "classic-solid: track = \"0x.8,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "858386194e3da5ef"
+  },
+  "classic-solid: track = \"0x1,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "aeaffda39698279a"
+  },
+  "classic-solid: track = \"0x1.8p-1,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "5cc55b93ae7ea830"
+  },
+  "classic-solid: track = \"0x1p-1,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "6407d43ad41f2dfa"
+  },
+  "classic-solid: track = \"1_0,0,0\"" : {
+    "refused" : "- track: \"1_0,0,0\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"1.,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "3ff4ff26b8c06426"
+  },
+  "classic-solid: track = \"1.1,0,0\"" : {
+    "refused" : "- track: \"1.1,0,0\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"1e-3,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "4a0277b42a85c3"
+  },
+  "classic-solid: track = \"1E-3,0,0\"" : {
+    "scheme" : "dark",
+    "written" : "78b6a352519827a3"
+  },
+  "classic-solid: track = \"FFFFFF\"" : {
+    "refused" : "- track: \"FFFFFF\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"inf,0,0\"" : {
+    "refused" : "- track: \"inf,0,0\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"nan,0,0\"" : {
+    "refused" : "- track: \"nan,0,0\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"p3:\"" : {
+    "refused" : "- track: \"p3:\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"p3:#FF6629\"" : {
+    "scheme" : "dark",
+    "written" : "29f3b15d65f24122"
+  },
+  "classic-solid: track = \"P3:1,1,1\"" : {
+    "refused" : "- track: \"P3:1,1,1\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"red\"" : {
+    "refused" : "- track: \"red\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"rgb(1,2,3)\"" : {
+    "refused" : "- track: \"rgb(1,2,3)\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: track = \"srgb:#FF6629\"" : {
+    "scheme" : "dark",
+    "written" : "6e1fb4c665635143"
+  },
+  "classic-solid: track = \"srgb:p3:#FF6629\"" : {
+    "refused" : "- track: \"srgb:p3:#FF6629\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "classic-solid: wash = \"#8FA0FF29\"" : {
+    "scheme" : "dark",
+    "written" : "e92d6c20a06bfc4a"
+  },
+  "escapes in the metadata" : {
+    "scheme" : "dark",
+    "written" : "4cc86754f5c59d1f"
+  },
+  "grey text across a black-to-white slab" : {
+    "scheme" : "dark",
+    "written" : "f55a229c268aeb"
+  },
+  "groove-black: groove.porthole.inner.0 = [1, 1, 1, \"x\", 1]" : {
+    "refused" : "- groove.porthole.inner[0]: \"x\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"accent\")"
+  },
+  "groove-black: groove.porthole.inner.1 = [11, 0, 11, \"#FFFFFF\", 0.5]" : {
+    "refused" : "- groove.porthole.inner[1] x: 11 is outside -10 to 10\n- groove.porthole.inner[1] blur: 11 is outside 0 to 10"
+  },
+  "groove-black: groove.porthole.lip = [1, 1, 1, \"x\", 1]" : {
+    "refused" : "- groove.porthole.lip: \"x\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"accent\")"
+  },
+  "groove-black: groove.porthole.lip = [3, -3, 3, \"#FFFFFF\", 2]" : {
+    "refused" : "- groove.porthole.lip x: 3 is outside -2 to 2\n- groove.porthole.lip y: -3 is outside -2 to 2\n- groove.porthole.lip blur: 3 is outside 0 to 2\n- groove.porthole.lip opacity: 2 is outside 0 to 1"
+  },
+  "groove-black: groove.porthole.radius = \"x\"" : {
+    "refused" : "- groove.porthole.radius: should be a number"
+  },
+  "groove-black: groove.porthole.radius = 40" : {
+    "refused" : "- groove.porthole.radius: smaller than the outer channel (54.5)"
+  },
+  "groove-black: groove.porthole.radius = 59" : {
+    "refused" : "- groove.porthole.radius: 59 is outside 1 to 58"
+  },
+  "groove-black: no groove.porthole" : {
+    "scheme" : "light",
+    "written" : "60b4e7b310004975"
+  },
+  "groove-black: no groove.porthole.inner" : {
+    "refused" : "- groove.porthole.inner: missing"
+  },
+  "groove-black: no groove.porthole.lip" : {
+    "refused" : "- groove.porthole.lip: missing"
+  },
+  "groove-white: accents.grok = \"#DBB572\"" : {
+    "scheme" : "light",
+    "written" : "839d2c9409da5fac"
+  },
+  "groove-white: ink.alert = \"#BF2318\"" : {
+    "scheme" : "light",
+    "written" : "2c42c22cb92ca633"
+  },
+  "groove-white: ink.alert = \"#FF6B61\"" : {
+    "scheme" : "light",
+    "written" : "65ec89f0bd3723ea"
+  },
+  "groove-white: no groove" : {
+    "refused" : "- appearance: a flat theme (no groove) is dark only; give it a dark surface, or groove"
+  },
+  "groove-white: no groove.bubble" : {
+    "scheme" : "light",
+    "written" : "fa2a51a027116448"
+  },
+  "groove-white: no groove.bubbleInk" : {
+    "scheme" : "light",
+    "written" : "965f9ab71dd3276f"
+  },
+  "groove-white: no ink.primary" : {
+    "scheme" : "light",
+    "written" : "2816c5ce1cdf11ca"
+  },
+  "groove: accents = \"x\"" : {
+    "refused" : "- accents: should be Dictionary<String, Any>"
+  },
+  "groove: accents = []" : {
+    "refused" : "- accents: should be Dictionary<String, Any>"
+  },
+  "groove: accents = null" : {
+    "refused" : "- accents: missing"
+  },
+  "groove: accents.battery = {}" : {
+    "refused" : "- accents.battery: should be a string"
+  },
+  "groove: accents.battery = 7" : {
+    "refused" : "- accents.battery: should be a string"
+  },
+  "groove: accents.battery = null" : {
+    "scheme" : "dark",
+    "written" : "dbbdde9a13dd8d7f"
+  },
+  "groove: accents.claude = []" : {
+    "refused" : "- accents.claude: should be a string"
+  },
+  "groove: accents.claude = 5" : {
+    "refused" : "- accents.claude: should be a string"
+  },
+  "groove: accents.claude = null" : {
+    "refused" : "- accents.claude: missing"
+  },
+  "groove: accents.codex = \"#2A3A66\"" : {
+    "scheme" : "dark",
+    "written" : "d7489de82efd8b08"
+  },
+  "groove: accents.codex = \"#4E6FC\"" : {
+    "refused" : "- accents.codex: \"#4E6FC\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "groove: appearance = \"both\"" : {
+    "refused" : "- appearance: Cannot initialize ThemeSlot from invalid String value both"
+  },
+  "groove: appearance = 5" : {
+    "refused" : "- appearance: should be a string"
+  },
+  "groove: appearance = null" : {
+    "refused" : "- appearance: missing"
+  },
+  "groove: author = \"\"" : {
+    "refused" : "- author: 1 to 80 characters"
+  },
+  "groove: author = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…" : {
+    "refused" : "- author: 1 to 80 characters"
+  },
+  "groove: author = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… (2)" : {
+    "scheme" : "dark",
+    "written" : "862b44de2f6f1e4e"
+  },
+  "groove: author = \"line\\nbreak\"" : {
+    "refused" : "- author: no control characters"
+  },
+  "groove: author = 5" : {
+    "refused" : "- author: should be a string"
+  },
+  "groove: author = null" : {
+    "scheme" : "dark",
+    "written" : "9be646c43683c6db"
+  },
+  "groove: border = \"#3C3C3C\"" : {
+    "refused" : "- border: for a flat theme only; a theme with groove draws its own slab"
+  },
+  "groove: description = \"a\\r\\nb\"" : {
+    "refused" : "- description: no control characters (line breaks are fine)"
+  },
+  "groove: description = \"a\\tb\"" : {
+    "refused" : "- description: no control characters (line breaks are fine)"
+  },
+  "groove: description = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…" : {
+    "refused" : "- description: 1 to 300 characters"
+  },
+  "groove: description = \"Two lines,\\nas a description may have.\"" : {
+    "scheme" : "dark",
+    "written" : "e215ef4233f8ea78"
+  },
+  "groove: extends = \"x\"" : {
+    "refused" : "- extends: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "groove: format = -3" : {
+    "refused" : "- format: -3 isn't a format; this Pulse reads format 1"
+  },
+  "groove: format = \"1\"" : {
+    "refused" : "- format: should be a whole number, 1"
+  },
+  "groove: format = 0" : {
+    "refused" : "- format: 0 isn't a format; this Pulse reads format 1"
+  },
+  "groove: format = 1.5" : {
+    "refused" : "- format: should be a whole number, 1"
+  },
+  "groove: format = 1e+30" : {
+    "refused" : "- format 9223372036854775807: this theme was made for a newer Pulse, which writes format 9223372036854775807; this Pulse reads format 1. Update Pulse to use it."
+  },
+  "groove: format = 2" : {
+    "refused" : "- format 2: this theme was made for a newer Pulse, which writes format 2; this Pulse reads format 1. Update Pulse to use it."
+  },
+  "groove: format = null" : {
+    "refused" : "- format: should be a whole number, 1"
+  },
+  "groove: format = true" : {
+    "refused" : "- format: should be a whole number, 1"
+  },
+  "groove: glass = true" : {
+    "refused" : "- glass: for a flat theme only; a theme with groove draws its own slab"
+  },
+  "groove: gloss = false" : {
+    "refused" : "- gloss: for a flat theme only; a theme with groove draws its own slab"
+  },
+  "groove: groove = \"x\"" : {
+    "refused" : "- groove: should be Dictionary<String, Any>"
+  },
+  "groove: groove = []" : {
+    "refused" : "- groove: should be Dictionary<String, Any>"
+  },
+  "groove: groove = {}" : {
+    "refused" : "- groove.slab: missing"
+  },
+  "groove: groove = null" : {
+    "scheme" : "dark",
+    "written" : "97304908660d8ec9"
+  },
+  "groove: groove.barFill = 0.12345" : {
+    "refused" : "- groove.barFill: 0.12345 is outside 1 to 20"
+  },
+  "groove: groove.barFill = 12" : {
+    "refused" : "- groove.barFill: wider than groove.barSlot"
+  },
+  "groove: groove.barLip = [4, 1, 0.8, \"#FFFFFF\", 0.1]" : {
+    "refused" : "- groove.barLip x: 4 is outside -3 to 3"
+  },
+  "groove: groove.barPress.0 = [5, 2.4, 2.6, \"#000000\", 1]" : {
+    "refused" : "- groove.barPress[0] x: 5 is outside -4 to 4"
+  },
+  "groove: groove.barRadius = 6" : {
+    "refused" : "- groove.barRadius: more than half of groove.barSlot"
+  },
+  "groove: groove.barSlot = -0.0004" : {
+    "refused" : "- groove.barSlot: -0.0004 is outside 2 to 20\n- groove.barFill: wider than groove.barSlot\n- groove.barRadius: more than half of groove.barSlot"
+  },
+  "groove: groove.barSlot = -10" : {
+    "refused" : "- groove.barSlot: -10 is outside 2 to 20\n- groove.barFill: wider than groove.barSlot\n- groove.barRadius: more than half of groove.barSlot"
+  },
+  "groove: groove.barSlot = 1e-07" : {
+    "refused" : "- groove.barSlot: 0 is outside 2 to 20\n- groove.barFill: wider than groove.barSlot\n- groove.barRadius: more than half of groove.barSlot"
+  },
+  "groove: groove.barSlot = 1e+21" : {
+    "refused" : "- groove.barSlot: 1,000,000,000,000,000,000,000 is outside 2 to 20"
+  },
+  "groove: groove.barSlot = 20.0005" : {
+    "refused" : "- groove.barSlot: 20.0005 is outside 2 to 20"
+  },
+  "groove: groove.barSlot = 20.0015" : {
+    "refused" : "- groove.barSlot: 20.0015 is outside 2 to 20"
+  },
+  "groove: groove.barSlot = 20.00049" : {
+    "refused" : "- groove.barSlot: 20.00049 is outside 2 to 20"
+  },
+  "groove: groove.barSlot = 1234567.891" : {
+    "refused" : "- groove.barSlot: 1,234,567.891 is outside 2 to 20"
+  },
+  "groove: groove.bubble = \"#FFFFFF\"" : {
+    "scheme" : "dark",
+    "written" : "cf5f4babd01ba362"
+  },
+  "groove: groove.bubble = null" : {
+    "scheme" : "dark",
+    "written" : "9be646c43683c6db"
+  },
+  "groove: groove.bubbleDrop = [5, 1.4, 1, \"#000000\", 0.8]" : {
+    "refused" : "- groove.bubbleDrop x: 5 is outside -4 to 4"
+  },
+  "groove: groove.bubbleInk = \"#FFFFFF\"" : {
+    "scheme" : "dark",
+    "written" : "1ca9b12eb9b73914"
+  },
+  "groove: groove.discInk = \"#FFF\"" : {
+    "refused" : "- groove.discInk: \"#FFF\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "groove: groove.discWell = \"x\"" : {
+    "refused" : "- groove.discWell: \"x\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "groove: groove.dome.0 = [1.2, 1.2, 25, \"#FFFFFF\", 0.2]" : {
+    "refused" : "- groove.dome[0] blur: 25 is outside 0 to 24"
+  },
+  "groove: groove.drop = [[1, 1, 1, \"#000000\", 1], [1, 1, 1, \"#000000\", 1], [1, 1, …" : {
+    "refused" : "- groove.drop: at most 2 shadows"
+  },
+  "groove: groove.drop.0 = [12, 16, 18, \"#000000\", 0.5]" : {
+    "refused" : "- groove.drop[0]: reaches 34 pt; the panel leaves 12"
+  },
+  "groove: groove.drop.1 = [-2, -13, 0, \"#000000\", 0.45]" : {
+    "refused" : "- groove.drop[1]: reaches 13 pt; the panel leaves 12"
+  },
+  "groove: groove.face = \"#DEDEDE\"" : {
+    "scheme" : "dark",
+    "written" : "3b2321a2c56b03ac"
+  },
+  "groove: groove.faceTop = \"#F5F5F7\"" : {
+    "scheme" : "dark",
+    "written" : "9ec66b5d6ad72197"
+  },
+  "groove: groove.fillDrop = [1.2, 1.2, 4, \"#000000\", 0.85]" : {
+    "refused" : "- groove.fillDrop blur: 4 is outside 0 to 3"
+  },
+  "groove: groove.fillInner.0 = [1, 1, 5, \"#FFFFFF\", 0.3]" : {
+    "refused" : "- groove.fillInner[0] blur: 5 is outside 0 to 4"
+  },
+  "groove: groove.floor = \"#+12345\"" : {
+    "refused" : "- groove.floor: \"#+12345\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"r,g,b\" from 0 to 1)"
+  },
+  "groove: groove.glyph.1 = [9, 1.5, 1, \"#000000\", 0.9]" : {
+    "refused" : "- groove.glyph[1] x: 9 is outside -8 to 8"
+  },
+  "groove: groove.grain = \"x\"" : {
+    "refused" : "- groove.grain: should be a number"
+  },
+  "groove: groove.grain = 2" : {
+    "refused" : "- groove.grain: 2 is outside 0 to 1"
+  },
+  "groove: groove.hubDouble = 25.0001" : {
+    "refused" : "- groove.hubDouble: 25.0001 covers the inner channel (from 25)"
+  },
+  "groove: groove.hubDouble = 28" : {
+    "refused" : "- groove.hubDouble: 28 covers the inner channel (from 25)"
+  },
+  "groove: groove.hubSingle = 45" : {
+    "refused" : "- groove.hubSingle: 45 covers the outer channel (from 38.5)"
+  },
+  "groove: groove.inner.radius = 33.1" : {
+    "refused" : "- groove.inner: reaches 38.6, into the outer channel (from 38.5)"
+  },
+  "groove: groove.inner.radius = 40" : {
+    "refused" : "- groove.inner: reaches 45.5, into the outer channel (from 38.5)"
+  },
+  "groove: groove.liquid = true" : {
+    "refused" : "- groove.liquid: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "groove: groove.logoDrop.0 = [9, 2, 1.4, \"#000000\", 0.85]" : {
+    "refused" : "- groove.logoDrop[0] x: 9 is outside -8 to 8"
+  },
+  "groove: groove.logoInner = []" : {
+    "scheme" : "dark",
+    "written" : "76624feaf6e1a1d1"
+  },
+  "groove: groove.onFace = \"#2B2D32\"" : {
+    "scheme" : "dark",
+    "written" : "d10e8f70dc591ecf"
+  },
+  "groove: groove.outer = \"x\"" : {
+    "refused" : "- groove.outer: should be Dictionary<String, Any>"
+  },
+  "groove: groove.outer = null" : {
+    "refused" : "- groove.outer: missing"
+  },
+  "groove: groove.outer.channel = -16" : {
+    "refused" : "- groove.outer.channel: -16 is outside 0.5 to 30\n- groove.outer.tube: wider than its channel (-16)"
+  },
+  "groove: groove.outer.radius = \"x\"" : {
+    "refused" : "- groove.outer.radius: should be a number"
+  },
+  "groove: groove.outer.radius = 52.5" : {
+    "refused" : "- groove.outer: reaches 60.5, past the ring's box (60)"
+  },
+  "groove: groove.outer.radius = 70" : {
+    "refused" : "- groove.outer.radius: 70 is outside 1 to 60\n- groove.outer: reaches 78, past the ring's box (60)"
+  },
+  "groove: groove.outer.radius = null" : {
+    "refused" : "- groove.outer.radius: missing"
+  },
+  "groove: groove.outer.tube = 16.25" : {
+    "refused" : "- groove.outer.tube: wider than its channel (16)"
+  },
+  "groove: groove.outer.tube = 17" : {
+    "refused" : "- groove.outer.tube: wider than its channel (16)"
+  },
+  "groove: groove.porthole = \"x\"" : {
+    "refused" : "- groove.porthole: should be Dictionary<String, Any>"
+  },
+  "groove: groove.porthole = {}" : {
+    "refused" : "- groove.porthole.radius: missing"
+  },
+  "groove: groove.porthole = null" : {
+    "scheme" : "dark",
+    "written" : "9be646c43683c6db"
+  },
+  "groove: groove.pressLip = [4, 1.2, 0.8, \"#FFFFFF\", 0.22]" : {
+    "refused" : "- groove.pressLip x: 4 is outside -3 to 3"
+  },
+  "groove: groove.pressLip = {}" : {
+    "refused" : "- groove.pressLip: should be Array<Any>"
+  },
+  "groove: groove.pressLip = null" : {
+    "refused" : "- groove.pressLip: missing"
+  },
+  "groove: groove.raise = \"x\"" : {
+    "refused" : "- groove.raise: should be Array<Any>"
+  },
+  "groove: groove.raise = [[1, 1, 1, \"#FFFFFF\", 0.1], [1, 1, 1, \"#FFFFFF\", 0.1], [1…" : {
+    "refused" : "- groove.raise: at most 4 shadows"
+  },
+  "groove: groove.raise = []" : {
+    "scheme" : "dark",
+    "written" : "682214f7173f9357"
+  },
+  "groove: groove.raise = {}" : {
+    "refused" : "- groove.raise: should be Array<Any>"
+  },
+  "groove: groove.raise = null" : {
+    "refused" : "- groove.raise: missing"
+  },
+  "groove: groove.raise.1 = \"x\"" : {
+    "refused" : "- groove.raise[1]: should be Array<Any>"
+  },
+  "groove: groove.raise.1 = [\"1\", 2, 3, \"#000000\", 1]" : {
+    "refused" : "- groove.raise[1][0]: should be a number"
+  },
+  "groove: groove.raise.1 = []" : {
+    "refused" : "- groove.raise[1][0]: missing"
+  },
+  "groove: groove.raise.1 = [1, 2, 3, \"#000000\", \"1\"]" : {
+    "refused" : "- groove.raise[1][4]: should be a number"
+  },
+  "groove: groove.raise.1 = [1, 2, 3, \"#000000\"]" : {
+    "refused" : "- groove.raise[1][4]: missing"
+  },
+  "groove: groove.raise.1 = [1, 2, 3, \"accent\", 1]" : {
+    "scheme" : "dark",
+    "written" : "53d5b1c53f42449e"
+  },
+  "groove: groove.raise.1 = [1, 2, 3, \"p3:1,0,0\", 1]" : {
+    "scheme" : "dark",
+    "written" : "cad4a9da536507c4"
+  },
+  "groove: groove.raise.1 = [1, 2, 3, 4, 1]" : {
+    "refused" : "- groove.raise[1][3]: should be a string"
+  },
+  "groove: groove.raise.1 = [1, 2, 3, null, 1]" : {
+    "refused" : "- groove.raise[1][3]: missing"
+  },
+  "groove: groove.raise.1 = [1, 2]" : {
+    "refused" : "- groove.raise[1][2]: missing"
+  },
+  "groove: groove.raise.1 = [1, null, 3, \"#000000\", 1]" : {
+    "refused" : "- groove.raise[1][1]: missing"
+  },
+  "groove: groove.raise.1 = {}" : {
+    "refused" : "- groove.raise[1]: should be Array<Any>"
+  },
+  "groove: groove.raise.1 = null" : {
+    "refused" : "- groove.raise[1]: missing"
+  },
+  "groove: groove.slab = \"#20222680\"" : {
+    "scheme" : "dark",
+    "written" : "b71467f5d1d91f93"
+  },
+  "groove: groove.slabtop = \"#000000\"" : {
+    "refused" : "- groove.slabtop: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "groove: groove.texture = \"file:///tmp/a.png\"" : {
+    "refused" : "- groove.texture: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "groove: groove.tubeBleed = [0, 0, 3.4, \"accent\", -1]" : {
+    "refused" : "- groove.tubeBleed opacity: -1 is outside 0 to 1"
+  },
+  "groove: groove.tubeInner = [21, 0, 3.4, \"accent\", 1]" : {
+    "refused" : "- groove.tubeInner x: 21 is outside -20 to 20"
+  },
+  "groove: groove.type.0 = [-2, -0.035, 0, \"#FFFFFF\", 0.85]" : {
+    "refused" : "- groove.type[0] x: -2 is outside -0.5 to 0.5"
+  },
+  "groove: groove.type.1 = [0.06, 0.09, 0.6, \"#000000\", 0.9]" : {
+    "refused" : "- groove.type[1] blur: 0.6 is outside 0 to 0.5"
+  },
+  "groove: groove.wall = \"x\"" : {
+    "refused" : "- groove.wall: should be Array<Any>"
+  },
+  "groove: groove.wall = []" : {
+    "refused" : "- groove.wall[0]: missing"
+  },
+  "groove: groove.wall = [4.4, 4.4, -3.2, \"#000000\", 0.8]" : {
+    "refused" : "- groove.wall blur: -3.2 is outside 0 to 24"
+  },
+  "groove: groove.wall = [4.4, 4.4, 3.2, \"#+12345\", 0.8]" : {
+    "refused" : "- groove.wall: \"#+12345\" is not a colour (\"#RRGGBB\", \"#RRGGBBAA\" or \"accent\")"
+  },
+  "groove: groove.wall = [4.4, 4.4, 3.2, \"#000000\", 0.8, 1]" : {
+    "refused" : "- groove.wall[5]: a shadow is exactly [x, y, blur, colour, opacity]"
+  },
+  "groove: groove.wall = [4.4, 4.4, 3.2, \"#000000\", 1.5]" : {
+    "refused" : "- groove.wall opacity: 1.5 is outside 0 to 1"
+  },
+  "groove: groove.wall = null" : {
+    "scheme" : "dark",
+    "written" : "ec3e39056cc0f02f"
+  },
+  "groove: image = \"elsewhere.json\"" : {
+    "refused" : "- image: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "groove: ink = \"x\"" : {
+    "refused" : "- ink: should be Dictionary<String, Any>"
+  },
+  "groove: ink.primary = \"#202226\"" : {
+    "scheme" : "dark",
+    "written" : "9daac8a6d71fb7ed"
+  },
+  "groove: ink.primary = {hex}" : {
+    "refused" : "- ink.primary.hex: not a key Pulse knows (a typo, or a newer Pulse's)\n- ink.primary: should be a string"
+  },
+  "groove: ink.primary = 1" : {
+    "refused" : "- ink.primary: should be a string"
+  },
+  "groove: ink.primary = null" : {
+    "scheme" : "dark",
+    "written" : "4d4d8a79ef8e37b2"
+  },
+  "groove: ink.secondary = \"#45484F\"" : {
+    "scheme" : "dark",
+    "written" : "5eca066745170009"
+  },
+  "groove: ink.secondary = \"#E6E6E640\"" : {
+    "scheme" : "dark",
+    "written" : "dda0df07a30834b7"
+  },
+  "groove: liquid = true" : {
+    "scheme" : "dark",
+    "written" : "9be646c43683c6db"
+  },
+  "groove: name = \"  \"" : {
+    "refused" : "- name: 1 to 40 characters"
+  },
+  "groove: name = \"  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  \"" : {
+    "scheme" : "dark",
+    "written" : "87b1a406c7ae4975"
+  },
+  "groove: name = \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00…" : {
+    "scheme" : "dark",
+    "written" : "e84dad160d2d2d2d"
+  },
+  "groove: name = \"\\ud83c\\uddfa\\ud83c\\uddf8\\ud83c\\uddfa\\ud83c\\uddf8\\ud83c\\uddfa\\ud8…" : {
+    "refused" : "- name: 1 to 40 characters"
+  },
+  "groove: name = \"\\ud83d\\udc69\\u200d\\ud83d\\udc69\\u200d\\ud83d\\udc67\\u200d\\ud83d\\udc…" : {
+    "refused" : "- name: no control characters"
+  },
+  "groove: name = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"" : {
+    "refused" : "- name: 1 to 40 characters"
+  },
+  "groove: name = \"c1\\u0085x\"" : {
+    "refused" : "- name: no control characters"
+  },
+  "groove: name = \"del\\u007f\"" : {
+    "refused" : "- name: no control characters"
+  },
+  "groove: name = \"e\\u0301e\\u0301e\\u0301e\\u0301e\\u0301e\\u0301e\\u0301e\\u0301e\\u0301e…" : {
+    "scheme" : "dark",
+    "written" : "7ea0c25a5dc0c48d"
+  },
+  "groove: name = \"zero\\u200bwidth\"" : {
+    "refused" : "- name: no control characters"
+  },
+  "groove: name = 5" : {
+    "refused" : "- name: should be a string"
+  },
+  "groove: no accents" : {
+    "refused" : "- accents: missing"
+  },
+  "groove: no accents.antigravity2" : {
+    "refused" : "- accents.antigravity2: missing"
+  },
+  "groove: no accents.breakBar" : {
+    "scheme" : "dark",
+    "written" : "f73ef1b29c26ea4c"
+  },
+  "groove: no appearance" : {
+    "refused" : "- appearance: missing"
+  },
+  "groove: no format" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "groove: no groove" : {
+    "scheme" : "dark",
+    "written" : "97304908660d8ec9"
+  },
+  "groove: no groove.floor" : {
+    "refused" : "- groove.floor: missing"
+  },
+  "groove: no groove.outer.tube" : {
+    "refused" : "- groove.outer.tube: missing"
+  },
+  "groove: no groove.secondBarGround" : {
+    "refused" : "- groove.secondBarGround: missing"
+  },
+  "groove: no groove.type" : {
+    "refused" : "- groove.type: missing"
+  },
+  "groove: no groove.wall" : {
+    "scheme" : "dark",
+    "written" : "ec3e39056cc0f02f"
+  },
+  "groove: no ink" : {
+    "refused" : "- ink: missing"
+  },
+  "groove: no ink.alert" : {
+    "scheme" : "dark",
+    "written" : "2a2771fd484f3e57"
+  },
+  "groove: no ink.primary" : {
+    "scheme" : "dark",
+    "written" : "4d4d8a79ef8e37b2"
+  },
+  "groove: no ink.secondary" : {
+    "refused" : "- ink.secondary: missing"
+  },
+  "groove: no name" : {
+    "refused" : "- name: missing"
+  },
+  "groove: no surface" : {
+    "refused" : "- surface: missing"
+  },
+  "groove: no track" : {
+    "refused" : "- track: missing"
+  },
+  "groove: stale = -0.1" : {
+    "refused" : "- stale: -0.1 is outside 0 to 1"
+  },
+  "groove: stale = \"half\"" : {
+    "refused" : "- stale: should be a number"
+  },
+  "groove: stale = []" : {
+    "refused" : "- stale: should be a number"
+  },
+  "groove: stale = 0.3" : {
+    "scheme" : "dark",
+    "written" : "9abaa052b3f3f0eb"
+  },
+  "groove: stale = null" : {
+    "refused" : "- stale: missing"
+  },
+  "groove: stale = true" : {
+    "refused" : "- stale: should be a number"
+  },
+  "groove: surface = true" : {
+    "refused" : "- surface: should be a string"
+  },
+  "ink on both gradient ends" : {
+    "scheme" : "dark",
+    "written" : "fce2d3a24b940f07"
+  },
+  "more than twenty problems" : {
+    "refused" : "- key0: not a key Pulse knows (a typo, or a newer Pulse's)\n- key1: not a key Pulse knows (a typo, or a newer Pulse's)\n- key10: not a key Pulse knows (a typo, or a newer Pulse's)\n- key11: not a key Pulse knows (a typo, or a newer Pulse's)\n- key12: not a key Pulse knows (a typo, or a newer Pulse's)\n- key13: not a key Pulse knows (a typo, or a newer Pulse's)\n- key14: not a key Pulse knows (a typo, or a newer Pulse's)\n- key15: not a key Pulse knows (a typo, or a newer Pulse's)\n- key16: not a key Pulse knows (a typo, or a newer Pulse's)\n- key17: not a key Pulse knows (a typo, or a newer Pulse's)\n- key18: not a key Pulse knows (a typo, or a newer Pulse's)\n- key19: not a key Pulse knows (a typo, or a newer Pulse's)\n- key2: not a key Pulse knows (a typo, or a newer Pulse's)\n- key20: not a key Pulse knows (a typo, or a newer Pulse's)\n- key21: not a key Pulse knows (a typo, or a newer Pulse's)\n- key22: not a key Pulse knows (a typo, or a newer Pulse's)\n- key23: not a key Pulse knows (a typo, or a newer Pulse's)\n- key24: not a key Pulse knows (a typo, or a newer Pulse's)\n- key25: not a key Pulse knows (a typo, or a newer Pulse's)\n- key26: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "several problems at once" : {
+    "refused" : "- Alpha: not a key Pulse knows (a typo, or a newer Pulse's)\n- a: not a key Pulse knows (a typo, or a newer Pulse's)\n- a.b: not a key Pulse knows (a typo, or a newer Pulse's)\n- alpha: not a key Pulse knows (a typo, or a newer Pulse's)\n- zeta: not a key Pulse knows (a typo, or a newer Pulse's)\n- name: 1 to 40 characters\n- groove.grain: 3 is outside 0 to 1\n- groove.outer.radius: 70 is outside 1 to 60\n- groove.outer: reaches 78, past the ring's box (60)\n- groove.barSlot: -10 is outside 2 to 20\n- groove.barFill: wider than groove.barSlot\n- groove.barRadius: more than half of groove.barSlot"
+  },
+  "text: []" : {
+    "refused" : "- a theme file is one JSON object, { … }"
+  },
+  "text: {}" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "text: 511 lists" : {
+    "refused" : "- a theme file is one JSON object, { … }"
+  },
+  "text: 512 lists" : {
+    "refused" : "- a theme file is one JSON object, { … }"
+  },
+  "text: 513 lists" : {
+    "refused" : "- a theme file is one JSON object, { … }"
+  },
+  "text: a bad escape" : {
+    "refused" : "- not JSON: Invalid escape sequence around line 1, column 10."
+  },
+  "text: a bad escape after an accent" : {
+    "refused" : "- not JSON: Invalid escape sequence around line 1, column 10."
+  },
+  "text: a bad escape before a line break" : {
+    "refused" : "- not JSON: Unescaped control character around line 1, column 9."
+  },
+  "text: a bad escape in a key" : {
+    "refused" : "- not JSON: Invalid escape sequence around line 1, column 2."
+  },
+  "text: a bad escape in an open string" : {
+    "refused" : "- not JSON: Unterminated string around line 1, column 6."
+  },
+  "text: a bad escape on line 2" : {
+    "refused" : "- not JSON: Invalid escape sequence around line 2, column 9."
+  },
+  "text: a bad false" : {
+    "refused" : "- not JSON: Something looked like a 'false' but wasn't around line 1, column 11."
+  },
+  "text: a bad false near the end" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 5."
+  },
+  "text: a bad null" : {
+    "refused" : "- not JSON: Something looked like a 'null' but wasn't around line 1, column 11."
+  },
+  "text: a bad unicode escape" : {
+    "refused" : "- not JSON: Invalid hex digit in unicode escape sequence around line 1, column 14."
+  },
+  "text: a bad word" : {
+    "refused" : "- not JSON: Something looked like a 'true' but wasn't around line 1, column 11."
+  },
+  "text: a bare key" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: a bare minus" : {
+    "refused" : "- not JSON: Number with minus sign but no digits around line 1, column 12."
+  },
+  "text: a brace and a space" : {
+    "refused" : "- not JSON: Unexpected end of file around line 1, column 2."
+  },
+  "text: a byte order mark" : {
+    "refused" : "- appearance: missing"
+  },
+  "text: a capital unicode escape" : {
+    "refused" : "- not JSON: Invalid escape sequence around line 1, column 7."
+  },
+  "text: a capital word" : {
+    "refused" : "- not JSON: Invalid value around line 1, column 11."
+  },
+  "text: a closing brace" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
+  },
+  "text: a comma after it" : {
+    "refused" : "- not JSON: Garbage at end around line 1, column 13."
+  },
+  "text: a comma too many" : {
+    "refused" : "- name: missing"
+  },
+  "text: a comment" : {
+    "refused" : "- not JSON: No string key for value in object around line 2, column 2."
+  },
+  "text: a comment after it" : {
+    "refused" : "- not JSON: Garbage at end around line 1, column 14."
+  },
+  "text: a comment in a block" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: a cut exponent" : {
+    "refused" : "- not JSON: Number with exponent followed by EoF around line 1, column 12."
+  },
+  "text: a cut minus" : {
+    "refused" : "- not JSON: Number with minus sign but no digits around line 1, column 11."
+  },
+  "text: a cut signed exponent" : {
+    "refused" : "- not JSON: Number with '+' or '-' but no additional digits around line 1, column 13."
+  },
+  "text: a cut zero" : {
+    "refused" : "- not JSON: Unexpected end of file around line 1, column 12."
+  },
+  "text: a delete in a string" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "text: a form feed" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: a hex number" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 12."
+  },
+  "text: a high surrogate then a bad escape" : {
+    "refused" : "- not JSON: Invalid hex digit in unicode escape sequence around line 1, column 17."
+  },
+  "text: a high surrogate then a cut escape" : {
+    "refused" : "- not JSON: Unterminated string around line 1, column 6."
+  },
+  "text: a high surrogate then a letter" : {
+    "refused" : "- not JSON: Unexpected end of file during string parse (expected low-surrogate code point but did not find one). around line 1, column 10."
+  },
+  "text: a high surrogate then a plain escape" : {
+    "refused" : "- not JSON: Invalid surrogate pair in unicode escape sequence around line 1, column 10."
+  },
+  "text: a high surrogate then an escape" : {
+    "refused" : "- not JSON: Unexpected end of file during string parse (expected low-surrogate code point but did not find one). around line 1, column 10."
+  },
+  "text: a huge number" : {
+    "refused" : "- not JSON: Number wound up as NaN around line 1, column 11."
+  },
+  "text: a huge number below zero" : {
+    "refused" : "- format: -9223372036854775808 isn't a format; this Pulse reads format 1"
+  },
+  "text: a key twice" : {
+    "refused" : "- format 2: this theme was made for a newer Pulse, which writes format 2; this Pulse reads format 1. Update Pulse to use it."
+  },
+  "text: a leading plus" : {
+    "refused" : "- not JSON: Invalid value around line 1, column 11."
+  },
+  "text: a leading point" : {
+    "refused" : "- not JSON: Invalid value around line 1, column 11."
+  },
+  "text: a leading zero" : {
+    "refused" : "- not JSON: Number with leading zero around line 1, column 12."
+  },
+  "text: a line break before a bad escape" : {
+    "refused" : "- not JSON: Unescaped control character around line 1, column 8."
+  },
+  "text: a line break in a string" : {
+    "refused" : "- not JSON: Unescaped control character around line 1, column 11."
+  },
+  "text: a line break in an open string" : {
+    "refused" : "- not JSON: Unescaped control character around line 1, column 8."
+  },
+  "text: a list closed as an object" : {
+    "refused" : "- not JSON: Badly formed array around line 1, column 8."
+  },
+  "text: a list comma" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "text: a list cut after a comma" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 8."
+  },
+  "text: a list cut short" : {
+    "refused" : "- not JSON: Unexpected end of file around line 1, column 8."
+  },
+  "text: a list in the root" : {
+    "refused" : "- a theme file is one JSON object, { … }"
+  },
+  "text: a list just opened" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 6."
+  },
+  "text: a list of a comma" : {
+    "refused" : "- not JSON: Invalid value around line 1, column 7."
+  },
+  "text: a list with two commas" : {
+    "refused" : "- not JSON: Invalid value around line 1, column 9."
+  },
+  "text: a list without commas" : {
+    "refused" : "- not JSON: Badly formed array around line 1, column 9."
+  },
+  "text: a lone surrogate" : {
+    "refused" : "- not JSON: Unexpected end of file during string parse (expected low-surrogate code point but did not find one). around line 1, column 10."
+  },
+  "text: a lone surrogate in an open string" : {
+    "refused" : "- not JSON: Unterminated string around line 1, column 6."
+  },
+  "text: a low surrogate" : {
+    "refused" : "- not JSON: Unable to convert hex escape sequence (no high character) to UTF8-encoded character. around line 1, column 10."
+  },
+  "text: a low surrogate and room" : {
+    "refused" : "- not JSON: Unable to convert hex escape sequence (no high character) to UTF8-encoded character. around line 1, column 10."
+  },
+  "text: a minus and a letter" : {
+    "refused" : "- not JSON: Number with minus sign but no digits around line 1, column 12."
+  },
+  "text: a minus and a zero" : {
+    "refused" : "- not JSON: Number with leading zero around line 1, column 13."
+  },
+  "text: a minus zero" : {
+    "refused" : "- format: 0 isn't a format; this Pulse reads format 1"
+  },
+  "text: a missing colon" : {
+    "refused" : "- not JSON: No value for key in object around line 1, column 10."
+  },
+  "text: a missing colon before a string" : {
+    "refused" : "- not JSON: No value for key in object around line 1, column 5."
+  },
+  "text: a missing comma" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 13."
+  },
+  "text: a missing comma after a byte order mark" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 13."
+  },
+  "text: a missing comma after an accent" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 21."
+  },
+  "text: a missing comma on line 3" : {
+    "refused" : "- not JSON: Badly formed object around line 3, column 2."
+  },
+  "text: a missing comma, old Mac line ends" : {
+    "refused" : "- not JSON: Badly formed object around line 3, column 2."
+  },
+  "text: a missing comma, Windows line ends" : {
+    "refused" : "- not JSON: Badly formed object around line 3, column 2."
+  },
+  "text: a missing value" : {
+    "refused" : "- not JSON: Invalid value around line 1, column 11."
+  },
+  "text: a name twice" : {
+    "refused" : "- accents: missing"
+  },
+  "text: a name twice, the bad one first" : {
+    "refused" : "- name: should be a string"
+  },
+  "text: a no-break space" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: a nul" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 12."
+  },
+  "text: a null key" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: a number" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
+  },
+  "text: a number cut at the point" : {
+    "refused" : "- not JSON: Number with decimal point but no additional digits around line 1, column 12."
+  },
+  "text: a number key" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: a short null near the end" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 6."
+  },
+  "text: a short unicode escape" : {
+    "refused" : "- not JSON: Invalid hex digit in unicode escape sequence around line 1, column 11."
+  },
+  "text: a short word near the end" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 1."
+  },
+  "text: a signed empty exponent" : {
+    "refused" : "- not JSON: Number with '+' or '-' but no additional digits around line 1, column 14."
+  },
+  "text: a slash escape" : {
+    "refused" : "- a/b: not a key Pulse knows (a typo, or a newer Pulse's)\n- name: missing"
+  },
+  "text: a space" : {
+    "refused" : "- not JSON: JSON text did not have any content around line 1, column 1."
+  },
+  "text: a string" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
+  },
+  "text: a surrogate pair in a key" : {
+    "refused" : "- 😀: not a key Pulse knows (a typo, or a newer Pulse's)\n- name: missing"
+  },
+  "text: a tab in a string" : {
+    "refused" : "- not JSON: Unescaped control character around line 1, column 11."
+  },
+  "text: a tiny number" : {
+    "refused" : "- format: 0 isn't a format; this Pulse reads format 1"
+  },
+  "text: a trailing point" : {
+    "refused" : "- not JSON: Number with decimal point but no additional digits around line 1, column 13."
+  },
+  "text: a word" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
+  },
+  "text: a word on line 3" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 3, column 2."
+  },
+  "text: a word too long" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 15."
+  },
+  "text: a zero then a letter" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 12."
+  },
+  "text: a zero then a point" : {
+    "refused" : "- not JSON: Number with decimal point but no additional digits around line 1, column 13."
+  },
+  "text: an empty exponent" : {
+    "refused" : "- not JSON: Number with 'e' but no additional digits around line 1, column 13."
+  },
+  "text: an equals sign" : {
+    "refused" : "- not JSON: No value for key in object around line 1, column 5."
+  },
+  "text: an escaped nul" : {
+    "refused" : "- na\u0000me: not a key Pulse knows (a typo, or a newer Pulse's)\n- name: missing"
+  },
+  "text: an object closed as a list" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 7."
+  },
+  "text: an open brace" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 0."
+  },
+  "text: an open bracket" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 0."
+  },
+  "text: an open string" : {
+    "refused" : "- not JSON: Unterminated string around line 1, column 9."
+  },
+  "text: an unknown key twice" : {
+    "refused" : "- alpha: not a key Pulse knows (a typo, or a newer Pulse's)\n- alpha.b: not a key Pulse knows (a typo, or a newer Pulse's)\n- zeta: not a key Pulse knows (a typo, or a newer Pulse's)\n- name: missing"
+  },
+  "text: cut after a colon" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 9."
+  },
+  "text: cut after a colon and a space" : {
+    "refused" : "- not JSON: Unexpected end of file around line 1, column 11."
+  },
+  "text: cut after a comma and a line" : {
+    "refused" : "- not JSON: Unexpected end of file around line 2, column 0."
+  },
+  "text: cut after a key" : {
+    "refused" : "- not JSON: Unexpected end of file around line 1, column 9."
+  },
+  "text: cut after a value and a line" : {
+    "refused" : "- not JSON: Unexpected end of file around line 2, column 0."
+  },
+  "text: cut in a key" : {
+    "refused" : "- not JSON: Unterminated string around line 1, column 1."
+  },
+  "text: cut in a unicode escape" : {
+    "refused" : "- not JSON: Unterminated string around line 1, column 6."
+  },
+  "text: cut in a value" : {
+    "refused" : "- not JSON: Unexpected end of file around line 1, column 12."
+  },
+  "text: cut in a word" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 6."
+  },
+  "text: cut in an escape" : {
+    "refused" : "- not JSON: Unterminated string around line 1, column 6."
+  },
+  "text: cut in line 2" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 2, column 6."
+  },
+  "text: cut short" : {
+    "refused" : "- not JSON: Unexpected end of file during JSON parse. around line 1, column 12."
+  },
+  "text: empty" : {
+    "refused" : "- not JSON: Unable to parse empty data."
+  },
+  "text: format as 1.0" : {
+    "refused" : "- name: should be a string"
+  },
+  "text: format as 1e0" : {
+    "refused" : "- name: should be a string"
+  },
+  "text: NaN" : {
+    "refused" : "- not JSON: Invalid value around line 1, column 11."
+  },
+  "text: nested too deep" : {
+    "refused" : "- not JSON: Too many nested arrays or dictionaries around line 1, column 513."
+  },
+  "text: null" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
+  },
+  "text: only a byte order mark" : {
+    "refused" : "- not JSON: Unable to parse empty data."
+  },
+  "text: only a comma" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: single quotes" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: smart quotes" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 1."
+  },
+  "text: text after it" : {
+    "refused" : "- not JSON: Garbage at end around line 1, column 14."
+  },
+  "text: two commas" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 13."
+  },
+  "text: two commas at the end" : {
+    "refused" : "- not JSON: No string key for value in object around line 1, column 13."
+  },
+  "text: two objects" : {
+    "refused" : "- not JSON: Garbage at end around line 1, column 3."
+  },
+  "text: two points" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 14."
+  },
+  "text: two spaces and nothing" : {
+    "refused" : "- not JSON: JSON text did not have any content around line 2, column 1."
+  },
+  "the counter on its own colour" : {
+    "scheme" : "dark",
+    "written" : "406f5afd09e6cd73"
+  },
+  "the same with a misspelled one" : {
+    "refused" : "- liqiud: not a key Pulse knows (a typo, or a newer Pulse's)"
+  },
+  "utf-8: a broken byte in a key" : {
+    "refused" : "- not JSON: Unable to convert data to string around line 1, column 1."
+  },
+  "utf-8: a broken byte in a name" : {
+    "refused" : "- not JSON: Unable to convert data to string around line 1, column 9."
+  },
+  "utf-8: a broken byte outside a string" : {
+    "refused" : "- not JSON: Invalid value around line 1, column 6."
+  },
+  "utf-8: a broken first byte" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
+  },
+  "utf-8: a cut character" : {
+    "refused" : "- not JSON: Unable to convert data to string around line 1, column 6."
+  },
+  "utf-8: an accent from Windows-1252" : {
+    "refused" : "- not JSON: Unable to convert data to string around line 1, column 22."
+  },
+  "utf-16: a missing comma" : {
+    "refused" : "- not JSON: Badly formed object around line 1, column 8."
+  },
+  "utf-16: an odd byte at the end" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "utf-16: big-endian with its mark" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "utf-16: big-endian without a mark" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "utf-16: little-endian with its mark" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "utf-16: little-endian without a mark" : {
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
+  },
+  "utf-16: only its mark" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
+  },
+  "utf-32: little-endian with its mark" : {
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
+  },
+  "white on a slab ending in a Display P3 red" : {
+    "scheme" : "dark",
+    "written" : "d5506aa75708fb14"
+  }
+}
