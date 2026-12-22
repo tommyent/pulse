@@ -159,14 +159,12 @@ impl Feature for Breaks {
     }
 
     fn draw_popup(&mut self, ui: &mut Ui, host: &mut Host) -> f32 {
-        let live = self.engine.countdown(now());
-        let counting = live.is_some();
-        self.last_countdown = live.or(self.last_countdown);
+        self.last_countdown = self.engine.countdown(now()).or(self.last_countdown);
         let Some(countdown) = self.last_countdown else { return PILL };
         let bar = breaks::Colors::of(&self.engine.settings().color).bar;
         let (click, width) = pill(ui, &countdown, host.palette, bar);
         self.pill_width = width;
-        match click.filter(|_| counting) {
+        match click {
             Some(PillClick::Start) => self.act(host, |engine, now| engine.start_now(now)),
             Some(PillClick::Skip) => self.act(host, |engine, now| engine.dismiss_countdown(now)),
             None => {}
@@ -272,8 +270,11 @@ fn pill(ui: &mut Ui, countdown: &breaks::Countdown, palette: Palette, bar: u32) 
     let bounds = Rect::from_min_size(ui.max_rect().min, vec2(ui.max_rect().width(), PILL));
     let center = bounds.left_center() + vec2(7.0 + 19.0, 0.0);
     let seconds = countdown.left.max(0.0).ceil();
-    let text = breaks::length_label(countdown.length);
-    let label = ui.painter().layout_no_wrap(text, egui::FontId::proportional(13.0), palette.primary);
+    let text = |ui: &Ui, text: String, size, weight| {
+        let text = RichText::new(text).size(size).variation(b"wght", weight).color(palette.primary);
+        egui::WidgetText::from(text).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Body)
+    };
+    let label = text(ui, breaks::length_label(countdown.length), 13.0, 500.0);
     let label_at = pos2(center.x + 19.0 + 9.0, center.y - label.size().y / 2.0);
     let start = Rect::from_min_max(bounds.min, pos2(label_at.x + label.size().x + 3.0, bounds.max.y));
     let skip = Rect::from_center_size(pos2(start.right() + 3.0 + 12.0, center.y), vec2(24.0, 24.0));
@@ -286,8 +287,7 @@ fn pill(ui: &mut Ui, countdown: &breaks::Countdown, palette: Palette, bar: u32) 
     ring::arc(ui.painter(), center, 19.0, Stroke::new(4.0, palette.track), 100.0);
     let left = (countdown.left / countdown.total * 100.0) as f32;
     ring::arc(ui.painter(), center, 19.0, Stroke::new(4.0, palette::rgb(bar)), left);
-    let number = RichText::new(format!("{seconds}")).size(15.0).variation(b"wght", 600.0).color(palette.primary);
-    let number = egui::WidgetText::from(number).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Body);
+    let number = text(ui, format!("{seconds}"), 15.0, 600.0);
     let at = Align2::CENTER_CENTER.anchor_size(center, number.size()).min;
     ui.painter().galley(at, number, palette.primary);
     ui.painter().galley(label_at, label, palette.primary);
