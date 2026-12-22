@@ -30,6 +30,8 @@ pub struct Card {
     last_said: Option<u64>,
     /// The height of what is under the transcript, from the pass before.
     below: f32,
+    /// The text field's height, from the pass before.
+    typed: f32,
 }
 
 impl Card {
@@ -228,7 +230,9 @@ impl Card {
     fn field(&mut self, ui: &mut Ui, session: &mut Session, palette: Palette) -> bool {
         let on_call = session.voice() != VoiceState::Off;
         let mut acted = false;
-        ui.horizontal(|ui| {
+        // As tall as its tallest part from the start, so the field and the buttons share one middle.
+        let row = vec2(ui.available_width(), self.typed.max(BUTTON.y));
+        ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let buttons = if on_call { 4.0 } else { 3.0 };
             let width = (ui.available_width() - buttons * (BUTTON.x + 4.0)).max(40.0);
@@ -236,7 +240,8 @@ impl Card {
             let id = ui.make_persistent_id("message to Codex");
             // Enter sends, Shift+Enter starts a line.
             let enter = ui.is_visible() && ui.memory(|m| m.has_focus(id)) && ui.input_mut(take_enter);
-            let field = ui.allocate_ui(vec2(width, 0.0), |ui| {
+            // Top down: in a row's own layout, a scroll area takes 64 points however little is typed.
+            let field = ui.allocate_ui_with_layout(vec2(width, self.typed), Layout::top_down(Align::Min), |ui| {
                 let area = egui::ScrollArea::vertical().id_salt("field").max_height(line * 4.0 + 8.0);
                 area.show(ui, |ui| {
                     ui.add(
@@ -250,6 +255,7 @@ impl Card {
                 })
                 .inner
             });
+            self.typed = field.response.rect.height();
             if self.opened && ui.is_visible() {
                 field.inner.request_focus();
             }

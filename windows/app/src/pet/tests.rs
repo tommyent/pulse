@@ -340,3 +340,27 @@ fn the_card_opens_in_a_window_with_a_size() {
     let size = size.expect("measured");
     assert!(size.x > 300.0 && (100.0..850.0).contains(&size.y), "{size:?}");
 }
+
+#[test]
+fn the_field_and_its_buttons_share_one_line_under_the_words() {
+    let mut rig = Rig::new("row");
+    rig.pet.card_moved(&SlotId::Pet, true, &mut rig.host);
+    rig.serve();
+    let mut wants = 300.0;
+    let mut look = |rig: &mut Rig, input: RawInput| {
+        rig.card(wants, input);
+        let (height, texts) = rig.card(wants, RawInput::default());
+        wants = height;
+        let at = |words: &str| texts.iter().find(|(t, _)| t.starts_with(words)).map(|(_, r)| *r);
+        (height, at("Type, or tap"), at("Ask Codex…").or(at("one")).expect("the field"))
+    };
+    look(&mut rig, RawInput::default());
+    let (height, words, field) = look(&mut rig, RawInput::default());
+    let words = words.expect("the first words");
+    assert!(field.top() - words.bottom() < 30.0, "a gap over the field: {words} {field}");
+    assert!(height - field.bottom() < 30.0, "a gap under the field: {field} in {height}");
+    let one = height;
+    look(&mut rig, typed("one\ntwo\nthree"));
+    let (three, ..) = look(&mut rig, RawInput::default());
+    assert!(three > one + 15.0, "three lines need more room: {one} {three}");
+}
