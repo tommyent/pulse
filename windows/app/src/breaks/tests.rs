@@ -114,6 +114,8 @@ fn the_agents_are_read_while_a_break_is_on_screen_and_the_pane_knows_rex() {
     let agents = Shared::default();
     agents.rex.simulate(Some("claude-code working".to_owned()));
     agents.found.store(true, Ordering::Relaxed);
+    agents.helpers.store(2, Ordering::Relaxed);
+    assert_eq!(Breaks::new(Signals::new(), &Wake::new(&app.ctx), None).with_agents(agents.clone()).company().helpers, 2);
     let wake = Wake::new(&app.ctx);
     let feature = Breaks::new(app.signals.clone(), &wake, None).with_agents(agents.clone());
     app.plugs.features = vec![Box::new(feature)];

@@ -87,6 +87,12 @@ impl Breaks {
         Self { agents: Some(agents), ..self }
     }
 
+    /// Who keeps the user company on the break screen.
+    fn company(&self) -> Company {
+        let Some(shared) = &self.agents else { return Company::default() };
+        Company { agents: shared.rex.agents(), helpers: shared.helpers.load(Ordering::Relaxed), pet_on_left: false }
+    }
+
     fn want_agents(&self, on: bool) {
         if let Some(agents) = &self.agents {
             agents.rex.want(on, NAME);
@@ -281,8 +287,7 @@ impl Feature for Breaks {
     fn windows(&mut self, ctx: &egui::Context, displays: &[Rect], host: &mut Host) {
         let Some(screen) = self.engine.screen(now()) else { return self.screens.hide() };
         let ground = Ground { palette: Some(host.palette), glass: None };
-        let agents = self.agents.as_ref().map(|a| a.rex.agents()).unwrap_or_default();
-        let company = Company { agents, ..Company::default() };
+        let company = self.company();
         let (asks, wake) = (self.asks.0.clone(), self.wake.clone());
         self.screens.show(ctx, displays, &screen, &company, &ground, move |action| {
             if asks.send(action).is_ok() {

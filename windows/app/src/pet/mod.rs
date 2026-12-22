@@ -6,6 +6,7 @@ mod dialog;
 mod icons;
 mod system;
 
+use crate::agents::Shared;
 use crate::dock::Dock;
 use crate::palette::Palette;
 use crate::plug::{Caption, Click, Feature, Host, Ink, Pane, Slot, SlotId, Wake};
@@ -19,7 +20,7 @@ use pulse_core::pet::install::{Codex, voice_lock};
 use pulse_core::pet::session::Cue;
 use pulse_core::providers::ProviderEnv;
 use pulse_core::signals::Signals;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::time::{Duration, Instant};
 
 const SHORTCUT: Shortcut =
@@ -45,6 +46,8 @@ pub struct CodexPet {
     reset: Reset,
     /// Why there is no voice, and when that was looked up.
     voice: Option<(Instant, Option<String>)>,
+    /// Told how many helpers work, for the break screen.
+    agents: Shared,
 }
 
 /// The remembered approvals' row in Settings.
@@ -74,6 +77,10 @@ impl CodexPet {
         Self::with(places, find, signals, wake)
     }
 
+    pub fn with_agents(self, agents: Shared) -> Self {
+        Self { agents, ..self }
+    }
+
     fn with(places: Places, find: impl Fn() -> Option<Codex> + Send + 'static, signals: Signals, wake: &Wake) -> Self {
         let home = places.home.to_string_lossy().into_owned();
         let woken = wake.clone();
@@ -92,6 +99,7 @@ impl CodexPet {
             ask: Arc::default(),
             reset: Reset::default(),
             voice: None,
+            agents: Shared::default(),
         }
     }
 
@@ -401,6 +409,7 @@ impl Feature for CodexPet {
             self.on_call = !self.on_call;
             self.signals.set_voice_call(self.on_call);
         }
+        self.agents.helpers.store(self.pet.session.helpers_working(), Ordering::Relaxed);
         for cue in self.pet.cues() {
             host.sounds.play("pet", sound(cue));
         }
