@@ -266,7 +266,6 @@ impl Palette {
     }
 
     /// A break's countdown while its colour is the default one; `None`: the colour the break settings give.
-    #[allow(dead_code)] // until the breaks land
     pub fn break_bar(self) -> Option<Color32> {
         self.dress.and_then(|dress| dress.skin.accents.break_bar.as_ref()).map(|c| rgba(c.srgb8()))
     }

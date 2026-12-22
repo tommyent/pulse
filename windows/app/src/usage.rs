@@ -413,13 +413,6 @@ pub fn card(
     (close, refresh)
 }
 
-/// Contents that scroll once a card has no more room, with the end they would like, for `Feature::card` to return.
-#[allow(dead_code)] // the first card with a list uses it
-pub fn scrolled(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) -> f32 {
-    let scroll = egui::ScrollArea::vertical().show(ui, contents);
-    scroll.inner_rect.top() + scroll.content_size.y
-}
-
 /// A window beside the rail: a card, or a pop-up.
 pub struct Beside<'a> {
     pub id: egui::ViewportId,

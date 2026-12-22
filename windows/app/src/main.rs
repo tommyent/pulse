@@ -16,7 +16,6 @@ mod pet;
 mod pet_sheet;
 mod platform;
 // The parts that plug in use these; until they have all landed, some of it has no caller.
-#[allow(dead_code)]
 mod plug;
 mod prefs;
 mod preview;
@@ -25,9 +24,7 @@ mod relaunch;
 mod ring;
 mod scenes;
 mod settings;
-#[allow(dead_code)]
 mod shortcut;
-#[allow(dead_code)]
 mod sound;
 #[cfg(any(windows, test))]
 mod system_font;

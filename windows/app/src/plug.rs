@@ -85,8 +85,8 @@ pub trait Feature: Send {
         }
     }
 
-    /// Draws the card beside `slot` and returns where its contents end (`ui.min_rect().bottom()`, or what
-    /// `usage::scrolled` returns): the card takes that height, up to the screen's.
+    /// Draws the card beside `slot` and returns where its contents end (`ui.min_rect().bottom()`): the card takes that
+    /// height, up to the screen's.
     fn card(&mut self, _slot: &SlotId, _ui: &mut Ui, _host: &mut Host) -> f32 {
         0.0
     }
