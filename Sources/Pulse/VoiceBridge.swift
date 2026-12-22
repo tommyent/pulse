@@ -28,6 +28,7 @@ final class VoiceBridge {
     private var devicesOpen = false
     private var announcedReady = false
     private var supportsDeviceSelection = false
+    private var claimsVoice = false
     private var helperVersion: String?   // the helper's Codex version, named when it fails
     private var errorHandle: FileHandle?
     static let speakingFloor = 512
@@ -81,6 +82,8 @@ final class VoiceBridge {
         // Codex 0.161 added a required selection; older helpers reject the extra field.
         helperVersion = info["appVersion"] as? String
         supportsDeviceSelection = (helperVersion ?? "0").compare("0.161.0", options: .numeric) != .orderedAscending
+        // Codex 0.178 made its helpers take turns with the voice; older ones don't know the message.
+        claimsVoice = (helperVersion ?? "0").compare("0.178.0", options: .numeric) != .orderedAscending
         // Both ends of a headset drop to the hands-free rate when the microphone is its own,
         // which is what a thin, crackly call sounds like. 24 kHz here means the call is on that
         // profile; a built-in input leaves the headset at its full 44.1/48 kHz for playback.
@@ -164,7 +167,8 @@ final class VoiceBridge {
     }
 
     /// What each awaited reply means, for a failure before the call is live.
-    private static let steps = ["ready": "starting the helper", "runtimeReady": "starting audio", "offer": "creating the call",
+    private static let steps = ["ready": "starting the helper", "runtimeReady": "starting audio",
+                                "voiceClaimed": "claiming the voice", "offer": "creating the call",
                                 "transportReady": "connecting the call", "devicesOpened": "opening audio devices",
                                 "audioControlsApplied": "setting the microphone", "audioState": "reading audio levels"]
 
@@ -202,7 +206,9 @@ final class VoiceBridge {
             deadline = Task { [weak self] in
                 do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
                 guard let self, self.generation == run else { return }
-                self.fail("Native voice timed out waiting for \(reply).")
+                // The helper waits for the lock without a word while another Codex has a call.
+                self.fail(reply == "voiceClaimed" ? "Voice is in use in another Codex window. End that call, then try again."
+                          : "Native voice timed out waiting for \(reply).")
             }
         } catch { fail("Could not send native voice controls.") }
     }
@@ -223,7 +229,12 @@ final class VoiceBridge {
             if type != "audioState" { mark(type) }
             switch type {
             case "ready": send(["type": "initializeRuntime"], expecting: "runtimeReady", seconds: 30)
-            case "runtimeReady": send(["type": "startTransport"], expecting: "offer", seconds: 20)
+            case "runtimeReady" where claimsVoice:
+                // Codex's own lock, so its calls and Pulse's take turns. The path goes as Rust's OsString writes it:
+                // the helper exits at a plain string.
+                let lock = URL.applicationSupportDirectory.appending(path: "com.openai.codex/voice.lock")
+                send(["type": "claimVoice", "lockPath": ["Unix": lock.path(percentEncoded: false).utf8.map(Int.init)]], expecting: "voiceClaimed")
+            case "runtimeReady", "voiceClaimed": send(["type": "startTransport"], expecting: "offer", seconds: 20)
             case "offer":
                 guard let sdp = message["sdp"] as? String, !sdp.isEmpty, sdp.utf8.count <= 64 * 1024 else {
                     fail("Invalid native voice offer."); return

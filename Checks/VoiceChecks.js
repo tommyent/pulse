@@ -23,7 +23,15 @@ process.stdin.on('data', chunk => {
       assert.equal(process.env.GST_REGISTRY, '/dev/null');
       stage = 'initializeRuntime'; send({type:'ready'});
     } else if (m.type === 'initializeRuntime') {
-      assert.equal(stage, m.type); stage = 'startTransport'; send({type:'runtimeReady'});
+      assert.equal(stage, m.type);
+      const claims = Number(require('../manifest.json').appVersion.split('.')[1]) >= 178;   // older helpers don't know the message
+      stage = claims ? 'claimVoice' : 'startTransport'; send({type:'runtimeReady'});
+    } else if (m.type === 'claimVoice') {
+      assert.equal(stage, m.type); stage = 'startTransport';
+      // a path as Rust's OsString writes it: the real helper exits at a plain string
+      assert(Buffer.from(m.lockPath.Unix).toString().endsWith('/Library/Application Support/com.openai.codex/voice.lock'));
+      if (require('node:fs').existsSync(require('node:path').join(__dirname, '..', 'voice-held'))) return;   // as while another Codex talks
+      send({type:'voiceClaimed'});
     } else if (m.type === 'startTransport') {
       assert.equal(stage, m.type); stage = 'applyAnswer'; send({type:'offer', sdp:'fixture-offer'});
     } else if (m.type === 'applyAnswer') {

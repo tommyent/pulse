@@ -2783,7 +2783,7 @@ enum CodexSessionChecks {
             if method == "thread/realtime/error" { failure = params["message"] as? String }
         }
         var deadline = Date()
-        for version in ["0.160.0", "0.160.1", "0.161.0", "0.162.1"] {
+        for version in ["0.160.0", "0.160.1", "0.161.0", "0.162.1", "0.177.0", "0.178.0", "0.179.0"] {
             try "{\"buildCommit\":\"fixture\",\"appVersion\":\"\(version)\"}".write(to: dir.appendingPathComponent("codex-resources/voice/manifest.json"), atomically: true, encoding: .utf8)
             ready = false; speaking = false; failure = nil
             let initialOffer = try await bridge.createOffer(muted: true)
@@ -2797,6 +2797,11 @@ enum CodexSessionChecks {
         bridge.setMuted(false)
         try await Task.sleep(for: .milliseconds(100))
         bridge.close()
+        let held = dir.appendingPathComponent("codex-resources/voice/voice-held")
+        try Data().write(to: held)
+        do { _ = try await bridge.createOffer(muted: true); assertionFailure("a held voice must not start a call") }
+        catch { assert("\(error)".contains("in use in another Codex window"), "a held voice says who has it (got \(error))") }
+        try FileManager.default.removeItem(at: held)
         ready = false; speaking = false
         let cancelled = Task { try await bridge.createOffer(muted: false) }
         try await Task.sleep(for: .milliseconds(10))
@@ -2822,10 +2827,10 @@ enum CodexSessionChecks {
         bridge.accept(answer: "refuse-devices")
         deadline = Date().addingTimeInterval(5)
         while failure == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        assert(failure?.hasSuffix(" Step: opening audio devices. Codex 0.162.1.") == true,
+        assert(failure?.hasSuffix(" Step: opening audio devices. Codex 0.179.0.") == true,
                "a helper refusing a step names the step and its Codex version (got \(failure ?? "none"))")
         bridge.close()
-        print("Native voice checks passed: legacy/current device selection, failures naming their step and Codex version, fragmented frames, negotiation, initial mute, activity, cancellation, reopening, malformed frames and early helper death")
+        print("Native voice checks passed: legacy/current device selection, the voice claim and a voice in use, failures naming their step and Codex version, fragmented frames, negotiation, initial mute, activity, cancellation, reopening, malformed frames and early helper death")
     }
 
     /// These prove the per-thread payload and its boundaries, not native tool loading or model compliance.
