@@ -28,6 +28,14 @@ FONT_LICENCES = {
     "emoji-icon-font.ttf": "emoji-icon-font-mit-license.txt",
     "egui-icons.ttf": "emoji-icon-font-mit-license.txt",  # a subset of emoji-icon-font (fonts/egui-icons.txt)
 }
+# Crates whose package leaves its licence out: the texts in tools/licences/ to print for them. webview2-com-sys also
+# carries Microsoft's WebView2 loader, which is linked into pulse-app.exe and has a licence of its own (LICENSE.txt in
+# the NuGet package Microsoft.Web.WebView2 1.0.3800.47).
+OUR_COPIES = {
+    "webview2-com": ["webview2-rs.txt"],
+    "webview2-com-macros": ["webview2-rs.txt"],
+    "webview2-com-sys": ["webview2-rs.txt", "webview2-loader.txt"],
+}
 RULE = "=" * 100
 
 
@@ -106,9 +114,13 @@ def main():
             font_features = features - {"default"}
             fonts = embedded_fonts(crate_dir, features)
             files += [crate_dir / "fonts" / f for f in sorted({FONT_LICENCES[font] for font in fonts})]
+        copies = [WINDOWS / "tools" / "licences" / f for f in OUR_COPIES.get(name, [])]
+        assert not (files and copies), f"{name} {version} now brings its licence: take it out of OUR_COPIES"
+        files += copies
         for f in dict.fromkeys(files):
+            shown = f.name if f in copies else f.relative_to(crate_dir).as_posix()
             texts.setdefault(tidy(f.read_text(encoding="utf-8", errors="replace")), []).append(
-                f"{name} {version} ({f.relative_to(crate_dir).as_posix()})")
+                f"{name} {version} ({shown})")
         licence = package.get("license") or f"see {package.get('license_file')}"
         only = "" if len(targets) == len(TARGETS) else f"  [{', '.join(t.split('-')[0] for t in targets)} only]"
         rows.append(f"{name} {version}  |  {licence}  |  {package.get('repository') or 'no repository named'}{only}")
