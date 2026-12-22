@@ -9,6 +9,8 @@ mod breaks;
 mod classic;
 mod dock;
 mod palette;
+#[allow(dead_code, reason = "the break screen and the pet's ring draw from it once they are plugged in")]
+mod pet_sheet;
 mod platform;
 // The parts that plug in use these; until they have all landed, some of it has no caller.
 #[allow(dead_code)]
