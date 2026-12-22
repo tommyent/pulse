@@ -14,7 +14,7 @@ use crate::{
     scenes::{Company, Ground, Screens},
     settings,
 };
-use eframe::egui::{self, Align2, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 use pulse_core::battery::sounds::find;
 use pulse_core::breaks::{self, BreakAction, BreakSettings, Phase, Simulated};
 use pulse_core::json::{Json, obj};
@@ -189,7 +189,10 @@ impl Feature for Breaks {
     fn draw_popup(&mut self, ui: &mut Ui, host: &mut Host) -> f32 {
         self.last_countdown = self.engine.countdown(now()).or(self.last_countdown);
         let Some(countdown) = self.last_countdown else { return PILL };
-        let bar = breaks::Colors::of(&self.engine.settings().color).bar;
+        let color = &self.engine.settings().color;
+        // A theme's own bar stands in for the default colour, never for one the person picked.
+        let themed = host.palette.break_bar().filter(|_| *color == breaks::scene::STANDARD.name);
+        let bar = themed.unwrap_or_else(|| palette::rgb(breaks::Colors::of(color).bar));
         let (click, width) = pill(ui, &countdown, host.palette, bar);
         self.pill_width = width;
         match click {
@@ -313,15 +316,15 @@ enum PillClick {
 
 /// The seconds in a ring that empties, and the break's length beside it. A click starts the break, the × skips it.
 /// Returns the width it needs.
-fn pill(ui: &mut Ui, countdown: &breaks::Countdown, palette: Palette, bar: u32) -> (Option<PillClick>, f32) {
+fn pill(ui: &mut Ui, countdown: &breaks::Countdown, palette: Palette, bar: Color32) -> (Option<PillClick>, f32) {
     let bounds = Rect::from_min_size(ui.max_rect().min, vec2(ui.max_rect().width(), PILL));
     let center = bounds.left_center() + vec2(7.0 + 19.0, 0.0);
     let seconds = countdown.left.max(0.0).ceil();
-    let text = |ui: &Ui, text: String, size, weight| {
-        let text = RichText::new(text).size(size).variation(b"wght", weight).color(palette.primary);
+    let text = |ui: &Ui, text: String, size, weight, color| {
+        let text = RichText::new(text).size(size).variation(b"wght", weight).color(color);
         egui::WidgetText::from(text).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Body)
     };
-    let label = text(ui, breaks::length_label(countdown.length), 13.0, 500.0);
+    let label = text(ui, breaks::length_label(countdown.length), 13.0, 500.0, palette.primary);
     let label_at = pos2(center.x + 19.0 + 9.0, center.y - label.size().y / 2.0);
     let start = Rect::from_min_max(bounds.min, pos2(label_at.x + label.size().x + 3.0, bounds.max.y));
     let skip = Rect::from_center_size(pos2(start.right() + 3.0 + 12.0, center.y), vec2(24.0, 24.0));
@@ -331,10 +334,14 @@ fn pill(ui: &mut Ui, countdown: &breaks::Countdown, palette: Palette, bar: u32) 
     start.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Break in {seconds} seconds. Start the break now"))
     });
-    ring::arc(ui.painter(), center, 19.0, Stroke::new(4.0, palette.track), 100.0);
     let left = (countdown.left / countdown.total * 100.0) as f32;
-    ring::arc(ui.painter(), center, 19.0, Stroke::new(4.0, palette::rgb(bar)), left);
-    let number = text(ui, format!("{seconds}"), 15.0, 600.0);
+    if palette.groove().is_some() {
+        ring::gauge(ui.painter(), center, 38.0, left, bar, palette);
+    } else {
+        ring::arc(ui.painter(), center, 19.0, Stroke::new(4.0, palette.track), 100.0);
+        ring::arc(ui.painter(), center, 19.0, Stroke::new(4.0, bar), left);
+    }
+    let number = text(ui, format!("{seconds}"), 15.0, 600.0, palette.on_ring());
     let at = Align2::CENTER_CENTER.anchor_size(center, number.size()).min;
     ui.painter().galley(at, number, palette.primary);
     ui.painter().galley(label_at, label, palette.primary);

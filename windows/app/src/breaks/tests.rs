@@ -1,5 +1,5 @@
 use super::*;
-use crate::{palette::tests::painted_shapes, plug::Plugs, prefs::Prefs};
+use crate::{palette::tests::painted_shapes, plug::Plugs, prefs::Prefs, themes::Dress};
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
 use pulse_core::battery::sounds::Sound;
 
@@ -222,6 +222,68 @@ fn the_usage_window_says_when_the_next_break_comes() {
     assert_eq!(App::new(&[]).plugs.features[0].usage_line(), None);
     let line = App::new(&[on(), ("longEnabled", false.into())]).plugs.features[0].usage_line();
     assert_eq!(line.as_deref(), Some("Next: micro in 20 min"));
+}
+
+/// The colours of the countdown's round strokes in a built-in theme, and of its seconds.
+fn countdown_in(theme: &str, color: Option<&str>) -> (Vec<Color32>, Color32, Palette) {
+    let mut settings = vec![on(), ("simulatedBreak", "micro".into())];
+    settings.extend(color.map(|color| ("color", color.into())));
+    let mut app = App::new(&settings);
+    let skin = pulse_core::themes::built_in(theme).unwrap().file.look.clone();
+    let palette = Palette::dressed(Box::leak(Box::new(Dress { skin, backdrop: None })));
+    app.plugs.host.palette = palette;
+    let Plugs { features, host, .. } = &mut app.plugs;
+    let mut out = app.ctx.run_ui(RawInput::default(), |ui| {
+        features[0].draw_popup(ui, host);
+    });
+    out.textures_delta.clear();
+    let (mut strokes, mut seconds) = (vec![], palette::CLEAR);
+    for shape in painted_shapes(&out) {
+        match shape {
+            Shape::Path(path) => match path.stroke.color {
+                egui::epaint::ColorMode::Solid(color) => strokes.push(color),
+                _ => unreachable!("a gradient in the countdown"),
+            },
+            Shape::Text(text) if text.galley.text() == "30" => seconds = text.galley.job.sections[0].format.color,
+            _ => {}
+        }
+    }
+    (strokes, seconds, palette)
+}
+
+#[test]
+fn a_themes_bar_stands_in_for_the_default_break_colour_only() {
+    let (strokes, _, palette) = countdown_in("newsprint", None);
+    assert_eq!(palette.break_bar(), Some(palette::rgb(0xC090E8)));
+    assert_eq!(strokes, [palette.track, palette::rgb(0xC090E8)]);
+    assert_eq!(countdown_in("newsprint", Some("rose")).0, [palette.track, palette::rgb(0xF2809A)]);
+}
+
+#[test]
+fn a_sculpted_theme_has_its_own_ring_in_the_countdown() {
+    let (strokes, seconds, palette) = countdown_in("espresso-brass", None);
+    assert_eq!(strokes, [], "a groove is a picture, not a stroke");
+    assert_ne!(palette.on_ring(), palette.primary);
+    assert_eq!(seconds, palette.on_ring());
+}
+
+#[test]
+fn backgrounds_chosen_in_appearance_are_the_next_breaks() {
+    use breaks::Collection::{V1, V2};
+    let ctx = egui::Context::default();
+    let (wake, mut feature) = (Wake::new(&ctx), Breaks::new(Signals::new(), &Wake::new(&ctx), None));
+    let mut plugs = Plugs::new(wake, Prefs::in_memory(), vec![]);
+    plugs.host.prefs.set(NAME, "enabled", true);
+    feature.tick(&mut plugs.host);
+    for chosen in [V2, V1, V2] {
+        plugs.host.prefs.set(NAME, "collection", chosen.key());
+        feature.tick(&mut plugs.host);
+        feature.engine.simulate("micro", now());
+        feature.engine.start_now(now());
+        let shown = feature.engine.screen(now()).unwrap().backdrop;
+        assert!(chosen.backdrops().contains(&shown), "{shown:?} isn't in {chosen:?}");
+        feature.engine.act(breaks::BreakAction::BackToWork, now());
+    }
 }
 
 #[test]
