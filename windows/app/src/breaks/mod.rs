@@ -6,7 +6,7 @@ mod pane;
 use crate::{
     agents::Shared,
     battery::all_sounds,
-    dock::Dock,
+    dock::{Dock, Edge},
     palette::{self, Palette},
     platform,
     plug::{Click, Feature, Host, Ink, Pane, Popup, Slot, SlotId, Spot, Wake},
@@ -85,6 +85,16 @@ impl Breaks {
 
     pub fn with_agents(self, agents: Shared) -> Self {
         Self { agents: Some(agents), ..self }
+    }
+
+    /// Who keeps the user company on the break screen.
+    fn company(&self, host: &Host) -> Company {
+        let shared = self.agents.as_ref();
+        Company {
+            agents: shared.map(|a| a.rex.agents()).unwrap_or_default(),
+            helpers: shared.map_or(0, |a| a.helpers.load(Ordering::Relaxed)),
+            pet_on_left: host.edge == Edge::Left,
+        }
     }
 
     fn want_agents(&self, on: bool) {
@@ -283,9 +293,8 @@ impl Feature for Breaks {
 
     fn windows(&mut self, ctx: &egui::Context, displays: &[Rect], host: &mut Host) {
         let Some(screen) = self.engine.screen(now()) else { return self.screens.hide() };
-        let ground = Ground { palette: Some(host.palette), glass: None };
-        let agents = self.agents.as_ref().map(|a| a.rex.agents()).unwrap_or_default();
-        let company = Company { agents, ..Company::default() };
+        let ground = Ground { palette: Some(host.palette) };
+        let company = self.company(host);
         let (asks, wake) = (self.asks.0.clone(), self.wake.clone());
         self.screens.show(ctx, displays, &screen, &company, &ground, move |action| {
             if asks.send(action).is_ok() {

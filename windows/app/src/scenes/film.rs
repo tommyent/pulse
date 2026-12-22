@@ -207,10 +207,9 @@ fn decoder(path: &Path) -> Option<impl Source + use<>> {
     crate::platform::film::Reader::open(path)
 }
 
-/// Waits for the wallpapers' decoder.
-#[cfg(windows)]
-fn picture(_: &Path) -> Option<ColorImage> {
-    None
+fn picture(path: &Path) -> Option<ColorImage> {
+    let still = crate::themes::read(path)?;
+    Some(ColorImage::from_rgba_unmultiplied([still.width, still.height], &still.rgba))
 }
 
 /// The films are Windows' to decode; elsewhere the app only runs for development.
@@ -229,11 +228,6 @@ fn decoder(_: &Path) -> Option<impl Source + use<>> {
         }
     }
     None::<Never>
-}
-
-#[cfg(not(windows))]
-fn picture(_: &Path) -> Option<ColorImage> {
-    None
 }
 
 /// The share of a normal curve below `x` standard deviations.
@@ -390,6 +384,26 @@ mod tests {
         }
         assert!(film.failed());
         std::fs::remove_file(folder.join("holiday-christmas.mp4")).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+    }
+
+    #[test]
+    fn with_animations_off_the_still_shows_instead() {
+        let folder = std::env::temp_dir().join(format!("pulse-still-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let poster = folder.join("holiday-christmas-poster.jpg");
+        // off Windows only PNGs are read, and they are known by their contents
+        std::fs::write(&poster, include_bytes!("../../../../docs/screenshots/rail-collapsed.png")).unwrap();
+        let ctx = Context::default();
+        let mut film = Film::open(&ctx, ViewportId::ROOT, &folder, &HOLIDAYS[1], true, 60.0).unwrap();
+        let since = Instant::now();
+        while film.frame(&ctx).is_none() && since.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!film.failed());
+        let want = crate::themes::read(&poster).unwrap();
+        assert_eq!(film.frame(&ctx).unwrap().0.resolution(), [want.width, want.height]);
+        std::fs::remove_file(&poster).unwrap();
         std::fs::remove_dir(&folder).unwrap();
     }
 

@@ -140,6 +140,11 @@ pub fn read(path: &Path) -> Option<Picture> {
     crate::platform::decode_picture(&std::fs::read(path).ok()?, glass::MAX_PICTURE_SIDE)
 }
 
+/// Pulse's own dark picture, which a break lies on at a finish. Decoded each time: call it off the UI thread.
+pub fn own_dark() -> Option<Picture> {
+    crate::platform::decode_picture(DEFAULTS[1], glass::MAX_PICTURE_SIDE)
+}
+
 struct Loaded {
     picture: Arc<Picture>,
     /// How far down the list of sources it was found: 0 for the one asked for.

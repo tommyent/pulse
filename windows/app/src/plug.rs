@@ -2,7 +2,7 @@
 //! draws its ring, opens its card, lists its pane, holds its alert and registers its shortcut.
 
 use crate::{
-    dock::Dock,
+    dock::{Dock, Edge},
     palette::Palette,
     prefs::Prefs,
     ring::Marks,
@@ -33,8 +33,8 @@ pub fn features(wake: &Wake, service: &Arc<dyn UsageService>) -> Vec<Box<dyn Fea
     vec![
         Box::new(crate::agents::Agents::from_system(wake, signals.clone(), agents.clone())),
         Box::new(crate::battery::Battery::new(wake)),
-        Box::new(crate::breaks::Breaks::new(signals.clone(), wake, folder.clone()).with_agents(agents)),
-        Box::new(crate::pet::CodexPet::new(signals, wake)),
+        Box::new(crate::breaks::Breaks::new(signals.clone(), wake, folder.clone()).with_agents(agents.clone())),
+        Box::new(crate::pet::CodexPet::new(signals, wake).with_agents(agents)),
         Box::new(crate::themes::Themes::new(wake, folder, if live { Dock::load().look } else { Default::default() })),
         Box::new(crate::connect::Connect::new(service)),
         Box::new(crate::updates::Updates::new(wake)),
@@ -364,6 +364,8 @@ pub struct Host {
     pub palette: Palette,
     /// "Show usage rings on desktop" is on. Every tick runs when it changes.
     pub rings: bool,
+    /// The edge the rail is docked to.
+    pub edge: Edge,
     /// The accounts switched on, in their order, for a card that offers `open_card` on one of their rings.
     pub accounts: Vec<ProviderId>,
     /// The look to change to, set in `tick` with `changed()`: a theme's file was edited, or its wallpaper is ready.
@@ -421,6 +423,7 @@ impl Plugs {
                 shortcuts: Shortcuts::default(),
                 palette: Palette::of(Default::default(), true),
                 rings: true,
+                edge: Dock::default().edge,
                 accounts: Vec::new(),
                 look: None,
                 wake,

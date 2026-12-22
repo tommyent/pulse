@@ -228,10 +228,27 @@ fn a_film_fills_the_screen_without_stretching() {
 #[test]
 fn a_light_look_lies_on_dark() {
     let classic = Palette::of(Look::Classic, true);
-    let ground = |look, dark| Ground { palette: Some(Palette::of(look, dark)), glass: None };
+    let ground = |look, dark| Ground { palette: Some(Palette::of(look, dark)) };
     assert_eq!(ground(Look::Windows, false).color(), classic.surface);
     assert_eq!(ground(Look::Windows, true).color(), Color32::from_gray(32));
     assert_eq!(Ground::default().color(), classic.surface);
+}
+
+#[test]
+fn at_a_finish_the_break_lies_on_pulses_picture_washed_for_white_words() {
+    assert_eq!(Ground::default().glass(), None);
+    let grey = Picture::new(64, 40, [120, 120, 120, 255].repeat(64 * 40)).unwrap();
+    let reading = WallpaperReading::read(&grey, (640.0, 400.0), &WallpaperCrop::default()).unwrap();
+    assert!(reading.wash > 0.0, "neither black nor white words can be read on this grey as it is");
+    for level in GlassLevel::ALL {
+        let worn = Ground { palette: Some(Palette::of(crate::themes::finished(level), true)) };
+        assert_eq!(worn.glass(), Some(level));
+        let done = behind(&grey, vec2(640.0, 400.0), 1.0, level).unwrap();
+        let frosted = 120.0 + 135.0 * level.frost_opacity();
+        let over = if reading.light { 0.0 } else { 255.0 };
+        let want = frosted + (over - frosted) * reading.wash;
+        assert!((f64::from(done.pixels()[0].r()) - want).abs() <= 1.0, "{level:?}: {:?}, not {want}", done.pixels()[0]);
+    }
 }
 
 #[test]

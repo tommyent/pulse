@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc,
 };
 use std::time::{Duration, Instant, SystemTime};
@@ -46,6 +46,8 @@ pub struct Shared {
     pub rex: Arc<RexAgents>,
     /// Rex is on this PC. Known from the first tick on.
     pub found: Arc<AtomicBool>,
+    /// The Codex pet's helpers at work, from the pet for the break screen.
+    pub helpers: Arc<AtomicUsize>,
 }
 
 /// The alert in the middle of the screen.
