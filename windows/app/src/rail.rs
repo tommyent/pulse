@@ -58,12 +58,13 @@ fn rail_metrics(area: Rect, vertical: bool, count: usize, cup: bool, expansion: 
     // Each stride includes a full gap. At the two ends replace its two half-gaps with the Mac rail's insets.
     let end = egui::lerp(14.0..=if vertical { 16.0 } else { 20.0 }, expansion);
     let gap = egui::lerp(10.0..=if vertical { 12.0 } else { 16.0 }, expansion);
-    let extra = egui::lerp(8.0..=2.0 * end - gap, faces).min(along);
+    let extra = (2.0 * end - gap).min(along);
     let max_stride = (along - extra) / count as f32;
     // A 52-point ring plus its caption: 6 + 19 below or 9 + 34 beside.
     let item = egui::lerp(28.0..=if vertical { 77.0 } else { 95.0 }, expansion);
-    let stride = egui::lerp(24.0..=item + gap, faces).min(max_stride);
-    let cross = egui::lerp(9.0..=egui::lerp(44.0..=76.0, expansion), faces);
+    let stride = (item + gap).min(max_stride);
+    // Minimized, 7 points of it stay on screen, as long as the resting rail.
+    let cross = egui::lerp(7.0..=egui::lerp(44.0..=76.0, expansion), faces);
     let length = count as f32 * stride + extra + cup;
     (if vertical { vec2(cross, length) } else { vec2(length, cross) }, stride, cross)
 }
@@ -159,6 +160,68 @@ impl Glide {
             }
         }
         self.offset.length() < 0.5 && self.velocity.length() < 10.0
+    }
+}
+
+/// The minimized rail and the 12 points beside it: together they are what a click, a drag or a rest takes hold of.
+fn sliver_handle(edge: dock::Edge, mut rect: Rect) -> Rect {
+    match edge {
+        dock::Edge::Left => rect.max.x += 12.0,
+        dock::Edge::Right => rect.min.x -= 12.0,
+        dock::Edge::Top => rect.max.y += 12.0,
+        dock::Edge::Bottom => rect.min.y -= 12.0,
+    }
+    rect
+}
+
+/// Something of the rail that goes between hidden (0) and shown (1) by SwiftUI's `smooth` spring.
+struct Motion {
+    value: f32,
+    velocity: f32,
+    shown: bool,
+    /// When `shown` last changed.
+    since: f64,
+    last: f64,
+}
+
+impl Motion {
+    fn at(shown: bool) -> Self {
+        Self { value: u8::from(shown) as f32, velocity: 0.0, shown, since: f64::NEG_INFINITY, last: 0.0 }
+    }
+
+    fn goal(&self) -> f32 {
+        u8::from(self.shown) as f32
+    }
+
+    /// Goes on to `now`, and returns the seconds that took: none at rest, however long ago the last frame was.
+    fn step(&mut self, shown: bool, now: f64, duration: f32) -> f32 {
+        let resting = self.value == self.goal();
+        if shown != self.shown {
+            (self.shown, self.since) = (shown, now);
+        }
+        let dt = if resting { 0.0 } else { (now - self.last).max(0.0) as f32 };
+        self.last = now;
+        let omega = std::f32::consts::TAU / duration;
+        let from = self.value - self.goal();
+        let push = self.velocity + omega * from;
+        let decay = (-omega * dt).exp();
+        let left = (from + push * dt) * decay;
+        self.velocity = (self.velocity - omega * push * dt) * decay;
+        self.value = self.goal() + left;
+        if left.abs() < 0.002 && self.velocity.abs() < 0.1 {
+            *self = Self { since: self.since, last: now, ..Self::at(shown) };
+        }
+        dt
+    }
+}
+
+/// What only one state of the rail shows: it comes `delay` after `since` over `rise` seconds, and goes over `fall`.
+fn fade(opacity: &mut f32, on: bool, since: f64, now: f64, dt: f32, [delay, rise, fall]: [f32; 3]) {
+    if !on {
+        *opacity = (*opacity - dt / fall).max(0.0);
+    } else {
+        let lit = ((now - since) as f32 - delay).clamp(0.0, dt.max(0.0));
+        *opacity = (*opacity + lit / rise).min(1.0);
     }
 }
 
@@ -326,7 +389,11 @@ pub struct Rail {
     preview: Option<crate::preview::Preview>,
     press: Option<Press>,
     glide: Option<Glide>,
-    shape: (f32, f32),
+    growth: Motion,
+    faces: Motion,
+    /// How far the numbers and the minimized rail's ticks have faded in.
+    captions: f32,
+    ticks: f32,
     drop_pending: bool,
     last_frame: Option<Rect>,
     window_frame: Option<Rect>,
@@ -357,7 +424,10 @@ impl Rail {
             preview: None,
             press: None,
             glide: None,
-            shape: (0.0, u8::from(!dock.tucked) as f32),
+            growth: Motion::at(false),
+            faces: Motion::at(!dock.tucked),
+            captions: 0.0,
+            ticks: u8::from(dock.tucked) as f32,
             drop_pending: false,
             last_frame: None,
             window_frame: None,
@@ -511,7 +581,8 @@ impl Rail {
         let global = if pointer_present || down || released { crate::platform::cursor().or(global) } else { global };
         // A native resize can redraw with the previous window-local pointer position.
         self.hover_px = if pointer_present { global.or(self.hover_px) } else { None };
-        let hover = self.hover_px.is_some_and(|p| (self.last_frame.unwrap_or(frame) * scale).contains(p));
+        let reach = |rect| if self.dock.tucked { sliver_handle(self.dock.edge, rect) } else { rect };
+        let hover = self.hover_px.is_some_and(|p| (reach(self.last_frame.unwrap_or(frame)) * scale).contains(p));
         let mut peeking = down && self.press.as_ref().is_some_and(|p| p.started_peeking);
         let hover_at_rest = hover && self.glide.is_none();
         if self.dock.tucked && self.dock.peek && hover_at_rest {
@@ -599,17 +670,29 @@ impl Rail {
             return None;
         }
         let duration = ui.style().animation_time;
-        let animate = |key, target: bool| {
-            // Measure from the toggle, even when the rail's previous frame was minutes ago.
-            let progress = ctx.animate_value_with_time(ui.make_persistent_id(key), u8::from(target) as f32, duration);
-            egui::emath::easing::cubic_in_out(progress)
-        };
         // Keep the drawn capsule's size during flight. A collapse at impact can cancel the rebound.
-        if duration == 0.0 || (self.glide.is_none() && release.is_none() && !(flight_press && drag.is_some())) {
-            self.shape = (animate("expanded rings", expanded), animate("visible ring faces", !tucked));
+        if duration == 0.0 || self.last_frame.is_none() {
+            (self.growth, self.faces) = (Motion::at(expanded), Motion::at(!tucked));
+            (self.captions, self.ticks) = (u8::from(expanded && !tucked) as f32, u8::from(tucked) as f32);
+        } else if self.glide.is_none() && release.is_none() && !(flight_press && drag.is_some()) {
+            // The Mac's times: numbers come as the growth ends and go before it shrinks; ticks come once the rings are out.
+            let grown = expanded && !tucked;
+            let dt = self.growth.step(expanded, time, 0.3).max(self.faces.step(!tucked, time, 0.35));
+            let since = self.growth.since.max(self.faces.since);
+            let (captions, ticks) = (&mut self.captions, &mut self.ticks);
+            fade(captions, grown, since, time, dt, [0.195, 0.105, 0.075]);
+            fade(ticks, tucked, self.faces.since, time, dt, [0.18, 0.16, 0.1]);
+            let resting = |m: &Motion| m.value == m.goal();
+            if !resting(&self.growth) || !resting(&self.faces) {
+                ctx.request_repaint();
+            } else {
+                (*captions, *ticks) = (u8::from(grown) as f32, u8::from(tucked) as f32);
+            }
+        } else {
+            (self.growth.last, self.faces.last) = (time, time);
         }
-        let (expansion, faces) = self.shape;
-        let caption_opacity = egui::remap_clamp(expansion.min(faces), 0.82..=1.0, 0.0..=1.0);
+        let (expansion, faces) = (self.growth.value, self.faces.value);
+        let caption_opacity = self.captions;
         let rail_size = |expansion, faces| rail_metrics(area, vertical, count, cup, expansion, faces);
         let (size, stride, cross) = rail_size(expansion, faces);
         let docked = |size| {
@@ -680,7 +763,8 @@ impl Rail {
         let surface = bounds.intersect(actual);
         #[cfg(windows)]
         {
-            let clip = resting_clip(drag.is_some() || flying, size, target, full_size, surface, actual, scale);
+            let shown = if tucked { sliver_handle(self.dock.edge, bounds).intersect(actual) } else { surface };
+            let clip = resting_clip(drag.is_some() || flying, size, target, full_size, shown, actual, scale);
             let presented = self.settled.presented(clip, ctx.cumulative_frame_nr());
             self.region.apply(if presented { clip } else { None });
             if clip.is_some() && !presented {
@@ -733,6 +817,9 @@ impl Rail {
             if index + 1 == count + usize::from(shows_cup) {
                 rect.max[axis] = bounds.max[axis];
             }
+            if tucked {
+                rect = sliver_handle(self.dock.edge, rect);
+            }
             let response = ui.interact(rect, ui.scope_id().with(&slot.id), Sense::click_and_drag());
             let action = if tucked { "Restore rings" } else { slot.action };
             let label = format!("{} · {action}. {}", slot.name, slot.value);
@@ -740,7 +827,7 @@ impl Rail {
             if response.has_focus() {
                 ui.painter().rect_stroke(rect.shrink(1.0), 4, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
             }
-            if faces < 1.0
+            if self.ticks > 0.0
                 && let Some(Tick { length, color, dot }) = slot.tick
             {
                 let axis = if vertical { Vec2::Y } else { Vec2::X };
@@ -749,7 +836,7 @@ impl Rail {
                 if slot.stale {
                     painter.set_opacity(palette.stale);
                 }
-                painter.multiply_opacity(1.0 - faces);
+                painter.multiply_opacity(self.ticks);
                 painter.line_segment([center - tick, center + tick], Stroke::new(3.0, color));
                 if dot {
                     painter.circle_filled(center - tick - axis * 4.0, 2.0, palette.alert);
@@ -1282,8 +1369,8 @@ mod tests {
             let mut rail = Rail::new(&ctx, None, Dock { edge, ..Dock::default() });
             rail.fixed_window = fixed_window;
             let mut widths = Vec::new();
-            for step in 0..40 {
-                let expanded = (1..20).contains(&step);
+            for step in 0..80 {
+                let expanded = (1..40).contains(&step);
                 rail.set_preview(
                     Some(if expanded { crate::preview::Preview::Expanded } else { crate::preview::Preview::Collapsed }),
                     &report,
@@ -1326,7 +1413,7 @@ mod tests {
                     .collect();
                 assert_eq!(tracks.len(), 5);
                 assert!(captions.iter().all(|c| tracks.iter().all(|r| !c.intersects(*r))));
-                if step == 19 {
+                if step == 39 {
                     assert_eq!(captions.len(), 5);
                 } else if frame.size().min_elem() < 55.0 {
                     assert!(captions.is_empty());
@@ -1338,7 +1425,7 @@ mod tests {
                         ViewportCommand::InnerSize(_) | ViewportCommand::OuterPosition(_)
                     )));
                 }
-                if step > 0 && (fixed_window || step == 6 || step == 26) {
+                if step > 0 && (fixed_window || step == 6 || step == 46) {
                     let surface = out
                         .shapes
                         .iter()
@@ -1361,10 +1448,38 @@ mod tests {
                 assert!((gap - 16.0).abs() < 0.001);
                 widths.push(if edge.vertical() { frame.width() } else { frame.height() });
             }
-            assert_eq!(widths[0], widths[39]);
-            assert_eq!(widths[19], 76.0);
-            assert!(widths[0] < widths[6] && widths[6] < widths[19]);
-            assert!(widths[39] < widths[26] && widths[26] < widths[19]);
+            assert_eq!(widths[0], widths[79]);
+            assert_eq!(widths[39], 76.0);
+            assert!(widths[0] < widths[6] && widths[6] < widths[39]);
+            assert!(widths[79] < widths[46] && widths[46] < widths[39]);
+        }
+    }
+
+    #[test]
+    fn growth_and_its_numbers_keep_the_macs_times() {
+        // SwiftUI's smooth(0.3) has gone 1 - (1 + w t) exp(-w t) of the way, w = 2 pi / 0.3, however the frames fall.
+        for frames in [1, 7, 60] {
+            let mut growth = Motion::at(false);
+            let mut captions = 0.0;
+            assert_eq!(growth.step(true, 100.0, 0.3), 0.0, "the time at rest doesn't count");
+            for i in 1..=frames {
+                let now = 100.0 + 0.15 * f64::from(i) / f64::from(frames);
+                let dt = growth.step(true, now, 0.3);
+                fade(&mut captions, true, growth.since, now, dt, [0.195, 0.105, 0.075]);
+            }
+            assert!((growth.value - 0.8210).abs() < 0.001, "{} in {frames}", growth.value);
+            assert_eq!(captions, 0.0);
+            for (now, expected) in [(100.195, 0.0), (100.2475, 0.5), (100.3, 1.0)] {
+                let dt = growth.step(true, now, 0.3);
+                fade(&mut captions, true, growth.since, now, dt, [0.195, 0.105, 0.075]);
+                assert!((captions - expected).abs() < 0.001, "{captions} at {now}");
+            }
+            growth.step(true, 100.5, 0.3);
+            assert_eq!(growth.value, 1.0);
+            growth.step(false, 200.0, 0.3);
+            let dt = growth.step(false, 200.075, 0.3);
+            fade(&mut captions, false, growth.since, 200.075, dt, [0.195, 0.105, 0.075]);
+            assert!(captions < 0.001 && growth.value > 0.5, "the numbers are gone before the rail has shrunk");
         }
     }
 
@@ -1792,9 +1907,9 @@ mod tests {
         rail.fixed_window = fixed_window;
         pointer_frame(&mut rail, &ctx, &report, 0.0, None, None);
         let tick = rail.last_frame.unwrap().center();
-        pointer_frame(&mut rail, &ctx, &report, 0.1, Some(tick), None);
-        pointer_frame(&mut rail, &ctx, &report, 0.6, None, None);
-        pointer_frame(&mut rail, &ctx, &report, 0.9, None, None);
+        pointer_frame(&mut rail, &ctx, &report, 0.02, Some(tick), None);
+        pointer_frame(&mut rail, &ctx, &report, 0.44, None, None);
+        pointer_frame(&mut rail, &ctx, &report, 0.96, None, None);
         let peek = rail.last_frame.unwrap();
         assert_eq!(peek.width(), 76.0);
         let grab = peek.center();
@@ -1809,9 +1924,9 @@ mod tests {
         for i in 1..=20 {
             pointer_frame(&mut rail, &ctx, &report, 1.42 + f64::from(i) / 60.0, None, None);
         }
-        assert_eq!(rail.last_frame.unwrap().width(), 9.0);
-        pointer_frame(&mut rail, &ctx, &report, 1.90, None, None);
-        pointer_frame(&mut rail, &ctx, &report, 2.15, None, None);
+        assert!(rail.last_frame.unwrap().width() < 44.0, "the pointer hasn't rested on it for long enough yet");
+        pointer_frame(&mut rail, &ctx, &report, 2.20, None, None);
+        pointer_frame(&mut rail, &ctx, &report, 3.00, None, None);
         assert_eq!(rail.last_frame.unwrap().width(), peek.width());
     }
 
@@ -2019,10 +2134,14 @@ mod tests {
         assert!(rail.glide.is_none());
         assert!(rail.take_settled_drop());
         paint(&mut rail, vec![]);
+        paint(&mut rail, vec![]);
         let tucked = paint(&mut rail, vec![]);
-        assert!(tucked.width() < compact.width());
+        assert_eq!((tucked.width(), tucked.height()), (7.0, compact.height()));
         assert_eq!(tucked.right(), screen.right());
         let tick = tucked.min + vec2(tucked.width() / 2.0, 16.0);
+        let beside = tick - vec2(tucked.width() / 2.0 + 11.0, 0.0);
+        assert!(sliver_handle(rail.dock.edge, tucked).contains(beside), "11 points beside it still takes hold");
+        assert!(!sliver_handle(rail.dock.edge, tucked).contains(beside - vec2(2.0, 0.0)));
         rail.dock.peek = true;
         assert_eq!(paint(&mut rail, vec![Event::PointerMoved(tick)]).width(), tucked.width());
         paint(&mut rail, vec![]);
@@ -2030,6 +2149,7 @@ mod tests {
         assert!(paint(&mut rail, vec![]).width() > compact.width());
         assert!(rail.dock.tucked);
         paint(&mut rail, vec![Event::PointerGone]);
+        paint(&mut rail, vec![]);
         assert_eq!(paint(&mut rail, vec![]).width(), tucked.width());
         paint(&mut rail, vec![]);
         paint(&mut rail, vec![Event::PointerMoved(tick), button(tick, true)]);
