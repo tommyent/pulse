@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 /// Every feature of the app. Each adds its own line; the order here means nothing. Ask the service for a refresh only
 /// after a click or a result, never while drawing.
-pub fn features(wake: &Wake, _service: &Arc<dyn UsageService>) -> Vec<Box<dyn Feature>> {
+pub fn features(wake: &Wake, service: &Arc<dyn UsageService>) -> Vec<Box<dyn Feature>> {
     // The lock, sleep, idle time and calls: clone it into any feature that holds back for them.
     let signals = pulse_core::signals::Signals::new();
     // A preview keeps nothing and hears nothing.
@@ -36,6 +36,7 @@ pub fn features(wake: &Wake, _service: &Arc<dyn UsageService>) -> Vec<Box<dyn Fe
         Box::new(crate::breaks::Breaks::new(signals.clone(), wake, folder).with_agents(agents)),
         Box::new(crate::pet::CodexPet::new(signals, wake)),
         // themes
+        Box::new(crate::connect::Connect::new(service)),
         Box::new(crate::updates::Updates::new(wake)),
     ]
 }
@@ -180,7 +181,6 @@ pub trait Feature: Send {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // the sign-in part gives them
 pub enum SignIn {
     Connect,
     Disconnect,
