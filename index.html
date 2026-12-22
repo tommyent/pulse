@@ -144,7 +144,8 @@ h1 em { font-style: normal; color: var(--bar); }
 [data-logos="off"] .ring .icon { display: none; }
 [data-logos="off"] .ring .glyph { display: block; }
 .pct { font-size: 15px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ring.side .mark { position: absolute; left: 13px; top: 13px; width: 26px; height: 26px; color: var(--p-label); }
+.ring.side .mark { position: absolute; left: 13px; top: 13px; width: 26px; height: 26px; object-fit: contain; color: var(--p-label); }
+html:not([data-logos="off"]) .ring.side svg.mark, [data-logos="off"] .ring.side img.mark { display: none; }
 .ring.agents .bubble { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #1f1f22; box-shadow: 0 0 0 1px rgba(255,255,255,.28); overflow: hidden; }
 .ring.agents .bubble img { width: 12px; height: 12px; margin: 3px; object-fit: contain; }
 .ring.agents .b1 { left: 8px; top: 18px; z-index: 2; }
@@ -475,6 +476,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
 
 <footer>
   <span>Pulse is an independent project, not affiliated with Anthropic, OpenAI, xAI or Google. Claude, Codex, Grok and Antigravity are their owners' trademarks.</span>
+  <span>The Inbox ring shows the mascot of <a href="https://github.com/backnotprop/plannotator">Plannotator</a>, used under its <a href="assets/inbox-LICENSE.txt">MIT licence</a>.</span>
   <span><a href="https://github.com/tommyent/pulse/blob/main/LICENSE">MIT licence</a></span>
 </footer>
 
@@ -490,7 +492,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
     <span class="pct" aria-hidden="true">2</span><i class="tick" style="--c:var(--p-orange);--used:70"></i>
   </a>
   <a class="item" href="#agents" aria-label="Plannotator Inbox, sample: 2 threads waiting on you">
-    <span class="ring inbox side"><svg class="arcs" viewBox="0 0 52 52" aria-hidden="true"><circle class="track" cx="26" cy="26" r="26"/><circle class="arc" cx="26" cy="26" r="26" style="stroke:var(--p-orange);stroke-dasharray:163.36 163.36"/></svg><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 6.2 6h11.6L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 13.5h4.2l1.3 2h5l1.3-2H20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+    <span class="ring inbox side"><svg class="arcs" viewBox="0 0 52 52" aria-hidden="true"><circle class="track" cx="26" cy="26" r="26"/><circle class="arc" cx="26" cy="26" r="26" style="stroke:var(--p-orange);stroke-dasharray:163.36 163.36"/></svg><img class="mark" src="assets/inbox.png" alt=""><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 6.2 6h11.6L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 13.5h4.2l1.3 2h5l1.3-2H20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
     <span class="pct" aria-hidden="true">2</span><i class="tick" style="--c:var(--p-orange);--used:50"></i>
   </a>
   <a class="item" href="#rings" data-ring="claude" data-used="42" data-week="61" data-cap="22"></a>
