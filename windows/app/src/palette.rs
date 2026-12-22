@@ -175,7 +175,6 @@ impl Palette {
     }
 
     /// The battery ring at a normal charge.
-    #[allow(dead_code)] // until the battery ring lands
     pub fn battery(self) -> Color32 {
         if self.light() { Color32::from_rgb(52, 199, 89) } else { Color32::from_rgb(48, 209, 88) }
     }

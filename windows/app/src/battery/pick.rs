@@ -1,11 +1,12 @@
 //! Windows' own dialog for choosing sound files, and whether it can play one. Both block, so not on the window thread.
 
 use pulse_core::battery::sounds::EXTENSIONS;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Media::MediaFoundation::{
-    MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_VERSION, MFCreateSourceReaderFromURL, MFSTARTUP_LITE, MFShutdown,
-    MFStartup,
+    MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_VERSION, MFCreateSourceReaderFromURL, MFSTARTUP_LITE, MFShutdown, MFStartup,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -49,7 +50,7 @@ unsafe fn ask(owner: HWND) -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
         for i in 0..chosen.GetCount()? {
             let name = chosen.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
-            files.push(PathBuf::from(HSTRING::from_wide(name.as_wide())));
+            files.push(PathBuf::from(OsString::from_wide(name.as_wide())));
             CoTaskMemFree(Some(name.0 as _));
         }
         Ok(files)

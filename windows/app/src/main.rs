@@ -5,6 +5,7 @@ mod accessibility;
 mod agents;
 mod alert;
 mod atlas;
+mod battery;
 mod breaks;
 mod classic;
 mod dock;
@@ -237,6 +238,7 @@ fn main() -> eframe::Result {
     if let Some(next) = relaunch::after(end, attempt, started.elapsed()) {
         relaunch::start(next);
     }
+    pulse_core::providers::grok::finish_refresh(std::time::Duration::from_secs(5));
     // A panic goes on as it would have without the catch, so this process ends with the exit code it always had.
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }

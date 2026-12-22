@@ -11,7 +11,7 @@ use crate::{
     ring,
     settings::{caption, divider, row, section, toggle_row},
 };
-use eframe::egui::{self, Align, Color32, Layout, Painter, Pos2, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align, Color32, Layout, Painter, Pos2, Rect, RichText, Stroke, Ui, pos2, vec2};
 use pulse_core::battery::{
     Alerts, Details, Level, Reading, Settings, alert_text, alert_title, push_text, pushover,
     sounds::{self, Sound},
@@ -403,9 +403,8 @@ impl Feature for Battery {
             "An alert stays on screen with its sound until you click Dismiss or plug in. It never goes to Windows' notifications.",
         ));
         if reading.simulated {
-            let palette = Palette::of(look, ui.visuals().dark_mode);
             let text = "Simulated battery. Take simulatedBattery out of settings.json to return to the real one.";
-            ui.label(RichText::new(text).size(12.0).color(palette.alert));
+            ui.label(RichText::new(text).size(12.0).color(host.palette.alert));
         }
         if s != self.settings {
             for (key, value) in s.saved() {
@@ -421,12 +420,9 @@ impl Feature for Battery {
         self.alert.is_some()
     }
 
-    fn alert(&mut self, ui: &mut Ui, _: &mut Host) {
+    fn alert(&mut self, ui: &mut Ui, host: &mut Host) {
         let Some(level) = self.alert else { return };
-        let palette = Palette {
-            alert: ui.visuals().error_fg_color,
-            ..Palette::of(crate::dock::Look::Windows, ui.visuals().dark_mode)
-        };
+        let palette = host.palette;
         ui.vertical_centered(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(56.0, 40.0), egui::Sense::hover());
             let charge = if level == Level::Critical { 0 } else { 25 };
@@ -494,7 +490,7 @@ mod tests {
     }
 
     fn texts(ctx: &egui::Context, mut draw: impl FnMut(&mut Ui)) -> Vec<String> {
-        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(520.0, 900.0)));
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(520.0, 900.0)));
         let mut out = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| draw(ui));
         out.textures_delta.clear();
         crate::palette::tests::painted_shapes(&out)

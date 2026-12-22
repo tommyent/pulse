@@ -2,8 +2,8 @@
 //! `pulse usage` show. The UI depends on `UsageService` and the `model` types only.
 
 pub mod agents;
-pub mod breaks;
 pub mod battery;
+pub mod breaks;
 pub mod http;
 pub mod inbox;
 pub mod json;

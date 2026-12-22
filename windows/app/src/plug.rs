@@ -31,7 +31,7 @@ pub fn features(wake: &Wake) -> Vec<Box<dyn Feature>> {
     let agents = crate::agents::Shared::default();
     vec![
         Box::new(crate::agents::Agents::from_system(wake, signals.clone(), agents.clone())),
-        // battery
+        Box::new(crate::battery::Battery::new(wake)),
         Box::new(crate::breaks::Breaks::new(signals.clone(), wake, folder).with_agents(agents)),
         Box::new(crate::pet::CodexPet::new(signals, wake)),
         // themes
