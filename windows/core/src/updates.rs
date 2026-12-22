@@ -2,7 +2,7 @@
 //! version, its Setup file, that file's size, notes and signature; and `signature` over that exact text. Nothing in it is
 //! believed before the signature holds, and nothing runs before the file's own signature does.
 //!
-//! Off while `CONFIG` is `None`: no check, no menu item, no question.
+//! `windows/tools/update-feed.py` writes the feed. With `CONFIG` as `None` there is no check, menu item or question.
 
 use crate::json::Json;
 use crate::time::{secs_between, try_from_unix, unix_secs};
@@ -27,8 +27,15 @@ pub struct Config {
     pub public_key: [u8; 32],
 }
 
-/// Set once there is a feed and a public key; until then the updater is off.
-pub const CONFIG: Option<Config> = None;
+/// The private half of the key is in the Keychain of the Mac that makes the releases, apart from the Mac app's own.
+pub const CONFIG: Option<Config> = Some(Config {
+    feed: "https://tommyent.github.io/pulse/windows-update.json",
+    file_host: "github.com",
+    public_key: [
+        0x1b, 0x5c, 0x13, 0x67, 0xe0, 0x7a, 0xb4, 0x07, 0x2d, 0x3f, 0x4a, 0x6e, 0xc7, 0x5a, 0x00, 0x39, 0x35, 0xbc,
+        0x15, 0xbc, 0x94, 0xfd, 0x81, 0x22, 0x47, 0x1e, 0x35, 0xd7, 0x03, 0xd6, 0xa4, 0x51,
+    ],
+});
 
 /// How often the feed is read, Sparkle's default.
 const INTERVAL_SECS: f64 = 86_400.0;
@@ -321,8 +328,16 @@ mod tests {
     }
 
     #[test]
-    fn off_until_there_is_a_key() {
-        assert!(CONFIG.is_none(), "no feed is published and no key made");
+    fn the_key_here_is_the_one_that_signs_releases() {
+        // Made by the private half, which stays in a Keychain: windows/tools/update-feed.py signs with it.
+        let sample = signature(
+            "b260f6314ffa60704d661488677100d72de5e5cce937c4f890fede93b5b5d9c8\
+             0d117ca3407d88443f3f532bdc43a616067008312db20d5532cb3c9d30dcf60c",
+        )
+        .unwrap();
+        let config = CONFIG.expect("the updater is on");
+        assert!(verify(&config.public_key, b"Pulse for Windows", &sample));
+        assert!(config.feed.starts_with("https://"));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use crate::{
 };
 use eframe::egui::{self, Align, Context, Frame, Layout, Rect, RichText, Ui, ViewportId, vec2};
 use pulse_core::updates::{self, Config, Due, Fetch, NOT_INSTALLED, Prefs, Setup, Update};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, SystemTime};
@@ -51,7 +51,14 @@ enum News {
 }
 
 fn config() -> Option<Config> {
-    updates::CONFIG.filter(|_| cfg!(windows) && Preview::requested().is_none())
+    let here = || std::env::current_exe().is_ok_and(|exe| installed(&exe));
+    updates::CONFIG.filter(|_| cfg!(windows) && Preview::requested().is_none() && here())
+}
+
+/// Whether Setup installed this copy: it leaves its uninstaller beside it. Setup replaces no other copy, so one from a
+/// zip would stay as it is and get a second Pulse next to it.
+fn installed(exe: &Path) -> bool {
+    exe.with_file_name("unins000.exe").exists()
 }
 
 fn window_id() -> ViewportId {
@@ -344,8 +351,19 @@ mod tests {
     }
 
     #[test]
+    fn only_the_copy_setup_installed_updates_itself() {
+        let dir = std::env::temp_dir().join(format!("pulse-installed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("pulse-app.exe");
+        assert!(!installed(&exe), "from a zip");
+        std::fs::write(dir.join("unins000.exe"), "").unwrap();
+        assert!(installed(&exe));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn off_without_a_feed_and_a_key() {
-        assert!(config().is_none());
+        assert!(config().is_none(), "tests don't run from Setup's folder");
         let (mut updates, mut plugs) = run(None, &Prefs { launched_before: true, ..Prefs::default() });
         assert_eq!(updates.tick(&mut plugs.host), None);
         updates.check_for_updates(&mut plugs.host);

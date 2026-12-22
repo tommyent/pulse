@@ -2,7 +2,7 @@
 
 The Windows version of [Pulse](../README.md): usage rings for Claude, Codex, Grok and Antigravity, alerts before a limit runs out, and rings for your Rex agents and the Plannotator Inbox. It uses your own provider sign-ins. No Pulse account, AI API keys or backend.
 
-Pulse for Windows is not signed and doesn't update itself: a new version is a new Setup file.
+Pulse for Windows is not signed. Installed with Setup, it updates in the app.
 
 Windows 10 or later. x64 or ARM64.
 
@@ -42,7 +42,11 @@ To quit, right-click that icon and choose **Quit Pulse**.
 
 Setup installs Pulse for your Windows user, in `%LOCALAPPDATA%\Programs\Pulse`, and doesn't ask for an administrator. It adds Pulse to the Start menu and to Windows' list of installed apps, and it adds no desktop icon and no `PATH` entry. Installing over an older copy closes a running Pulse first. To run `pulse.exe usage`, use its full path, `%LOCALAPPDATA%\Programs\Pulse\pulse.exe`: **Settings → Agents → Usage command** shows the line with it.
 
-**Without Setup.** The same release has a zip for x64 and one for ARM64. Unzip one, keep `pulse-app.exe` and `pulse.exe` in the same folder, and open `pulse-app.exe`.
+**Without Setup.** The same release has a zip for x64 and one for ARM64. Unzip one, keep `pulse-app.exe` and `pulse.exe` in the same folder, and open `pulse-app.exe`. This copy doesn't update itself: a new version is a new zip.
+
+### Updates
+
+The second time you open Pulse after installing it with Setup, it asks whether to check for updates by itself, once a day. **Check for Updates…** in the More menu checks at any time. Pulse installs an update only when its signature matches the key built into Pulse.
 
 ### If Windows stops it
 
@@ -123,6 +127,10 @@ cargo check --locked --target x86_64-pc-windows-msvc --workspace --all-targets
 Set `PULSE_STUB` to run the app on made-up numbers and leave every sign-in alone: `typical`, `trouble`, `near-limit`, `near-limit-delayed` or `first-launch`. Off Windows the app always runs this way and never reads a real sign-in.
 
 A fixture preview holds one view open for pictures: start the app with `PULSE_STUB` and `PULSE_PREVIEW` set (`settings`, `rail-collapsed`, `rail-expanded`, `card`, `alert`, `about` and more in `app/src/preview.rs`). On Windows the view is the one `PULSE_PREVIEW` names at start. Started from a macOS terminal, the preview also takes a word and Enter in that terminal: `windows` or `gloss` to switch looks, `light` or `dark`, another view's name, or `done`.
+
+### The update feed
+
+Installed copies read `windows-update.json` from the project's site. `python3 tools/update-feed.py` writes it for a finished Setup file, on a Mac, and signs both with the update key in the login Keychain (Sparkle's `generate_keys --account io.github.tommyent.pulse.windows`). Its public half is in `core/src/updates.rs`.
 
 ### Third-party notices
 
