@@ -75,6 +75,8 @@ struct CoreState {
     agy: AgyPause,
     /// A fetch that hasn't ended, even after its pass gave up on it: not started again until it does.
     fetching: [bool; 4],
+    /// A disconnect during this pass invalidates even a successful reply still on its way.
+    forgotten: [bool; 4],
     refreshing: bool,
     again: bool,
     started: bool,
@@ -118,8 +120,16 @@ impl LiveService {
             snap.health = Health::Stale;
         }
         let agy = AgyPause::restoring(saved.agy_hold, Instant::now(), marker());
-        let state =
-            CoreState { snapshots, saved, agy, fetching: [false; 4], refreshing: false, again: false, started: false };
+        let state = CoreState {
+            snapshots,
+            saved,
+            agy,
+            fetching: [false; 4],
+            forgotten: [false; 4],
+            refreshing: false,
+            again: false,
+            started: false,
+        };
         let inner = Core {
             dir,
             fetch,
@@ -174,6 +184,7 @@ impl UsageService for LiveService {
         {
             let mut s = self.inner.lock();
             s.snapshots[id as usize] = None;
+            s.forgotten[id as usize] = true;
             let _ = storage::save_snapshots(&self.inner.dir.join("snapshots.json"), &s.snapshots);
         }
         self.inner.emit(Event::ProviderUpdated(id));
@@ -283,6 +294,7 @@ impl Core {
         let ids: Vec<ProviderId> = {
             let mut s = self.lock();
             s.agy.pass_started(Instant::now(), marker);
+            s.forgotten.fill(false);
             let paused = s.agy.paused;
             let wanted: Vec<ProviderId> = s
                 .saved
@@ -332,6 +344,9 @@ impl Core {
         let id = snap.id;
         let crossed = {
             let mut s = self.lock();
+            if s.forgotten[id as usize] {
+                return;
+            }
             if id == ProviderId::Antigravity {
                 s.agy.update(&snap, Instant::now(), (self.marker)());
                 s.saved.agy_hold = s.agy.hold();
@@ -495,6 +510,26 @@ mod tests {
         until_finished(&rx);
         let p = &service.report(SystemTime::now()).providers[0];
         assert_eq!((p.health, p.windows.len(), p.web_session), (Health::ProviderError, 0, false));
+    }
+
+    #[test]
+    fn disconnect_discards_a_reading_already_under_way() {
+        let dir = TempDir::new("live-disconnect");
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let release = gate.clone();
+        let fetch: FetchFn = Arc::new(move |id, now| {
+            release.wait();
+            AccountSnapshot { source: Source::OfficialUsagePage, ..reading(id, 99.0, now) }
+        });
+        let service = LiveService::with_parts(dir.0.clone(), fetch, no_marker(), clock(), PROVIDER_LIMIT).unwrap();
+        service.set_prefs(AccountPrefs { enabled: vec![ProviderId::Claude], ..AccountPrefs::default() });
+        let rx = collect(&service);
+        service.refresh();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(Event::RefreshStarted));
+        service.forget(ProviderId::Claude);
+        gate.wait();
+        assert_eq!(until_finished(&rx), [Event::ProviderUpdated(ProviderId::Claude)]);
+        assert!(service.report(SystemTime::now()).providers[0].windows.is_empty());
     }
 
     #[test]

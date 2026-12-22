@@ -127,9 +127,7 @@ impl Feature for Connect {
                 if let Some(browser) = &web.browser {
                     browser.clear(account);
                 }
-                if account == ProviderId::Claude {
-                    service.forget(account); // a slow page mustn't keep the old numbers as stale
-                }
+                service.forget(account); // a recheck skips disabled accounts and can keep stale numbers
                 service.recheck();
             }
         }
@@ -285,7 +283,7 @@ mod tests {
         assert_eq!(heard_of, ["clear claude", "forget claude", "recheck"]);
         assert!(!web.claude_connected() && web.grok().is_some());
         let heard_of = press(&mut feature, &heard, ProviderId::Grok, SignIn::Disconnect);
-        assert_eq!(heard_of, ["clear grok", "recheck"]);
+        assert_eq!(heard_of, ["clear grok", "forget grok", "recheck"]);
         assert!(web.grok().is_none());
     }
 

@@ -276,7 +276,7 @@ impl Details {
     /// PC draws. A non-breaking space keeps each number with its unit.
     pub fn power(&self, reading: Reading) -> Option<String> {
         let watts = self.battery_watts?;
-        if self.charging && watts >= 0.1 {
+        if reading.on_ac && self.charging && watts >= 0.1 {
             Some(format!("Charging at {watts:.1}\u{a0}W"))
         } else if !reading.on_ac && watts < 0.0 {
             Some(format!("The PC is using {:.1}\u{a0}W", -watts))
@@ -468,6 +468,7 @@ mod tests {
             ["The PC is using 8.0\u{a0}W", "Maximum Capacity 95%", "1 cycle", "Battery saver is on"]
         );
         assert_eq!(draining.power(ac(64)), None, "just plugged in, the rate is still the old one");
+        assert_eq!(charging.power(on(64)), None, "just unplugged, the charging rate is still the old one");
         let idle = Details::of(false, false, &[Pack { rate: Some(0), ..pack }]);
         assert_eq!((idle.status(ac(100)), idle.power(ac(100))), ("100% · Plugged in, fully charged".into(), None));
         assert_eq!(idle.status(ac(80)), "80% · Plugged in, not charging");

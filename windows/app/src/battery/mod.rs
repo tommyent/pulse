@@ -55,7 +55,7 @@ pub struct Battery {
 
 impl Battery {
     pub fn new(wake: &Wake) -> Self {
-        #[cfg(windows)]
+        #[cfg(all(windows, not(test)))]
         {
             let wake = wake.clone();
             pulse_core::battery::watch(move || wake.now());
@@ -177,25 +177,28 @@ impl Battery {
 }
 
 fn previewing() -> bool {
-    Preview::requested().is_some()
+    cfg!(test) || Preview::requested().is_some()
 }
 
 /// The person's imported sounds, then Windows' own, for any sound picker. `sounds::find` gives a chosen one's file.
 pub fn all_sounds() -> Vec<Sound> {
+    if cfg!(test) {
+        return Vec::new();
+    }
     pulse_core::storage::data_dir().map(|dir| sounds::all(&sounds::folders(&dir))).unwrap_or_default()
 }
 
 fn read() -> Option<Reading> {
-    #[cfg(windows)]
+    #[cfg(all(windows, not(test)))]
     return pulse_core::battery::read();
-    #[cfg(not(windows))]
+    #[cfg(any(not(windows), test))]
     None
 }
 
 fn read_details() -> Details {
-    #[cfg(windows)]
+    #[cfg(all(windows, not(test)))]
     return pulse_core::battery::details();
-    #[cfg(not(windows))]
+    #[cfg(any(not(windows), test))]
     Details::default()
 }
 
@@ -478,7 +481,7 @@ mod tests {
     use super::*;
     use crate::plug::{Plugs, tests::plugs};
 
-    /// The feature on a made-up battery, ticked once. A development build has no sounds and no real battery.
+    /// The feature on a made-up battery, ticked once. Tests use no real battery, sounds or push keys.
     fn on(spec: &str, settings: &[(&str, pulse_core::json::Json)]) -> (egui::Context, Battery, Plugs) {
         let ctx = egui::Context::default();
         let mut plugs = plugs(&ctx, Vec::new());
@@ -603,7 +606,7 @@ mod tests {
         ] {
             assert!(shown.iter().any(|t| t == text), "{text}: {shown:?}");
         }
-        assert!(shown.iter().any(|t| t.starts_with("Push to your phone when critical\nNeeds Pushover's")));
+        assert!(shown.iter().any(|t| t.starts_with("Push to your phone when critical\nOff in a preview")));
         assert!(!shown.iter().any(|t| t == "Send Test Push"), "no keys to test");
         assert!(shown.iter().any(|t| t.starts_with("Simulated battery.")));
     }

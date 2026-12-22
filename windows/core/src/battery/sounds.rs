@@ -55,7 +55,7 @@ pub fn all(folders: &[PathBuf]) -> Vec<Sound> {
 /// The file to play for a chosen sound; `None` is silence. One that went missing falls back to the critical default, so
 /// an alert is never silent by accident.
 pub fn find(name: Option<&str>, sounds: &[Sound]) -> Option<PathBuf> {
-    let named = |name: &str| sounds.iter().find(|s| s.name == name).map(|s| s.path.clone());
+    let named = |name: &str| sounds.iter().find(|s| s.name.eq_ignore_ascii_case(name)).map(|s| s.path.clone());
     named(name?).or_else(|| named(CRITICAL))
 }
 
@@ -125,7 +125,8 @@ mod tests {
         put(media.join("desktop.ini"), "");
         let sounds = all(&[mine, media, dir.0.join("absent")]);
         assert_eq!(sounds.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Tada", CRITICAL]);
-        assert_eq!(find(Some("Tada"), &sounds), Some(tada));
+        assert_eq!(find(Some("Tada"), &sounds), Some(tada.clone()));
+        assert_eq!(find(Some("tada"), &sounds), Some(tada), "the imported sound replaces the saved Windows one");
         assert_eq!(find(Some("deleted"), &sounds), Some(critical));
         assert_eq!(find(None, &sounds), None);
         assert_eq!(find(Some("deleted"), &[]), None);
