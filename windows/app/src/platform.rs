@@ -582,10 +582,29 @@ mod win {
         unsafe { (GetAsyncKeyState(0x1b) < 0, GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0) }
     }
 
-    fn clear_rail_background(hwnd: Hwnd, dc: *mut c_void) -> bool {
+    fn clear_background(hwnd: Hwnd, dc: *mut c_void) -> bool {
         let mut rect = [0; 4];
         // BLACKNESS clears the GDI backing pixels to transparent black under winit's blur-behind surface.
         unsafe { GetClientRect(hwnd, &raw mut rect) != 0 && PatBlt(dc, 0, 0, rect[2], rect[3], 0x42) != 0 }
+    }
+
+    /// Applies an overlay's new styles without moving or activating it, and keeps what Windows paints behind it
+    /// see-through: the frame change paints white there.
+    fn apply_frame(hwnd: Hwnd, see_through: bool) {
+        unsafe {
+            if see_through {
+                // Windows 11 24H2 can directly honor the cleared backing bitmap's alpha.
+                // Earlier builds keep the transparent blur-behind surface established by winit.
+                let alpha = 1i32;
+                DwmSetWindowAttribute(hwnd, 39, (&raw const alpha).cast(), 4); // DWMWA_REDIRECTIONBITMAP_ALPHA
+            }
+            SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37); // FRAMECHANGED without moving or activating
+            let dc = if see_through { GetDC(hwnd) } else { ptr::null_mut() };
+            if !dc.is_null() {
+                clear_background(hwnd, dc);
+                ReleaseDC(hwnd, dc);
+            }
+        }
     }
 
     unsafe extern "system" fn overlay_frame(hwnd: Hwnd, msg: u32, w: usize, l: isize, id: usize, kind: usize) -> isize {
@@ -601,7 +620,7 @@ mod win {
                     _ => {}
                 }
             }
-            0x0014 if kind == RAIL && clear_rail_background(hwnd, w as *mut c_void) => return 1, // WM_ERASEBKGND
+            0x0014 if clear_background(hwnd, w as *mut c_void) => return 1, // WM_ERASEBKGND
             0x0083 if w != 0 => return 0, // WM_NCCALCSIZE: the whole borderless window is client area.
             0x0082 => unsafe {
                 RemoveWindowSubclass(hwnd, overlay_frame, id);
@@ -717,24 +736,11 @@ mod win {
             }
         };
         if new_frame || style_changed || normal != popup {
-            unsafe {
-                if rail && new_frame {
-                    let no_border = 0xfffffffeu32; // DWMWA_COLOR_NONE
-                    DwmSetWindowAttribute(hwnd, 34, (&raw const no_border).cast(), 4); // DWMWA_BORDER_COLOR
-                    // Windows 11 24H2 can directly honor the cleared backing bitmap's alpha.
-                    // Earlier builds keep the transparent blur-behind surface established by winit.
-                    let alpha = 1i32;
-                    DwmSetWindowAttribute(hwnd, 39, (&raw const alpha).cast(), 4); // DWMWA_REDIRECTIONBITMAP_ALPHA
-                }
-                SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37);
-                if rail {
-                    let dc = GetDC(hwnd);
-                    if !dc.is_null() {
-                        clear_rail_background(hwnd, dc);
-                        ReleaseDC(hwnd, dc);
-                    }
-                }
-            } // FRAMECHANGED without moving or activating
+            if rail && new_frame {
+                let no_border = 0xfffffffeu32; // DWMWA_COLOR_NONE
+                unsafe { DwmSetWindowAttribute(hwnd, 34, (&raw const no_border).cast(), 4) }; // DWMWA_BORDER_COLOR
+            }
+            apply_frame(hwnd, rail);
         }
     }
 
@@ -757,7 +763,7 @@ mod win {
             SetWindowSubclass(hwnd, overlay_frame, 1, TYPES);
             let style = super::overlay_style(GetWindowLongW(hwnd, -20)) & !0x08000000; // WS_EX_NOACTIVATE
             SetWindowLongW(hwnd, -20, style);
-            SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, 0x37);
+            apply_frame(hwnd, true);
             LENDER.set(GetForegroundWindow());
             // Allowed: the click on the ring, or the shortcut, was this app's input.
             SetForegroundWindow(hwnd);
