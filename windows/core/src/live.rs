@@ -3,7 +3,7 @@
 
 use crate::http::HttpClient;
 use crate::model::{AccountPrefs, Health, ProviderId, UsageReport};
-use crate::providers::{self, ProviderEnv, antigravity::AgyPause};
+use crate::providers::{self, ProviderEnv, antigravity::AgyPause, web::WebSession};
 use crate::report::{self, ReportOptions};
 use crate::service::{Event, Listener, REFRESH_INTERVAL_SECS, UsageService};
 use crate::snapshot::AccountSnapshot;
@@ -81,11 +81,12 @@ struct CoreState {
 }
 
 impl LiveService {
-    /// The app's service: this machine's providers through `http`, files in `storage::data_dir()`. Holds the "Pulse is
-    /// running" lock for its life.
-    pub fn open(http: Arc<dyn HttpClient>) -> Result<LiveService, OpenError> {
+    /// The app's service: this machine's providers through `http` and the Connect sign-ins in `web`, files in
+    /// `storage::data_dir()`. Holds the "Pulse is running" lock for its life.
+    pub fn open(http: Arc<dyn HttpClient>, web: Arc<dyn WebSession>) -> Result<LiveService, OpenError> {
         let dir = storage::data_dir().ok_or(OpenError::NoDataDir)?;
-        let env = Arc::new(ProviderEnv::from_system(http).ok_or(OpenError::NoProviderHome)?);
+        let env = ProviderEnv::from_system(http).ok_or(OpenError::NoProviderHome)?;
+        let env = Arc::new(ProviderEnv { web, ..env });
         let fetch_env = env.clone();
         let fetch: FetchFn = Arc::new(move |id, now| match id {
             ProviderId::Claude => providers::claude::fetch(&fetch_env, now),
@@ -163,6 +164,19 @@ impl UsageService for LiveService {
 
     fn refresh(&self) {
         Core::begin(&self.inner, true);
+    }
+
+    fn recheck(&self) {
+        Core::begin(&self.inner, false);
+    }
+
+    fn forget(&self, id: ProviderId) {
+        {
+            let mut s = self.inner.lock();
+            s.snapshots[id as usize] = None;
+            let _ = storage::save_snapshots(&self.inner.dir.join("snapshots.json"), &s.snapshots);
+        }
+        self.inner.emit(Event::ProviderUpdated(id));
     }
 
     fn prefs(&self) -> AccountPrefs {
@@ -454,6 +468,50 @@ mod tests {
         let p = &service.report(SystemTime::now()).providers[0];
         assert_eq!((p.health, p.windows[0].percent_used), (Health::Stale, Some(30.0)));
         assert!(p.health_message.as_deref().is_some_and(|m| m.ends_with(". offline")));
+    }
+
+    #[test]
+    fn a_disconnected_accounts_numbers_dont_come_back_as_stale() {
+        let dir = TempDir::new("live-forget");
+        let calls = AtomicU32::new(0);
+        let fetch: FetchFn = Arc::new(move |id, now| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return AccountSnapshot { source: Source::OfficialUsagePage, ..reading(id, 30.0, now) };
+            }
+            AccountSnapshot::new(id, "", Health::ProviderError, now, Source::OfficialProtocol)
+        });
+        let service = LiveService::with_parts(dir.0.clone(), fetch, no_marker(), clock(), PROVIDER_LIMIT).unwrap();
+        service.set_prefs(AccountPrefs { enabled: vec![ProviderId::Claude], ..AccountPrefs::default() });
+        let rx = collect(&service);
+        service.refresh();
+        until_finished(&rx);
+        assert!(service.report(SystemTime::now()).providers[0].web_session);
+        service.forget(ProviderId::Claude);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(Event::ProviderUpdated(ProviderId::Claude)));
+        assert!(
+            matches!(storage::load_snapshots(&dir.0.join("snapshots.json")), SnapshotsLoad::Loaded(all) if all[0].is_none())
+        );
+        service.recheck();
+        until_finished(&rx);
+        let p = &service.report(SystemTime::now()).providers[0];
+        assert_eq!((p.health, p.windows.len(), p.web_session), (Health::ProviderError, 0, false));
+    }
+
+    #[test]
+    fn a_sign_in_elsewhere_doesnt_wake_a_paused_antigravity() {
+        let dir = TempDir::new("live-recheck");
+        let fetch: FetchFn =
+            Arc::new(|id, now| AccountSnapshot::new(id, "", Health::NeedsAuth, now, Source::CliStatus));
+        let service = LiveService::with_parts(dir.0.clone(), fetch, no_marker(), clock(), PROVIDER_LIMIT).unwrap();
+        let rx = collect(&service);
+        service.refresh();
+        until_finished(&rx);
+        service.recheck();
+        let events = until_finished(&rx);
+        assert!(events.contains(&Event::ProviderUpdated(ProviderId::Claude)));
+        assert!(!events.contains(&Event::ProviderUpdated(ProviderId::Antigravity)), "it was signed out");
+        service.refresh();
+        assert!(until_finished(&rx).contains(&Event::ProviderUpdated(ProviderId::Antigravity)));
     }
 
     #[test]

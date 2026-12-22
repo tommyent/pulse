@@ -393,7 +393,7 @@ impl AccountSnapshot {
     /// Here rather than in the readers, so a snapshot saved without a reason also says what to do.
     fn sign_in_message(&self) -> &'static str {
         match self.id {
-            ProviderId::Claude => "Sign in to Claude Code (run claude, then /login)",
+            ProviderId::Claude => "Sign in to Claude Code, or use Connect",
             ProviderId::Codex => "Run `codex login` in a terminal",
             ProviderId::Grok => "Sign in to Grok (run grok once)",
             ProviderId::Antigravity => "Sign in to Antigravity (run agy once)",
