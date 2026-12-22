@@ -4,6 +4,7 @@
 mod accessibility;
 mod alert;
 mod atlas;
+mod breaks;
 mod classic;
 mod dock;
 mod palette;

@@ -13,6 +13,7 @@ use windows::Win32::Media::Audio::{
     IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, eCapture,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
 use windows::Win32::System::Power::RegisterSuspendResumeNotification;
 use windows::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_THIS_SESSION, WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOEX_LEVEL1_W, WTSINFOEXW,
@@ -44,6 +45,11 @@ pub fn start_signals(signals: &Signals) {
 /// used rather than the time Windows booted, because a shutdown with Fast Startup doesn't reset that.
 pub fn signed_in_at() -> Option<SystemTime> {
     session_info().and_then(|info| filetime(info.LogonTime))
+}
+
+/// A line for Windows' debug output, where a tool such as DebugView shows it.
+pub fn debug_line(text: &str) {
+    unsafe { OutputDebugStringW(&windows::core::HSTRING::from(text)) };
 }
 
 fn idle() -> Duration {

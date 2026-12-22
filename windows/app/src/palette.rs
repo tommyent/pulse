@@ -23,6 +23,15 @@ pub struct Palette {
 pub const CLEAR: Color32 = Color32::TRANSPARENT;
 pub const TEXTURE_TINT: Color32 = Color32::WHITE;
 const ALERT_RED: Color32 = Color32::from_rgb(255, 66, 69);
+/// The cup's badge while breaks are paused, and the mark on it.
+pub const PAUSED: Color32 = Color32::from_rgb(255, 146, 48);
+pub const ON_PAUSED: Color32 = Color32::BLACK;
+
+/// A colour the user chose: 0xRRGGBB.
+pub fn rgb(hex: u32) -> Color32 {
+    let [_, r, g, b] = hex.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
 
 pub fn tray_ink(light: bool) -> u8 {
     if light { 24 } else { TEXTURE_TINT.r() }

@@ -18,11 +18,20 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 /// Every feature of the app. Each adds its own line; the order here means nothing.
-pub fn features(_wake: &Wake) -> Vec<Box<dyn Feature>> {
+pub fn features(wake: &Wake) -> Vec<Box<dyn Feature>> {
+    // The lock, sleep, idle time and calls: clone it into any feature that holds back for them.
+    let signals = pulse_core::signals::Signals::new();
+    // A preview keeps nothing and hears nothing.
+    let live = crate::preview::Preview::requested().is_none();
+    if live {
+        crate::platform::start_signals(&signals);
+    }
+    let folder = crate::dock::prefs_path().ok().filter(|_| live);
+    let folder = folder.and_then(|rail| Some(rail.parent()?.to_owned()));
     vec![
         // agents
         // battery
-        // breaks
+        Box::new(crate::breaks::Breaks::new(signals, wake, folder)),
         // pet
         // themes
     ]

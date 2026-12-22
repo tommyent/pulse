@@ -205,6 +205,18 @@ pub fn copy_text(text: &str) -> io::Result<()> {
     if status.success() { Ok(()) } else { Err(io::Error::other(format!("Clipboard command exited with {status}"))) }
 }
 
+/// Only Windows reports the lock, sleep, input and microphone: a development build elsewhere hears nothing.
+#[cfg(not(windows))]
+pub fn start_signals(_: &pulse_core::signals::Signals) {}
+
+#[cfg(not(windows))]
+pub fn signed_in_at() -> Option<std::time::SystemTime> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn debug_line(_: &str) {}
+
 #[cfg(windows)]
 pub use win::*;
 
@@ -213,7 +225,6 @@ mod win {
     mod accessibility;
     mod clipboard;
     mod player;
-    #[allow(dead_code)] // until breaks start them from main.rs
     mod signals;
     mod title_bar;
     use super::*;
@@ -221,8 +232,7 @@ mod win {
     pub use accessibility::trace::{start as start_alert_trace, usage_tree as trace_usage_tree};
     pub use clipboard::copy_text;
     pub use player::Player;
-    #[allow(unused_imports)] // until breaks start them from main.rs
-    pub use signals::{signed_in_at, start_signals};
+    pub use signals::{debug_line, signed_in_at, start_signals};
     use std::{
         ffi::c_void,
         os::windows::{ffi::OsStrExt, process::CommandExt},
