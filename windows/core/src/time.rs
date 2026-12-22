@@ -333,6 +333,11 @@ fn clock_text(c: &Civil, hour24: bool, minutes: bool) -> String {
     if minutes { format!("{h}:{:02} {half}", c.minute) } else { format!("{h} {half}") }
 }
 
+/// "3:05 PM" / "15:05": the time of day at `t`.
+pub fn clock_label(t: SystemTime, clock: &dyn LocalClock) -> String {
+    clock_text(&clock.civil(t), clock.uses_24_hour(), true)
+}
+
 /// "Sat 6:00 AM" under six days away, else "Sat, Nov 14 at 6:00 AM": from six days a weekday alone is ambiguous.
 fn day_and_time(c: &Civil, seconds_away: f64, hour24: bool, minutes: bool) -> String {
     let day = WEEKDAYS[c.weekday as usize];

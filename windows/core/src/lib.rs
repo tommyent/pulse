@@ -1,6 +1,7 @@
 //! Pulse for Windows, the core: usage models, each provider's reader, saved readings and the report the UI and
 //! `pulse usage` show. The UI depends on `UsageService` and the `model` types only.
 
+pub mod breaks;
 pub mod http;
 pub mod json;
 pub mod labels;
