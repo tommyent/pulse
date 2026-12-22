@@ -207,7 +207,7 @@ impl Agent {
             return self;
         }
         let report_known = self.since_known && !self.since_seen;
-        let keep_old = if old.since_known == report_known { began <= now } else { old.since_known };
+        let keep_old = !report_known || (old.since_known && began <= now);
         let mut kept = self;
         if keep_old {
             kept.since = Some(began);

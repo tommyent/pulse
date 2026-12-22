@@ -139,6 +139,16 @@ fn a_question_read_against_an_old_start_answers_nothing() {
 }
 
 #[test]
+fn a_clock_step_back_cannot_give_an_untimed_wait_a_start() {
+    let first = untimed();
+    let again = read("blocked", None, -2.0, true).keeping_wait(Some(&first));
+    assert_eq!(text(&again, 0.0), "Asks a question");
+    assert_eq!(again.wait(), first.wait());
+    let mut popup = AgentPopup::default();
+    assert!(popup.codex_reads(&board(&[&again], 0.0).rows, true, s(0.0)).is_empty());
+}
+
+#[test]
 fn a_message_seen_live_is_no_change_into_the_wait() {
     let (untimed, live) = (untimed(), read("blocked", None, 0.0, true));
     let message = Agent { msg: "Status refreshed".into(), ..read("blocked", None, 290.0, true) };
