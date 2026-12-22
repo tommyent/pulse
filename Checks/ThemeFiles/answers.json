@@ -932,13 +932,13 @@
     "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
   },
   "text: 511 lists" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- a theme file is one JSON object, { … }"
   },
   "text: 512 lists" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- a theme file is one JSON object, { … }"
   },
   "text: 513 lists" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- a theme file is one JSON object, { … }"
   },
   "text: a bad escape" : {
     "refused" : "- not JSON: Invalid escape sequence around line 1, column 10."
@@ -1335,46 +1335,46 @@
     "refused" : "- liqiud: not a key Pulse knows (a typo, or a newer Pulse's)"
   },
   "utf-8: a broken byte in a key" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: Unable to convert data to string around line 1, column 1."
   },
   "utf-8: a broken byte in a name" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: Unable to convert data to string around line 1, column 9."
   },
   "utf-8: a broken byte outside a string" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: Invalid value around line 1, column 6."
   },
   "utf-8: a broken first byte" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
   },
   "utf-8: a cut character" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: Unable to convert data to string around line 1, column 6."
   },
   "utf-8: an accent from Windows-1252" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: Unable to convert data to string around line 1, column 22."
   },
   "utf-16: a missing comma" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: Badly formed object around line 1, column 8."
   },
   "utf-16: an odd byte at the end" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
   },
   "utf-16: big-endian with its mark" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
   },
   "utf-16: big-endian without a mark" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
   },
   "utf-16: little-endian with its mark" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
   },
   "utf-16: little-endian without a mark" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- format: missing; a theme file says which format it's written in, \"format\": 1"
   },
   "utf-16: only its mark" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
   },
   "utf-32: little-endian with its mark" : {
-    "refused" : "- not JSON: Unable to parse empty data."
+    "refused" : "- not JSON: JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0."
   },
   "white on a slab ending in a Display P3 red" : {
     "scheme" : "dark",

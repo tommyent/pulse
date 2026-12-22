@@ -5,6 +5,7 @@ pub mod file;
 pub mod folder;
 pub mod glass;
 pub mod guide;
+pub mod paint;
 mod reader;
 pub mod saved;
 pub mod skin;

@@ -5,7 +5,7 @@
 use crate::json::Json;
 use std::borrow::Cow;
 
-const MAX_DEPTH: usize = 512;
+const MAX_DEPTH: usize = 513;
 
 pub fn read(data: &[u8]) -> Result<Json, String> {
     let text = to_utf8(data);
@@ -33,8 +33,8 @@ fn to_utf8(data: &[u8]) -> Cow<'_, [u8]> {
     };
     match data {
         [0xEF, 0xBB, 0xBF, rest @ ..] => Cow::Borrowed(rest),
-        [0xFF, 0xFE, rest @ ..] => wide(rest, u16::from_le_bytes),
-        [0xFE, 0xFF, rest @ ..] => wide(rest, u16::from_be_bytes),
+        [0xFF, 0xFE, rest @ ..] if !rest.is_empty() => wide(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] if !rest.is_empty() => wide(rest, u16::from_be_bytes),
         [first, 0, ..] if *first != 0 => wide(data, u16::from_le_bytes),
         [0, second, ..] if *second != 0 => wide(data, u16::from_be_bytes),
         _ => Cow::Borrowed(data),
@@ -105,7 +105,7 @@ impl Reader<'_> {
         match self.s[self.i] {
             open @ (b'{' | b'[') => {
                 if self.depth == MAX_DEPTH {
-                    return self.fail("Too many nested arrays or dictionaries", self.i + 1);
+                    return self.fail("Too many nested arrays or dictionaries", self.i);
                 }
                 self.depth += 1;
                 let value = if open == b'{' { self.object() } else { self.array() };
