@@ -249,7 +249,8 @@ fn main() -> eframe::Result {
 fn open_live(attempt: u32) -> Result<Option<pulse_core::LiveService>, pulse_core::OpenError> {
     let mut tries = if attempt > 0 { 20 } else { 0 };
     loop {
-        match pulse_core::LiveService::open(Arc::new(pulse_core::UreqClient::new())) {
+        let web = Arc::new(pulse_core::providers::web::NoWeb);
+        match pulse_core::LiveService::open(Arc::new(pulse_core::UreqClient::new()), web) {
             Err(pulse_core::OpenError::AlreadyRunning) if tries > 0 => {
                 tries -= 1;
                 std::thread::sleep(Duration::from_millis(500));

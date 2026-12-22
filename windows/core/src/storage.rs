@@ -70,6 +70,11 @@ pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
     retrying(|| fs::rename(from, to))
 }
 
+/// `fs::remove_file`, waiting out another program's brief hold on the file on Windows.
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    retrying(|| fs::remove_file(path))
+}
+
 /// The copies `write_atomic` left beside `path` when Pulse was ended before its rename, oldest first. One may be another
 /// thread's write in progress: hold whatever lock guards `path` before touching any.
 pub(crate) fn interrupted_writes(path: &Path) -> Vec<PathBuf> {

@@ -5,7 +5,7 @@ use crate::json::{Json, obj};
 use crate::labels::age_label;
 use crate::model::{AccountPrefs, Health, Provider, ProviderId, UsageReport, Window, WindowKind};
 use crate::rings::rings;
-use crate::snapshot::{AccountSnapshot, UsageWindow};
+use crate::snapshot::{AccountSnapshot, Source, UsageWindow};
 use crate::time::{LocalClock, forecast_label, iso8601, reset_label, secs_between};
 use std::time::SystemTime;
 
@@ -78,6 +78,7 @@ pub fn no_data(id: ProviderId, enabled: bool) -> Provider {
         health: Health::NoData,
         stale: true,
         health_message: Some("No reading saved yet".into()),
+        web_session: false,
         fetched_at: None,
         age_seconds: None,
         age_label: None,
@@ -120,6 +121,7 @@ fn provider(snap: &AccountSnapshot, enabled: bool, o: &ReportOptions) -> Provide
         health,
         stale: snap.is_stale(o.now, o.pulse_running, o.launched_at),
         health_message: snap.health_message(health, o.now, o.clock),
+        web_session: snap.source == Source::OfficialUsagePage,
         fetched_at: Some(snap.fetched_at),
         age_seconds: Some(age),
         age_label: Some(age_label(age)),

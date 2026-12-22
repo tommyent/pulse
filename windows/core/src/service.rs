@@ -41,6 +41,9 @@ pub trait UsageService: Send + Sync {
     /// Starts a pass at once, or marks one to follow the pass already running. Never blocks.
     fn refresh(&self);
 
+    /// Drops an account's last reading: signed out on request, its old numbers mustn't stay on as stale.
+    fn forget(&self, _: ProviderId) {}
+
     fn prefs(&self) -> AccountPrefs;
 
     /// Saves Settings → Accounts. A newly enabled provider is fetched at once by an ordinary pass (not `refresh`, which

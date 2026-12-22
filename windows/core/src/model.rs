@@ -157,6 +157,8 @@ pub struct Provider {
     pub stale: bool,
     /// Why there are no fresh numbers: "Run `codex login` in a terminal", "Stale — last updated 2:14 PM. Claude didn't answer".
     pub health_message: Option<String>,
+    /// Read through a sign-in made with Connect…, not the CLI's own.
+    pub web_session: bool,
     pub fetched_at: Option<SystemTime>,
     pub age_seconds: Option<u64>,
     /// "1 min ago", "2 hr 5 min ago".
