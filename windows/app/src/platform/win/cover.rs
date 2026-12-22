@@ -36,7 +36,8 @@ thread_local! {
 /// another scale than the one its size was worked out with.
 pub fn cover(title: &str, display: Rect) {
     let Some(hwnd) = window_named(title) else { return };
-    let wanted = [display.left(), display.top(), display.right(), display.bottom()].map(|v| v.round() as i32);
+    // winit leaves a window without a title bar one pixel at the top that shows what's behind it: kept off the display.
+    let wanted = [display.left(), display.top() - 1.0, display.right(), display.bottom()].map(|v| v.round() as i32);
     let mut now = [0; 4];
     unsafe {
         // Windows 11 rounds a window's corners and draws a line around it, which would show the desktop at the edge.
