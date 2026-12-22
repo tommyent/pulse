@@ -227,6 +227,30 @@ fn hidden_it_has_no_ring_and_no_shortcut() {
 }
 
 #[test]
+fn a_rail_call_without_opening_the_card_still_stops_codex_after_idle() {
+    for hide in [false, true] {
+        let mut rig = Rig::new("rail-call");
+        rig.pet.tick(&mut rig.host);
+        if hide {
+            rig.open();
+            rig.host.rings = false;
+            rig.pet.tick(&mut rig.host);
+            rig.host.rings = true;
+            rig.pet.tick(&mut rig.host);
+        }
+        rig.pet.click(&SlotId::Pet, Click::Caption, &mut rig.host);
+        rig.serve();
+        rig.tell("turn/started", r#"{"threadId":"t1","turn":{"id":"u1"}}"#);
+        rig.tell("turn/completed", r#"{"threadId":"t1","turn":{"id":"u1","status":"completed"}}"#);
+        rig.pet.click(&SlotId::Pet, Click::Caption, &mut rig.host);
+        rig.serve();
+        rig.session().tick(Duration::from_secs(10));
+        rig.session().tick(Duration::from_secs(310));
+        assert!(rig.session().drain().contains(&Do::StopServer), "hidden and shown again: {hide}");
+    }
+}
+
+#[test]
 fn the_shortcut_starts_a_call_that_breaks_hear_of() {
     let mut rig = Rig::new("shortcut");
     rig.pet.tick(&mut rig.host);

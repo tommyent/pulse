@@ -395,7 +395,13 @@ impl Feature for CodexPet {
         // The rings hide the pet with them.
         let shown = host.rings && wanted(host);
         let keys = SHORTCUT.combo(&host.prefs).filter(|_| shown);
-        let mut changed = std::mem::take(&mut self.acted) | (std::mem::replace(&mut self.shown, shown) != shown);
+        let mut changed = std::mem::take(&mut self.acted);
+        if self.shown != shown {
+            self.shown = shown;
+            // The rail starts without a card and cannot send a close once the slot disappears.
+            self.pet.session.set_card_open(false);
+            changed = true;
+        }
         self.pet.session.set_hidden(!shown);
         changed |= self.pet.pump();
         if self.ask() {
