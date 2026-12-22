@@ -3004,6 +3004,9 @@ enum CodexSessionChecks {
         assert(option == nil || selected == "all" || cases.contains(selected ?? ""), "--recovery-case needs a known case or all")
         for name in cases where selected == nil || selected == "all" || selected == name {
             let server = CodexAppServer.shared
+            // The last case's session is gone, so nothing closes its call: its speaker samples would mark the next call as
+            // speaking before it's live.
+            VoiceBridge.shared.close()
             server.stop(); try await Task.sleep(for: .milliseconds(50))
             let log = dir.appendingPathComponent("recovery-\(name).log")
             setenv("PULSE_CHECK_LOG", log.path, 1)
