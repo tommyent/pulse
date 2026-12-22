@@ -43,10 +43,13 @@ fn triangle(body: Rect, edge: Edge, anchor: Pos2) -> [Pos2; 3] {
         Edge::Left => (body.left_center(), vec2(0.0, -1.0), vec2(-1.0, 0.0)),
         Edge::Top => (body.center_top(), vec2(1.0, 0.0), vec2(0.0, -1.0)),
     };
-    // Keep the 24-point base between the two 18-point corners when the viewport hits a work-area edge.
-    let travel = (body.size().dot(tangent.abs()) * 0.5 - 30.0).max(0.0);
+    // Keep the 24-point base between the two 18-point corners when the viewport hits a work-area edge. A card too low
+    // for that has a narrower one.
+    let straight = (body.size().dot(tangent.abs()) * 0.5 - 18.0).max(0.0);
+    let half = straight.min(12.0);
+    let travel = straight - half;
     let base = center + tangent * (anchor - center).dot(tangent).clamp(-travel, travel);
-    [base - tangent * 12.0, base + normal * f32::from(TAIL), base + tangent * 12.0]
+    [base - tangent * half, base + normal * f32::from(TAIL), base + tangent * half]
 }
 
 pub fn bubble_outline(body: Rect, radius: f32, tail: Option<(Edge, Pos2)>) -> (Vec<Pos2>, Option<[Pos2; 3]>) {
@@ -130,6 +133,24 @@ pub fn panel(ui: &mut Ui, radius: f32, gloss: &egui::TextureHandle, rim: bool, t
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn a_low_cards_tail_keeps_to_the_straight_part_of_its_side() {
+        for (edge, size) in [
+            (Edge::Right, vec2(272.0, 51.0)),
+            (Edge::Left, vec2(272.0, 51.0)),
+            (Edge::Top, vec2(51.0, 272.0)),
+            (Edge::Bottom, vec2(51.0, 272.0)),
+        ] {
+            let body = Rect::from_min_size(pos2(12.0, 18.0), size);
+            let (outline, tail) = bubble_outline(body, 18.0, Some((edge, body.center())));
+            let [a, tip, b] = tail.expect("a tail");
+            let at = outline.iter().position(|p| *p == tip).unwrap();
+            let [before, after] = [outline.len() - 2, 2].map(|step| outline[(at + step) % outline.len()]);
+            assert!((a - before).dot(b - a) >= 0.0, "{edge:?}: the outline runs back from {before:?} to {a:?}");
+            assert!((after - b).dot(b - a) >= 0.0, "{edge:?}: the outline runs back from {b:?} to {after:?}");
+        }
+    }
 
     #[test]
     fn clamped_pointers_reach_the_rail_side_and_clear_the_corners() {
