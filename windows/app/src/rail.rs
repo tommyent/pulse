@@ -320,6 +320,8 @@ pub struct Rail {
     pub dock: Dock,
     pub save_error: Option<String>,
     pub marks: Marks,
+    /// The whole displays in pixels, taskbar included.
+    pub displays: Vec<Rect>,
     caption_font: FontId,
     preview: Option<crate::preview::Preview>,
     press: Option<Press>,
@@ -350,6 +352,7 @@ impl Rail {
             dock,
             save_error: None,
             marks: Marks::load(ctx),
+            displays: Vec::new(),
             caption_font: caption_font(ctx),
             preview: None,
             press: None,
@@ -553,15 +556,16 @@ impl Rail {
                 press.last = point;
             }
             if released && press.dragged {
-                let target = monitor_at(screens, press.last).unwrap_or(home);
+                // The pointer can be on the taskbar, outside every work area.
+                let display = monitor_at(&self.displays, press.last);
+                let target = monitor_at(screens, display.map_or(press.last, |d| d.center())).unwrap_or(home);
                 let point = pos2(press.last.x / scale, press.last.y / scale);
                 let velocity = press.velocity(time, scale);
                 self.dock.drop_at(
                     dock::logical_rect(target, scale),
+                    dock::logical_rect(display.unwrap_or(target), scale),
                     point,
-                    (press.last - press.start) / scale,
                     velocity,
-                    target == home,
                 );
                 self.dock.monitor = Some(target.center());
                 if self.dock.tucked {

@@ -24,13 +24,13 @@ impl Edge {
         }
     }
 
-    fn toward(delta: Vec2) -> Self {
-        if delta.x.abs() > delta.y.abs() {
-            if delta.x < 0.0 { Self::Left } else { Self::Right }
-        } else if delta.y < 0.0 {
-            Self::Top
-        } else {
-            Self::Bottom
+    /// How far `delta` goes toward this edge (negative: away from it).
+    fn into(self, delta: Vec2) -> f32 {
+        match self {
+            Self::Left => -delta.x,
+            Self::Right => delta.x,
+            Self::Top => -delta.y,
+            Self::Bottom => delta.y,
         }
     }
 }
@@ -103,22 +103,31 @@ impl Dock {
     }
 
     // Geometry and velocity here are logical points; the viewport boundary converts physical monitor coordinates.
-    pub fn drop_at(&mut self, area: Rect, point: Pos2, delta: Vec2, velocity: Vec2, same_monitor: bool) {
-        let point = area.clamp(point);
-        let edges = [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom];
+    /// The landing rules are the Mac's `DockEdge.landing`: a pointer stopped by the `display`'s edge, or 8 points past
+    /// the work area onto the taskbar, was pushed there, so its speed says nothing unless it already pulls away.
+    pub fn drop_at(&mut self, area: Rect, display: Rect, released: Pos2, velocity: Vec2) {
+        let point = area.clamp(released);
+        let edges = [Edge::Right, Edge::Left, Edge::Top, Edge::Bottom];
         let share = |e: Edge| e.distance(area, point) / if e.vertical() { area.width() } else { area.height() };
         let nearest = edges.into_iter().min_by(|a, b| share(*a).total_cmp(&share(*b))).unwrap();
-        let mut pinned = edges.into_iter().filter(|e| e.distance(area, point) <= 3.0);
+        let pinned = edges.map(|e| {
+            (e.distance(display, released).abs() <= 2.0 || e.into(released - point) >= 8.0) && e.into(velocity) >= -50.0
+        });
+        let is_pinned = |edge| edges.into_iter().zip(pinned).any(|(e, pinned)| pinned && e == edge);
+        let first = edges.into_iter().find(|e| is_pinned(*e));
+        let corner = pinned.iter().filter(|pinned| **pinned).count() > 1;
         let coast = area.clamp(point + velocity * 0.1);
-        let along = Edge::toward(velocity).vertical() != self.edge.vertical();
-        let in_band = same_monitor && self.edge.distance(area, point) <= 160.0;
-        let (edge, point, tuck) = if let Some(first) = pinned.next() {
-            let corner = pinned.next().is_some();
-            let edge = if same_monitor && self.edge.distance(area, point) <= 3.0 { self.edge } else { first };
-            (edge, point, !corner && same_monitor && edge == self.edge && Edge::toward(delta) == edge)
+        let (across, sideways) = if self.edge.vertical() { (velocity.x, velocity.y) } else { (velocity.y, velocity.x) };
+        let in_band = self.edge.distance(area, point) <= 160.0;
+        let (edge, point, tuck) = if is_pinned(self.edge) {
+            (self.edge, point, !corner)
+        } else if let Some(first) = first {
+            (first, point, false)
         } else if velocity.length() < 500.0 {
             (nearest, coast, false)
-        } else if in_band && along {
+        } else if in_band && self.edge.into(velocity) > sideways.abs() {
+            (self.edge, point, true)
+        } else if in_band && sideways.abs() > across.abs() {
             (self.edge, coast, false)
         } else {
             let toward_x = if velocity.x < 0.0 { Edge::Left } else { Edge::Right };
@@ -126,7 +135,7 @@ impl Dock {
             let tx = toward_x.distance(area, point) / velocity.x.abs();
             let ty = toward_y.distance(area, point) / velocity.y.abs();
             let (edge, t) = if tx < ty { (toward_x, tx) } else { (toward_y, ty) };
-            (edge, area.clamp(point + velocity * t), in_band && edge == self.edge && !along)
+            (edge, area.clamp(point + velocity * t), false)
         };
         self.tucked = tuck;
         self.edge = edge;
@@ -296,17 +305,47 @@ mod tests {
     }
 
     #[test]
-    fn widescreen_drops_edge_slides_and_corner_pushes() {
-        let area = Rect::from_min_size(Pos2::ZERO, vec2(3000.0, 900.0));
-        let mut dock = Dock::default();
-        dock.drop_at(area, pos2(800.0, 450.0), Vec2::ZERO, Vec2::ZERO, true);
-        assert_eq!(dock.edge, Edge::Left);
-        dock.drop_at(area, pos2(20.0, 650.0), vec2(5.0, 250.0), vec2(20.0, 1200.0), true);
-        assert_eq!(dock.edge, Edge::Left);
-        assert!(!dock.tucked);
-        dock.drop_at(area, pos2(1.0, 1.0), vec2(-150.0, -10.0), Vec2::ZERO, true);
-        assert_eq!(dock.edge, Edge::Left);
-        assert!(!dock.tucked);
+    fn drops_throws_and_pushes_land_as_on_the_mac() {
+        use Edge::*;
+        // The Mac's own cases (Checks/OverlayChecks.swift), y turned over: 34 points of bar along the top.
+        let display = Rect::from_min_size(Pos2::ZERO, vec2(1710.0, 1107.0));
+        let area = Rect::from_min_max(pos2(0.0, 34.0), display.max);
+        let cases = [
+            ("a throw from mid-screen", Top, (855.0, 550.0), (1500.0, -200.0), Right, false),
+            ("off its edge and across", Right, (1680.0, 550.0), (-900.0, -120.0), Left, false),
+            ("a slow drop", Left, (1510.0, 550.0), (-150.0, 0.0), Right, false),
+            ("30% in from its side", Right, (1197.0, 400.0), (40.0, 0.0), Right, false),
+            ("60% in", Right, (684.0, 550.0), (0.0, 0.0), Left, false),
+            ("a slide along its edge", Right, (1650.0, 550.0), (150.0, 1500.0), Right, false),
+            ("the same throw near another", Top, (1650.0, 550.0), (150.0, 1500.0), Bottom, false),
+            ("pulled out of its edge", Right, (1410.0, 550.0), (150.0, 1500.0), Bottom, false),
+            ("a flick into its edge", Right, (1650.0, 500.0), (1500.0, 300.0), Right, true),
+            ("a flick near a corner", Right, (1650.0, 1080.0), (1500.0, 1400.0), Right, true),
+            ("an ordinary drop near it", Right, (1650.0, 500.0), (150.0, 0.0), Right, false),
+            ("a flick from 300 points", Right, (1410.0, 500.0), (1500.0, 0.0), Right, false),
+            // Recorded drags.
+            ("thrown up off the right", Right, (1395.0, 318.0), (-1970.0, -1530.0), Top, false),
+            ("pushed and slid", Top, (1060.0, 0.0), (448.0, -552.0), Top, true),
+            ("slid down its edge", Left, (0.0, 514.0), (0.0, 333.0), Left, true),
+            ("pushed into another", Left, (647.0, 1107.0), (-45.0, 0.0), Bottom, false),
+            ("thrown into another", Top, (0.0, 489.0), (-1836.0, 1075.0), Left, false),
+            ("short of the display's top", Top, (1118.0, 3.0), (0.0, 0.0), Top, true),
+            ("onto the bar from elsewhere", Left, (900.0, 23.0), (0.0, 0.0), Top, false),
+            ("5 points onto the bar", Top, (900.0, 29.0), (0.0, 0.0), Top, false),
+            ("already pulling away", Right, (1710.0, 607.0), (-900.0, 0.0), Left, false),
+            ("into a corner of its own", Top, (1710.0, 0.0), (1461.0, 0.0), Top, false),
+            ("into a corner from elsewhere", Bottom, (0.0, 0.0), (0.0, 0.0), Left, false),
+        ];
+        for (name, from, at, velocity, edge, tucked) in cases {
+            let mut dock = Dock { edge: from, ..Dock::default() };
+            dock.drop_at(area, display, at.into(), velocity.into());
+            assert_eq!((dock.edge, dock.tucked), (edge, tucked), "{name}");
+        }
+        let mut dock = Dock { edge: Bottom, ..Dock::default() };
+        dock.drop_at(area, display, pos2(855.0, 957.0), vec2(120.0, -1500.0));
+        assert_eq!(dock.edge, Top);
+        let meets = 855.0 + 120.0 * (957.0 - 34.0) / 1500.0;
+        assert!((dock.fraction * 1710.0 - meets).abs() < 0.5, "it lands where its path meets the edge");
     }
 
     #[test]
@@ -328,14 +367,14 @@ mod tests {
         assert_eq!(target, left);
         let area = logical_rect(target, 2.0);
         let mut dock = Dock::default();
-        dock.drop_at(area, pos2(-1200.0, -79.0), vec2(-300.0, -20.0), Vec2::ZERO, false);
+        dock.drop_at(area, area, pos2(-1200.0, -79.0), Vec2::ZERO);
         assert_eq!(dock.edge, Edge::Top);
         assert_eq!(dock.origin(area, vec2(200.0, 42.0)), pos2(-1280.0, -64.0));
         assert!(!dock.tucked);
-        dock.drop_at(area, area.center(), vec2(15.0, 40.0), vec2(200.0, 1100.0), true);
+        dock.drop_at(area, area, area.center(), vec2(200.0, 1100.0));
         assert_eq!(dock.edge, Edge::Bottom);
         assert!(!dock.tucked);
-        dock.drop_at(area, pos2(-400.0, area.bottom() - 1.0), vec2(1.0, 10.0), Vec2::ZERO, true);
+        dock.drop_at(area, area, pos2(-400.0, area.bottom() - 1.0), Vec2::ZERO);
         assert!(dock.tucked);
         assert_eq!(Dock::decode(&dock.encode()), Some(dock));
         assert!(Dock::decode("Bottom NaN true false").is_none());

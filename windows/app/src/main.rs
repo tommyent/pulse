@@ -878,6 +878,7 @@ impl eframe::App for Pulse {
             }
         }
         let screens = screens(frame);
+        rail.displays = displays(frame);
         #[cfg(windows)]
         let initial_window = rail.initial_window(&screens, ctx.pixels_per_point(), count);
         drop(rail);
