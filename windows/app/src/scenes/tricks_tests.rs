@@ -314,6 +314,7 @@ fn climbs_a_ladder_and_takes_it_away() {
 
 #[test]
 fn sleepers_wake_as_the_break_ends() {
+    assert_eq!((CYCLE, TURN, WAKE, SWAY, FLOAT_DRIFT), (12.0, 24.0, 4.0, 0.08, 0.15), "the Mac's");
     let sleeper = Actor { idle: true, ..still(ActorKind::Codex, 300.0) };
     let drop = 16.0 / 208.0 * 108.0;
     let pose = |t, left| poses(std::slice::from_ref(&sleeper), t, left, stage(&[], 1)).remove(0);
