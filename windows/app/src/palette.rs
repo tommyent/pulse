@@ -163,8 +163,13 @@ impl Palette {
             border: skin.border.as_ref().map_or_else(|| toward_ink(0.17), |b| color(b.srgb8())),
             primary,
             secondary: color(skin.ink.secondary.srgb8()),
-            // A sculpted theme's rings and bars have floors of their own; this is for everything flat on its slab.
-            track: if skin.groove.is_some() { toward_ink(0.16) } else { color(skin.track.srgb8()) },
+            track: if skin.groove.is_some() {
+                toward_ink(0.16) // its rings and bars have floors of their own; this is for everything flat on its slab
+            } else if skin.glass == Some(true) && dress.backdrop.is_none() {
+                Color32::from_gray(80) // a bright desktop turns the veiled panel as grey as the Mac's track
+            } else {
+                color(skin.track.srgb8())
+            },
             alert: skin.ink.alert.as_ref().map_or(CLASSIC.alert, |a| color(a.srgb8())),
             accents: [&accents.claude, &accents.codex, &accents.grok, &accents.antigravity, &accents.antigravity2]
                 .map(|a| color(a.srgb8())),
@@ -496,6 +501,15 @@ pub(crate) mod tests {
             .map(|(r, g, b)| Color32::from_rgb(r, g, b));
         for (look, dark) in LOOKS {
             assert_eq!(Palette::of(look, dark).accents, own, "accents for {look:?}, dark={dark}");
+        }
+    }
+
+    #[test]
+    fn an_empty_ring_shows_on_glass_over_any_desktop() {
+        let track = Palette::of(crate::themes::wearing("classic-glass"), true).track;
+        for desktop in 0..=255 {
+            let panel = Color32::from_gray(desktop).blend(veil(crate::themes::VEIL));
+            assert!(track.r() >= panel.r() + 25, "{track:?} on {panel:?} over {desktop}");
         }
     }
 

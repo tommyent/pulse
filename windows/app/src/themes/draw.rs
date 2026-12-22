@@ -16,7 +16,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 /// The Glass theme's black over the live desktop. Windows gives a window like Pulse's no blur, so much lighter than this
 /// and a bright window behind it takes the words; the Mac's is 0.65 over its blur.
-pub const VEIL: f32 = 0.65;
+pub const VEIL: f32 = 0.8;
 
 /// `VEIL`, or what `PULSE_VEIL` says while `PULSE_STUB` shows sample numbers, so one build can show several.
 fn veil_strength(stub: Option<&OsStr>, asked: Option<&OsStr>) -> f32 {
@@ -328,8 +328,8 @@ mod tests {
     #[test]
     fn only_sample_numbers_can_have_another_veil() {
         let asked = |stub: Option<&str>, veil: &str| veil_strength(stub.map(OsStr::new), Some(OsStr::new(veil)));
-        assert_eq!(asked(Some("typical"), "0.8"), 0.8);
-        assert_eq!(asked(None, "0.8"), VEIL, "real use");
+        assert_eq!(asked(Some("typical"), "0.5"), 0.5);
+        assert_eq!(asked(None, "0.5"), VEIL, "real use");
         assert_eq!(asked(Some("typical"), "dark"), VEIL);
         assert_eq!(asked(Some("typical"), "7"), VEIL);
     }

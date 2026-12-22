@@ -10,10 +10,12 @@ mod pane;
 mod sample;
 mod wallpaper;
 
+#[cfg(test)]
+pub use draw::VEIL;
 pub use draw::{Dial, bar, before_letters, bubble, dial, finish, letters, logo, second_bar, surface};
 pub use feature::Themes;
 #[cfg(test)]
-pub use look::tests::finished;
+pub use look::tests::{finished, wearing};
 pub use look::{Comfort, Dress, Worn};
 pub use pane::note_rail;
 pub use wallpaper::{own_dark, read};
