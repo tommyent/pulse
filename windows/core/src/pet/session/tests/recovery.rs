@@ -3,6 +3,21 @@
 use super::*;
 
 #[test]
+fn relative_reply_links_use_the_full_pet_folder() {
+    use crate::pet::links::Link;
+
+    let mut r = Rig::continuing("saved-thread");
+    r.s.reopen();
+    r.settle();
+    r.s.home = r"D:\Moved Documents\codex-pet".into();
+    assert_eq!(r.s.folder(), Some("codex-pet"));
+    assert_eq!(
+        r.s.link_target("notes/today.md", r"C:\Users\me"),
+        Some(Link::File(r"D:\Moved Documents\codex-pet\notes\today.md".into()))
+    );
+}
+
+#[test]
 fn opening_the_card_with_nothing_saved_starts_nothing() {
     let mut r = Rig::new();
     r.s.reopen();

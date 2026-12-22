@@ -689,6 +689,10 @@ impl Session {
         self.folder.as_deref()
     }
 
+    pub fn link_target(&self, link: &str, user_home: &str) -> Option<super::links::Link> {
+        super::links::target(link, self.home.to_str().unwrap_or_default(), user_home)
+    }
+
     pub fn conversation_started(&self) -> Option<SystemTime> {
         self.conversation_started
     }
