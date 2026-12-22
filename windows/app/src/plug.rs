@@ -365,6 +365,8 @@ pub struct Host {
     pub rings: bool,
     /// The accounts switched on, in their order, for a card that offers `open_card` on one of their rings.
     pub accounts: Vec<ProviderId>,
+    /// The look to change to, set in `tick` with `changed()`: a theme's file was edited, or its wallpaper is ready.
+    pub look: Option<crate::dock::Look>,
     wake: Wake,
     pub(crate) card: Option<CardAsk>,
     pub(crate) pane: Option<Pane>,
@@ -419,6 +421,7 @@ impl Plugs {
                 palette: Palette::of(Default::default(), true),
                 rings: true,
                 accounts: Vec::new(),
+                look: None,
                 wake,
                 card: None,
                 pane: None,

@@ -794,6 +794,15 @@ impl eframe::App for Pulse {
                 self.dispatch.send(Action::Settings(Some(pane)));
             }
             plugs.sync_shortcuts(platform::register_shortcut);
+            let look = plugs.host.look.take();
+            drop(plugs);
+            if let Some(look) = look {
+                // Nobody chose here, so the rail's settings aren't saved.
+                self.rail.lock().unwrap().dock.look = look;
+                Palette::install(ctx, look);
+                self.repaint_children = true;
+                wake_root(ctx);
+            }
         }
         #[cfg(windows)]
         platform::sync_title_bar(ctx, USAGE_TITLE, self.rail.lock().unwrap().dock);
