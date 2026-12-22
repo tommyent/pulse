@@ -307,6 +307,23 @@ fn a_request_opens_its_window_and_gets_the_answer_given_there() {
 }
 
 #[test]
+fn a_new_remembered_approval_replaces_the_old_reset_notice() {
+    let mut rig = Rig::new("remember");
+    rig.session().send("hi");
+    rig.serve();
+    rig.pet.reset.done = Some(cleared(2));
+    rig.session().line(
+        r#"{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"t1","command":"dir","cwd":"C:\\work"}}"#,
+    );
+    let serial = rig.session().prompt().unwrap().serial;
+    rig.session().decide(serial, pulse_core::pet::approvals::Decision::Always);
+    let mut out = rig.ctx.run_ui(RawInput::default(), |ui| rig.pet.approvals_row(ui));
+    out.textures_delta.clear();
+    let drawn = crate::palette::tests::painted_shapes(&out);
+    assert!(drawn.iter().any(|s| matches!(s, Shape::Text(t) if t.galley.text().starts_with("1 saved"))));
+}
+
+#[test]
 fn the_reset_says_what_it_clears() {
     assert_eq!(
         confirmation(1),

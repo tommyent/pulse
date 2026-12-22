@@ -163,9 +163,9 @@ impl CodexPet {
     fn approvals_row(&mut self, ui: &mut Ui) {
         let count = self.pet.session.saved().remembered.len();
         let state = match (&self.reset.done, count) {
-            (Some(done), _) => done.clone(),
+            (Some(done), 0) => done.clone(),
             (None, 0) => "None saved.".into(),
-            (None, n) => format!("{n} saved for future command and folder requests."),
+            (_, n) => format!("{n} saved for future command and folder requests."),
         };
         row(ui, 44.0, |ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

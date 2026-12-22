@@ -122,13 +122,12 @@ impl Approval {
         }
         // Whether every path in what's asked can mean only one place.
         let mut certain = cwd.is_none() || steady_cwd.is_some();
-        let mut settle = |rule: &mut Json, field: &str| {
-            match paths::steady_all(rule.get(field), steady_cwd.is_some(), field) {
+        let mut settle =
+            |rule: &mut Json, field: &str| match paths::steady_all(rule.get(field), steady_cwd.is_some(), field) {
                 Some(value) if !value.is_null() => rule.set(field, value),
                 Some(_) => {}
                 None => certain = false,
-            }
-        };
+            };
         match method {
             "item/commandExecution/requestApproval" => {
                 if let Json::Array(options) = p.get("availableDecisions")
