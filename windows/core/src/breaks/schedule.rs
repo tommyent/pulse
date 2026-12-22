@@ -159,8 +159,8 @@ impl Schedule {
         if long && now >= self.next_long {
             return Some(BreakKind::Long);
         }
-        (now >= self.next_micro)
-            .then(|| if long && self.next_long - now <= MERGE { BreakKind::Long } else { BreakKind::Micro })
+        let kind = if long && self.next_long - now <= MERGE { BreakKind::Long } else { BreakKind::Micro };
+        (now >= self.next_micro).then_some(kind)
     }
 
     /// When the next micro and long break come, a snooze or pause included; `None` for the long break when it's off.
