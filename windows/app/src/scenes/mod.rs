@@ -8,9 +8,9 @@ mod fonts;
 mod hats;
 mod layout;
 #[cfg(test)]
-mod pictures;
+pub(crate) mod pictures;
 mod raster;
 mod screen;
 mod tricks;
 
-pub use screen::{Company, Ground, Screens};
+pub use screen::{Company, Ground, Miniatures, Screens};

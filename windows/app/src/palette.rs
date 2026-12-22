@@ -182,7 +182,6 @@ impl Palette {
     }
 
     /// The ink of a mark in the middle of a ring.
-    #[allow(dead_code, reason = "for the battery's mark")]
     pub fn on_ring(self) -> Color32 {
         self.groove().map_or(self.primary, |groove| rgba(groove.on_face.srgb8()))
     }
@@ -414,9 +413,11 @@ pub(crate) mod tests {
             let service = StubService::new(Scenario::Typical, std::time::Duration::ZERO);
             let marks = crate::ring::Marks::load(&ctx);
             let mut settings = crate::settings::Settings::new(Default::default());
-            let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
-            let mut dock = crate::dock::Dock { look, ..Default::default() };
-            let frame = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 1050.0));
+            ctx.enable_accesskit();
+            let mut plugs = crate::plug::tests::themed(&ctx, look);
+            let theme = if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light };
+            let mut dock = crate::dock::Dock { look, theme, ..Default::default() };
+            let frame = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(650.0, 1050.0));
             let input = egui::RawInput { screen_rect: Some(frame), ..Default::default() };
             let mut paint = |pane| {
                 settings.pane = pane;
@@ -445,11 +446,12 @@ pub(crate) mod tests {
                 _ => None,
             });
             assert_eq!(outer, Some(control_outline), "Settings outer edge for {look:?}, dark={dark}");
-            let look_name = if look == Look::Classic { "Gloss" } else { "Windows" };
-            let look_bounds = bounds(&shapes, look_name);
-            let control = smallest_frame_around(&shapes, look_bounds);
-            assert_eq!(control.fill, palette.control, "resting Look control fill for {look:?}, dark={dark}");
-            assert_eq!(control.stroke, control_outline, "resting Look control edge for {look:?}, dark={dark}");
+            let tree = out.platform_output.accesskit_update.as_ref().unwrap();
+            let mode = tree.nodes.iter().find(|(_, n)| n.label() == Some("Mode")).unwrap();
+            let (mode_id, mode_name) = (mode.0, mode.1.value().unwrap().to_owned());
+            let control = smallest_frame_around(&shapes, bounds(&shapes, &mode_name));
+            assert_eq!(control.fill, palette.control, "resting Mode control fill for {look:?}, dark={dark}");
+            assert_eq!(control.stroke, control_outline, "resting Mode control edge for {look:?}, dark={dark}");
             assert!(shapes.iter().any(|shape| matches!(shape, Shape::Rect(rect)
                 if rect.fill == palette.group && rect.rect.contains_rect(control.rect) && rect.rect != control.rect)));
             let out = paint(Pane::Agents);
@@ -466,27 +468,26 @@ pub(crate) mod tests {
             assert_eq!(copy.stroke, control_outline, "resting Copy edge for {look:?}, dark={dark}");
 
             settings.pane = Pane::Appearance;
-            settings.preview_look = true;
-            let mut render = |time| {
-                ctx.run_ui(egui::RawInput { time: Some(time), ..input.clone() }, |ui| {
+            let mut render = |time, events| {
+                ctx.run_ui(egui::RawInput { time: Some(time), events, ..input.clone() }, |ui| {
                     settings.draw(ui, &service, &mut dock, &marks, &mut plugs);
                 })
             };
-            render(0.25).textures_delta.clear();
-            render(0.50).textures_delta.clear();
-            let mut out = render(0.75);
+            render(0.25, vec![crate::tests::click(mode_id)]).textures_delta.clear();
+            render(0.50, vec![]).textures_delta.clear();
+            let mut out = render(0.75, vec![]);
             out.textures_delta.clear();
             let shapes = painted_shapes(&out);
             let labels: Vec<_> = shapes
                 .iter()
                 .filter_map(|shape| match shape {
-                    Shape::Text(text) if text.galley.text() == look_name => Some(text.visual_bounding_rect()),
+                    Shape::Text(text) if text.galley.text() == mode_name => Some(text.visual_bounding_rect()),
                     _ => None,
                 })
                 .collect();
-            assert_eq!(labels.len(), 2, "Look control and selected popup row for {look:?}, dark={dark}");
+            assert_eq!(labels.len(), 2, "Mode control and selected popup row for {look:?}, dark={dark}");
             let selected = smallest_frame_around(&shapes, labels[1]);
-            assert_eq!(selected.fill, palette.track, "selected Look row fill for {look:?}, dark={dark}");
+            assert_eq!(selected.fill, palette.track, "selected Mode row fill for {look:?}, dark={dark}");
         }
     }
 

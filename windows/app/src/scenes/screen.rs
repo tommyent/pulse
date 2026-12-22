@@ -16,7 +16,7 @@ use eframe::egui::{
 };
 use pulse_core::agents::Agent;
 use pulse_core::breaks::scene::whiten;
-use pulse_core::breaks::{Backdrop, BreakAction, BreakScreen};
+use pulse_core::breaks::{Backdrop, BreakAction, BreakScreen, Collection, Colors};
 use pulse_core::themes::glass::{GlassLevel, Picture, WallpaperCrop, WallpaperReading};
 use pulse_core::time::{Civil, LocalClock, SystemClock, try_from_unix, unix_secs};
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -285,6 +285,69 @@ impl Canvas {
         for (area, picture) in self.plate.iter().chain(&self.moving) {
             painter.image(picture.id(), *area, WHOLE, Color32::WHITE);
         }
+    }
+}
+
+/// A collection's backgrounds side by side, for Settings: 15 seconds into a minute's break, held still.
+#[derive(Default)]
+pub struct Miniatures {
+    of: Option<(Collection, Colors, f32)>,
+    ready: Arc<Mutex<Vec<Vec<Layer>>>>,
+    shown: Vec<Vec<(Rect, TextureHandle)>>,
+}
+
+impl Miniatures {
+    pub fn draw(&mut self, ui: &mut Ui, collection: Collection, colors: Colors) {
+        const SCREEN: Vec2 = vec2(1440.0, 900.0);
+        const GAP: f32 = 5.0;
+        let backdrops = collection.backdrops();
+        let count = backdrops.len() as f32;
+        let width = ((ui.available_width() - GAP * (count - 1.0)) / count).floor().max(1.0);
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), width / 1.6), Sense::hover());
+        let scale = width / SCREEN.x;
+        let of = (collection, colors, scale * ui.ctx().pixels_per_point());
+        if self.of != Some(of) {
+            *self = Self { of: Some(of), ..Self::default() };
+            let (ready, ctx, id) = (self.ready.clone(), ui.ctx().clone(), ui.ctx().viewport_id());
+            std::thread::spawn(move || {
+                for &backdrop in backdrops {
+                    let (ink, ground) = (Ink::new(colors), Color32::BLACK);
+                    let scenery = Scenery { backdrop, ink, size: SCREEN, scale: of.2, ground, glass: false };
+                    let mut layers = scenery.still();
+                    if let Some((_, tide)) = tide(backdrop, 45.0, 60.0, false) {
+                        layers.extend(scenery.moving(tide));
+                    }
+                    ready.lock().unwrap().push(layers);
+                    ctx.request_repaint_of(id);
+                }
+            });
+        }
+        for layers in std::mem::take(&mut *self.ready.lock().unwrap()) {
+            let load = |l: Layer| (l.rect, ui.ctx().load_texture("break preview", l.image, TextureOptions::LINEAR));
+            self.shown.push(layers.into_iter().map(load).collect());
+        }
+        for i in 0..backdrops.len() {
+            let at = row.min + vec2(i as f32 * (width + GAP), 0.0);
+            let frame = Rect::from_min_size(at, vec2(width, width / 1.6));
+            let painter = ui.painter().with_clip_rect(frame.intersect(ui.clip_rect()));
+            painter.rect_filled(frame, 5, Color32::BLACK);
+            for (area, picture) in self.shown.get(i).into_iter().flatten() {
+                let area = Rect::from_min_size(at + area.min.to_vec2() * scale, area.size() * scale);
+                if area.contains_rect(frame.shrink(0.5)) {
+                    let uv = |p: Pos2| ((p - area.min) / area.size()).to_pos2();
+                    let part = Rect::from_min_max(uv(frame.min), uv(frame.max));
+                    let whole = egui::epaint::RectShape::filled(frame, 5, Color32::WHITE);
+                    painter.add(whole.with_texture(picture.id(), part));
+                } else {
+                    painter.image(picture.id(), area, WHOLE, Color32::WHITE);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn shown(&self) -> usize {
+        self.shown.len()
     }
 }
 

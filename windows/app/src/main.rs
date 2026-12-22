@@ -747,11 +747,8 @@ impl eframe::App for Pulse {
                     egui::Popup::close_all(ctx);
                     self.about = state == Some(Preview::About);
                     self.preview_more = state == Some(Preview::More);
-                    self.settings = matches!(state, Some(Preview::Settings | Preview::SettingsLook)).then(|| {
-                        let mut settings = settings::Settings::new(Default::default());
-                        settings.preview_look = state == Some(Preview::SettingsLook);
-                        Arc::new(Mutex::new(settings))
-                    });
+                    self.settings = (state == Some(Preview::Settings))
+                        .then(|| Arc::new(Mutex::new(settings::Settings::new(Default::default()))));
                     let report = self.service.report(SystemTime::now());
                     self.rail.lock().unwrap().set_preview(state, &report);
                     self.browser = Default::default();

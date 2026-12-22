@@ -10,10 +10,11 @@ use crate::{
     palette::TEXTURE_TINT,
     plug::Host,
     ring::Reading,
+    scenes::Miniatures,
     settings::{caption, choice, divider, row, section},
 };
 use eframe::egui::{self, Align, Layout, RichText, Theme as System, ThemePreference, Ui, Vec2, pos2, vec2};
-use pulse_core::breaks::scene::Collection;
+use pulse_core::breaks::{Collection, Colors};
 use pulse_core::themes::glass::{GlassLevel, Picture};
 use pulse_core::themes::saved::Mode;
 use pulse_core::themes::words::{look_name, refuse_dropped};
@@ -33,6 +34,7 @@ pub struct State {
     /// The Wallpaper row's little picture, and what it's of.
     thumbnail: Option<(Weak<Picture>, egui::TextureHandle)>,
     sample: Option<Sample>,
+    backgrounds: Miniatures,
 }
 
 pub fn scheme_name(theme: Option<&Theme>) -> &str {
@@ -72,7 +74,7 @@ impl State {
         section(ui, "", |ui| {
             let modes =
                 [(ThemePreference::System, "Auto"), (ThemePreference::Light, "Light"), (ThemePreference::Dark, "Dark")];
-            choice(ui, "Mode", "mode", &mut dock.theme, &modes, false);
+            choice(ui, "Mode", "mode", &mut dock.theme, &modes);
             if dock.theme == ThemePreference::System {
                 let light = active(ui.ctx(), dock) == ColorScheme::Light;
                 note(ui, if light { "Following Windows · Light" } else { "Following Windows · Dark" });
@@ -146,8 +148,11 @@ impl State {
             let mut backgrounds = saved.unwrap_or_default();
             let was = backgrounds;
             let collections = Collection::ALL.map(|c| (c, c.key()));
-            choice(ui, "Break backgrounds", "break backgrounds", &mut backgrounds, &collections, false);
+            choice(ui, "Break backgrounds", "break backgrounds", &mut backgrounds, &collections);
             note(ui, "Applies to light and dark looks.");
+            let color = host.prefs.get("breaks", "color").as_str().unwrap_or_default();
+            self.backgrounds.draw(ui, backgrounds, Colors::of(color));
+            ui.add_space(10.0);
             if backgrounds != was {
                 host.prefs.set("breaks", "collection", backgrounds.key());
                 host.changed();
@@ -309,7 +314,7 @@ fn finish(ui: &mut Ui, themes: &mut Themes, theme: Option<&Theme>) {
     let mut level = themes.chosen.level;
     let mut levels = vec![(None, "Default")];
     levels.extend(GlassLevel::ALL.map(|l| (Some(l), l.name())));
-    choice(ui, "Finish", "finish", &mut level, &levels, false);
+    choice(ui, "Finish", "finish", &mut level, &levels);
     themes.chosen.level = level;
     let applies =
         if level.is_none() { "Both looks use their theme’s finish." } else { "Applies to light and dark looks." };
