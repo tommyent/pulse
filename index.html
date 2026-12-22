@@ -9,10 +9,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pulse for Mac: usage rings and a ring for Rex agents</title>
-<meta name="description" content="Pulse is a free Mac menu bar app with usage rings for Claude, Codex, Grok and Antigravity, a ring for your Rex agents, a Codex pet, battery alerts and breaks.">
-<meta property="og:title" content="Pulse for Mac: usage rings and a ring for Rex agents">
-<meta property="og:description" content="Floating usage rings for Claude, Codex, Grok and Antigravity, a ring for your Rex agents, a Codex pet you can talk to, and breaks that keep to their times.">
+<title>Pulse: usage rings, alerts, Rex agents and the Plannotator Inbox</title>
+<meta name="description" content="Pulse is a free app for Mac and Windows with usage rings for Claude, Codex, Grok and Antigravity, alerts before a limit runs out, a ring for your Rex agents and a ring for the Plannotator Inbox.">
+<meta property="og:title" content="Pulse: usage rings, alerts, Rex agents and the Plannotator Inbox">
+<meta property="og:description" content="Usage rings for Claude, Codex, Grok and Antigravity, alerts at 98%, 99% and 100%, a ring for your Rex agents and a ring for the Plannotator Inbox. Mac and Windows.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tommyent.github.io/pulse/">
 <meta property="og:image" content="https://tommyent.github.io/pulse/assets/og.png">
@@ -36,6 +36,7 @@
   --p-label: rgba(255, 255, 255, 0.85);   /* SwiftUI .primary in dark mode is labelColor, white at 85% */
   --p-claude: #ff5700; --p-codex: #0053ff; --p-grok: #ffb400; --p-agy: #8021ff; --p-agy2: #00d0f7;
   --p-green: #30d158; --p-yellow: #ffd60a; --p-break-bar: #a993ff;
+  --p-orange: #ff9f0a; --p-red: #ff453a; --p-teal: #64d2ff;   /* agents waiting/failed; Inbox waiting/holding: Color.orange, .red, .teal */
 }
 @supports (color: color(display-p3 1 1 1)) {
   :root { --p-claude: color(display-p3 1 0.40 0.16); --p-codex: color(display-p3 0.08 0.32 1); --p-grok: color(display-p3 1 0.72 0.10); --p-agy: color(display-p3 0.46 0.16 0.98); --p-agy2: color(display-p3 0.20 0.80 0.95); }
@@ -106,7 +107,8 @@ h1 em { font-style: normal; color: var(--bar); }
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
 .rail .ring, .rail .pet { zoom: .5385; transition: zoom .28s; }   /* 28 / 52 */
 .rail.open .ring, .rail.open .pet { zoom: 1; }
-@media (max-height: 800px) and (min-width: 761px) { .rail.open { gap: 6px; padding: 14px 12px; } .rail.open .ring, .rail.open .pet, .rail.open .cup { zoom: .86; } }
+@media (max-height: 980px) and (min-width: 761px) { .rail.open { gap: 6px; padding: 12px 10px; } .rail.open .ring, .rail.open .pet, .rail.open .cup { zoom: .72; } .rail.open .wave { height: 14px; } }
+@media (max-height: 800px) and (min-width: 761px) { .rail.open { gap: 4px; padding: 10px 8px; } .rail.open .ring, .rail.open .pet, .rail.open .cup { zoom: .62; } }
 .rail:not(.open) .pct, .rail:not(.open) .wave, .rail:not(.open) .cup { display: none; }
 /* The open rail's last item, as in the app: a cup without a ring, which pauses breaks (here it goes to the breaks) */
 .rail .cup { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 22px; color: var(--p-label); }
@@ -120,8 +122,8 @@ h1 em { font-style: normal; color: var(--bar); }
 .rail.tucked .tick { opacity: 1; transition: opacity .16s .18s; }   /* in as the rail reaches its slot */
 .sliver { display: none; position: absolute; top: 0; bottom: 0; left: -12px; width: 19px; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 0; }
 .rail.tucked .sliver { display: block; }
-/* below the resting rail (6 items x 28 + 5 gaps x 10 + 28 padding = 246 pt), clear of the section's screenshots */
-.hint { position: fixed; z-index: 11; right: 12px; top: calc(50% + 135px); max-width: 11rem; padding: .7rem .9rem;
+/* below the resting rail (9 items x 28 + 8 gaps x 10 + 28 padding = 360 pt), clear of the section's screenshots */
+.hint { position: fixed; z-index: 11; right: 12px; top: calc(50% + 245px); max-width: 11rem; padding: .7rem .9rem;
   border-radius: 14px; background: var(--p-surface); box-shadow: 0 10px 30px rgba(0,0,0,.45);
   font-size: .92rem; line-height: 1.4; color: var(--text); opacity: 0; transition: opacity .3s; pointer-events: none; }
 .hint.on { opacity: 1; }
@@ -142,6 +144,12 @@ h1 em { font-style: normal; color: var(--bar); }
 [data-logos="off"] .ring .icon { display: none; }
 [data-logos="off"] .ring .glyph { display: block; }
 .pct { font-size: 15px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ring.side .mark { position: absolute; left: 13px; top: 13px; width: 26px; height: 26px; color: var(--p-label); }
+.ring.agents .bubble { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #1f1f22; box-shadow: 0 0 0 1px rgba(255,255,255,.28); overflow: hidden; }
+.ring.agents .bubble img { width: 12px; height: 12px; margin: 3px; object-fit: contain; }
+.ring.agents .b1 { left: 8px; top: 18px; z-index: 2; }
+.ring.agents .b2 { left: 22px; top: 12px; z-index: 1; }
+.ring.agents .b3 { left: 20px; top: 26px; z-index: 0; filter: grayscale(1); opacity: .6; }
 .pet { width: 52px; height: 52px; position: relative; }
 .pet .sprite { position: absolute; left: 7.28px; top: 5.72px; width: 37.44px; height: 40.56px; background: url(assets/pet-idle.png) 0 0 / 800% 100% no-repeat; image-rendering: pixelated; animation: idle 1.1s steps(1) infinite; }
 .pet.waving .sprite { background-image: url(assets/pet-waving.png); background-size: 400% 100%; animation: wave .7s steps(1) infinite; }
@@ -168,7 +176,7 @@ h1 em { font-style: normal; color: var(--bar); }
 .chip .x svg { width: 7.5px; height: 7.5px; }
 
 /* ---------- sections ---------- */
-section.band { padding: 18vh calc(130px + 4vw) 0 7vw; }
+section.band { padding: 18vh calc(130px + 4vw) 0 7vw; scroll-margin-top: 2.4rem; }
 .feature { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 6vw; align-items: center; }
 .feature.flip > :first-child { order: 2; }
 h2 { font: 800 clamp(2.2rem, 4.4vw, 3.6rem)/1 Geist, sans-serif; letter-spacing: -0.032em; text-wrap: balance; max-width: 16ch; }
@@ -196,7 +204,7 @@ kbd { font: 600 .92em Geist; padding: .05em .4em; border-radius: 6px; background
 .feature .more { display: inline-block; margin-top: 1.6rem; }
 
 /* the break: the season's film, or the break screen */
-.break { position: relative; margin-top: 18vh; padding: 14vh calc(130px + 4vw) 14vh 7vw; isolation: isolate;
+.break { position: relative; margin-top: 18vh; padding: 14vh calc(130px + 4vw) 14vh 7vw; isolation: isolate; scroll-margin-top: 2.4rem;
   background: radial-gradient(120% 90% at 50% 46%, transparent 52%, color-mix(in oklab, var(--glow) 38%, transparent)), var(--night); }
 .break h2 { margin-bottom: 2.4rem; }
 .screen { position: relative; max-width: 1060px; border-radius: 22px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px rgba(0,0,0,.6); }
@@ -212,17 +220,21 @@ kbd { font: 600 .92em Geist; padding: .05em .4em; border-radius: 6px; background
 .sound svg, .pause svg { width: 1.05rem; height: 1.05rem; }
 
 /* the intro film, just under the hero: muted, looping, with a pause button (moving content needs one) */
-.reel { padding: 0 calc(130px + 4vw) 0 7vw; scroll-margin-top: 4rem; }   /* #intro clears the sticky menu bar */
+  .reel { padding: 0; scroll-margin-top: 4rem; }   /* #intro clears the sticky menu bar; the video now sits in the rest section */
 .reel .screen video { height: auto; background: var(--night); }
 .pause[data-state="paused"] .i-pause, .pause[data-state="playing"] .i-play { display: none; }
 .break-copy { max-width: 1060px; display: flex; justify-content: space-between; align-items: end; gap: 2rem 4rem; flex-wrap: wrap; margin-top: 2.6rem; }
 .break-copy p { margin-top: 0; }
+.rest-more { max-width: 1060px; margin-top: 2.4rem; display: grid; gap: 1.4rem; }
+.rest-more p { color: var(--muted); max-width: 62ch; }
+.rest-more strong { color: var(--text); font-weight: 600; }
+#battery, #pet { scroll-margin-top: 2.4rem; }
 .caption { color: var(--faint); font-size: .95rem; }
 
 .facts { padding: 18vh calc(130px + 4vw) 0 7vw; }
 .facts dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0 4vw; border-top: 1px solid rgba(255,255,255,.12); }
 .facts div { padding: 1.8rem 0; border-bottom: 1px solid rgba(255,255,255,.12); }
-.facts dt { font: 800 1.45rem/1.15 Geist, sans-serif; letter-spacing: -0.02em; }
+.facts dt { font: 800 1.45rem/1.15 Geist, sans-serif; letter-spacing: -0.02em; text-wrap: balance; }
 .facts dd { margin-top: .6rem; color: var(--muted); }
 
 .closing { padding: 20vh calc(130px + 4vw) 16vh 7vw; }
@@ -231,18 +243,31 @@ kbd { font: 600 .92em Geist; padding: .05em .4em; border-radius: 6px; background
 .closing .meta code, .feature code { font: 500 .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(255,255,255,.08); padding: .1em .4em; border-radius: 6px; }
 footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(255,255,255,.08); color: var(--faint); font-size: .92rem; display: flex; flex-wrap: wrap; gap: .6rem 2rem; justify-content: space-between; }
 
+/* mid widths: keep the two downloads on one row, stack the feature columns, and keep the countdown off the hero links */
+@media (max-width: 1100px) and (min-width: 761px) {
+  .download { padding: .85rem 1.15rem; font-size: 1rem; }
+  .chip { display: none; }
+}
+@media (max-width: 980px) {
+  .feature { grid-template-columns: 1fr; gap: 2.4rem; }
+  .feature.flip > :first-child { order: 0; }
+  .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 /* ---------- phones: the rail docks to the bottom edge, collapsed, as Pulse lays out at the bottom ---------- */
 @media (max-width: 760px) {
   .menubar { padding: 0 1rem; }
   .menubar nav a:not(.brand) { display: none; }
   .desktop, .reel, section.band, .break, .facts, .closing, footer { padding-left: 1.25rem; padding-right: 1.25rem; }
-  .desktop { min-height: auto; padding-top: 12vh; padding-bottom: 12vh; }
+  .desktop { min-height: auto; padding-top: 6vh; padding-bottom: 18vh; }
+  .badge img { max-height: 52px; width: auto; }
   section.band { padding-top: 12vh; }
   .feature { grid-template-columns: 1fr; gap: 2.4rem; }
   .feature.flip > :first-child { order: 0; }
   .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  body { padding-bottom: 76px; }
-  .rail { top: auto; bottom: 12px; right: 50%; transform: translateX(50%); flex-direction: row; padding: 8px 14px; }
+  body { padding-bottom: 96px; }
+  .chip, .hint { display: none; }
+  .rail { top: auto; bottom: 12px; right: 50%; transform: translateX(50%); flex-direction: row; padding: 8px 10px; max-width: calc(100vw - 16px); }
+  .rail .wave { display: none; }
   .rail.tucked { translate: 0 49px; }
   .rail .item { gap: 0; }
   .rail .tick { left: 50%; top: -6px; translate: -50% 0; width: calc(4px + 16px * var(--used, 0) / 100); height: 3px; }
@@ -264,7 +289,7 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
 <header class="menubar">
   <nav aria-label="Sections">
     <a class="brand" href="#top"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2 12h4.2l1.6-3.8 2.4 9.6 2.2-12.4L15.2 16 17 12h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Pulse</a>
-    <a href="#themes">Themes</a><a href="#rings">Rings</a><a href="#pet">Pet</a><a href="#agents">Agents</a><a href="#breaks">Breaks</a>
+    <a href="#rings">Usage</a><a href="#agents">Agents</a><a href="#command">Command</a><a href="#themes">Themes</a><a href="#breaks">More</a>
   </nav>
   <div class="end"><a href="https://github.com/tommyent/pulse">Source</a><a class="get" href="#get">Download</a></div>
 </header>
@@ -272,13 +297,12 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
 <main id="main">
 <section class="desktop" id="top">
   <h1>Watch every limit. <em>No surprises.</em></h1>
-  <p class="lede">Pulse puts floating usage rings for Claude, Codex, Grok and Antigravity at the edge of your screen, with a Codex pet you can talk to.</p>
+  <p class="lede">Usage rings for Claude, Codex, Grok and Antigravity, alerts before a limit runs out, and rings for your Rex agents and the Plannotator Inbox.</p>
   <div class="actions">
-    <a class="download" href="https://github.com/tommyent/pulse/releases/download/v0.8.0/Pulse-0.8.0.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Mac <small>v0.8.0</small></a>
+    <a class="download" href="https://github.com/tommyent/pulse/releases/download/v0.9.0/Pulse-0.9.0.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Mac <small>v0.9.0</small></a>
     <!-- scripts/site.sh rewrites every version number on this page to the Mac release's, so a Windows link here goes to windows.html only, never to a Windows release -->
-    <a class="also" href="windows.html">Windows <small>alpha</small></a>
+    <a class="download" href="windows.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Windows <small>v0.9.0</small></a>
     <a class="textlink" href="https://github.com/tommyent/pulse">Source on GitHub</a>
-    <a class="textlink" href="#intro">Watch the 30-second intro</a>
   </div>
   <p class="badge"><a href="https://macpip.com/apps/pulse?ref=badge"><img src="https://macpip.com/badge/pulse.svg?theme=dark" width="182" height="58" alt="Listed on MacPip"></a>
     <a href="https://macbase.app/apps/pulse-2?ref=badge" target="_blank" rel="noopener"><img src="https://macbase.app/badge/featured-on-macbase-dark.svg" alt="Pulse is featured on MacBase" height="72" style="height:72px;width:auto"></a>
@@ -287,55 +311,17 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
   <p class="live-note">That rail at the edge of this page is Pulse, drawn the way the app draws it, with sample numbers. Point at it to see them, or push it into the edge to tuck it away.</p>
 </section>
 
-<section class="reel" id="intro" aria-label="Pulse in 30 seconds">
-  <div class="screen">
-    <video class="intro" autoplay muted loop playsinline preload="metadata" poster="assets/pulse-intro-v4-poster.webp" width="1920" height="1080" aria-label="Pulse intro video" aria-describedby="reel-caption">
-      <source src="assets/pulse-intro-v4.mp4" type="video/mp4">
-    </video>
-    <script>if (matchMedia("(prefers-reduced-motion: reduce)").matches) { const v = document.currentScript.previousElementSibling; v.removeAttribute("autoplay"); v.preload = "none"; }</script>
-  </div>
-  <div class="under">
-    <p class="caption" id="reel-caption">Pulse in 30 seconds, without sound: the rings, a usage card, a chat with the Codex pet and a break.</p>
-    <button class="pause" type="button" data-state="playing"><svg class="i-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg><svg class="i-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg><span>Pause</span></button>
-  </div>
-</section>
-
-<section class="band" id="themes">
-  <div class="feature flip">
-    <div>
-      <h2>Pick a look, or make your own.</h2>
-      <p>Sixteen themes come with Pulse: Glass, Gloss and Flat, its own dark looks, three Groove themes and ten more. Choose one for light mode and one for dark; on Auto, Pulse follows your Mac.</p>
-      <ul>
-        <li><strong>A theme is one small file:</strong> colours, sizes and shadows in JSON, nothing else. Send it to someone or move it to another Mac. Edit it and Pulse redraws without a relaunch.</li>
-        <li><strong>Settings → Appearance</strong> has the theme list: click Browse, and each theme you click shows on a sample rail and card. Give the light and the dark look a theme and a wallpaper, and pick a finish: Liquid, Glass or Frosted.</li>
-        <li><strong>Import…</strong> in the theme list, or a file dropped on Appearance, copies a theme in, ready to use. Under More you can export a theme or move an imported one to the Trash.</li>
-        <li><strong>Have an agent make one.</strong> In the theme list, choose More › Create a Theme…, type a name, click Copy Agent Prompt and paste the line into your coding agent. It reads the guide in Pulse's Themes folder and saves the theme there.</li>
-      </ul>
-      <a class="textlink more" href="https://github.com/tommyent/pulse/tree/main/themes">More themes on GitHub</a>
-    </div>
-    <div class="themes">
-      <figure><img src="assets/theme-glacier.webp" width="420" height="679" loading="lazy" alt="Glacier, a light theme: a usage card, the open rail and the rail at rest in ice blue"><figcaption><b>Glacier</b> Light</figcaption></figure>
-      <figure><img src="assets/theme-orchard.webp" width="420" height="679" loading="lazy" alt="Orchard, a light theme: a usage card, the open rail and the rail at rest in blossom pink"><figcaption><b>Orchard</b> Light</figcaption></figure>
-      <figure><img src="assets/theme-matcha-washi.webp" width="420" height="679" loading="lazy" alt="Matcha Washi, a light theme: a usage card, the open rail and the rail at rest in warm paper and celadon"><figcaption><b>Matcha Washi</b> Light</figcaption></figure>
-      <figure><img src="assets/theme-abyss.webp" width="420" height="679" loading="lazy" alt="Abyss, a dark theme: a usage card, the open rail and the rail at rest in deep blue"><figcaption><b>Abyss</b> Dark</figcaption></figure>
-      <figure><img src="assets/theme-forest-canopy.webp" width="420" height="679" loading="lazy" alt="Forest Canopy, a dark theme: a usage card, the open rail and the rail at rest in pine green"><figcaption><b>Forest Canopy</b> Dark</figcaption></figure>
-      <figure><img src="assets/theme-synthwave-chrome.webp" width="420" height="679" loading="lazy" alt="Synthwave Chrome, a dark theme: a usage card, the open rail and the rail at rest in midnight plum with neon rings"><figcaption><b>Synthwave Chrome</b> Dark</figcaption></figure>
-    </div>
-  </div>
-</section>
-
 <section class="band" id="rings">
   <div class="feature">
     <div>
       <h2>Every limit, at the edge of your screen.</h2>
-      <p>Each ring's outer arc is the account's shortest limit, usually the 5-hour session, and the inner arc the next, usually the weekly limit. Click a ring for its limits and reset times. Usage refreshes every 2 minutes.</p>
+      <p>Each ring's outer arc is the account's shortest limit, usually the 5-hour session, and the inner arc the next, usually the weekly limit. Click a ring for its limits, reset times and, when the recent pace would run a limit out first, a line that starts "At this rate…". Usage refreshes every 2 minutes.</p>
       <ul>
-        <li><strong>Used or what's left, your choice.</strong> Rings show what you've used, or turn on Show what's left in Settings → Rings and they empty as you go. The cards follow.</li>
-        <li><strong>98%, 99%, 100%.</strong> The ring gets a red badge and an alert stays in the middle of the screen until you dismiss it.</li>
+        <li><strong>Used or what's left, your choice.</strong> Rings show what you've used, or turn on <strong>Show what's left</strong> in <strong>Settings → Rings</strong> and they empty as you go. The cards follow.</li>
+        <li><strong>98%, 99%, 100%.</strong> The ring gets a red badge and an alert stays in the middle of the screen until you dismiss it. It comes again at each of those steps, once per reset.</li>
         <li><strong>Per-model caps</strong> fill the gray disc behind the logo as they're used.</li>
-        <li><strong>A ring per pool.</strong> Antigravity's Gemini models and its Claude and GPT models have separate limits, so each gets a ring. A switch in Settings hides the second.</li>
-        <li><strong>Small until you need it.</strong> The rings sit at a screen edge, small and without numbers until the pointer is over them; then they grow and show their percentages. At the top or bottom of the screen each number sits beside its ring, so the rail stays slim.</li>
-        <li><strong>Flick it, tuck it.</strong> Drag the rail to any edge or flick it toward one, and it glides there. Push it into its own edge and it tucks away to a thin sliver, with a tick for each ring. Click the sliver to bring it back.</li>
+        <li><strong>A ring per pool.</strong> Antigravity's Gemini models and its Claude and GPT models have separate limits, so each gets a ring. A switch in <strong>Settings → Accounts</strong> hides the second.</li>
+        <li><strong>Small until you need it.</strong> The rings sit at a screen edge, small and without numbers until the pointer is over them; then they grow and show their percentages.</li>
       </ul>
     </div>
     <div>
@@ -354,24 +340,10 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
       <img class="shot-nologo" src="assets/rail-left-nologo.png" width="1162" height="156" loading="lazy" alt="The same rings showing what's left: 66%, 74%, 62%, 88% and 80%">
       <figcaption>What's left</figcaption>
     </figure>
-  </div>
-</section>
-
-<section class="band" id="pet">
-  <div class="feature flip">
-    <div>
-      <h2>A Codex pet you can talk to.</h2>
-      <p>Click the pet to chat by text, or talk to it live. It runs your own Codex sign-in, keeps one conversation across restarts, and hands bigger jobs to Codex helpers while you keep talking.</p>
-      <ul>
-        <li><strong>Voice:</strong> the waveform button under the pet, or Command-click the pet.</li>
-        <li><strong><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd></strong> opens the pet hands-free. Hold it to talk.</li>
-        <li><strong>Your call:</strong> requests to act outside its folder come to you as a permission dialog.</li>
-      </ul>
-    </div>
-    <div>
-      <img class="shot shot-logo" src="assets/pet-card.png" width="742" height="368" loading="lazy" alt="The Codex pet card: the work model gpt-6.1-sol, talks at medium and helpers at xhigh, a text field, Send and the voice button">
-      <img class="shot shot-nologo" src="assets/pet-card-nologo.png" width="742" height="368" loading="lazy" alt="The pet card: the work model gpt-6.1-sol, talks at medium and helpers at xhigh, a text field, Send and the voice button">
-    </div>
+    <figure>
+      <img class="shot" src="assets/limit-alert.png" loading="lazy" alt="The limit alert in the middle of the screen: the account, the window, the percent used and when it resets, with Dismiss">
+      <figcaption>The alert at 98%, 99% and 100%</figcaption>
+    </figure>
   </div>
 </section>
 
@@ -379,12 +351,12 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
   <div class="feature">
     <div>
       <h2>Know when an agent needs you.</h2>
-      <p>With <a href="https://www.superlogical.com/rex">Rex</a>, Superlogical's terminal, a ring under the pet follows the Claude Code, Codex, Antigravity and Grok agents open on this Mac and the Macs Rex connects to. It turns orange while one waits for you and red when one fails. Turn it on under Settings → Agents.</p>
+      <p>With <a href="https://www.superlogical.com/rex">Rex</a>, a ring under the pet follows the Claude Code, Codex, Antigravity and Grok agents open on this Mac and the Macs Rex connects to. It turns orange while one waits for you and red when one fails. Turn it on under <strong>Settings → Agents → Show agents on the rail</strong>.</p>
       <ul>
-        <li><strong>A pop-up the moment one waits.</strong> As soon as an agent waits or fails, a small bubble opens beside the ring with how long, and what it waits on: the command it wants to run, or its question. Click a row to see that pane in Rex.</li>
-        <li><strong>Grouped by Mac.</strong> Click the ring, or press <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>K</kbd> in any app, for the card. With agents on more than one Mac, each Mac's are under its own heading, and the longest wait is selected wherever it is.</li>
-        <li><strong>Quiet when it should be.</strong> The pop-up, and a sound or alert if you choose them, wait while the screen is locked and during a break on screen. A call delays only the sound, which plays once the call ends.</li>
-        <li><strong><code>pulse usage</code> for your agents.</strong> A command inside Pulse prints what the cards show, with <code>--json</code> for scripts, and makes no network calls. Copy its line from Settings → Agents into <code>CLAUDE.md</code> or <code>AGENTS.md</code> and your agents can read your limits, resets and forecasts. It works without Rex too.</li>
+        <li><strong>A pop-up the moment one waits.</strong> As soon as an agent waits or fails, a small bubble opens beside the ring with how long, and what it waits on. Click a row to see that pane in Rex.</li>
+        <li><strong>The card.</strong> Click the ring, or press <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>K</kbd> in any app. Waiting agents come first, grouped by Mac when they run on more than one.</li>
+        <li><strong>Sounds and alerts.</strong> Pulse plays no sound unless you choose one in <strong>Settings → Agents → Sound when an agent needs you</strong>. <strong>Alert after an agent has waited</strong> shows Pulse's own alert, once for each wait.</li>
+        <li><strong>Quiet when it should be.</strong> The pop-up, sound and alert wait while the screen is locked and during a break. A call delays only the sound.</li>
       </ul>
     </div>
     <div>
@@ -398,15 +370,53 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
       <img class="shot-nologo" src="assets/agents-popup-nologo.png" width="738" height="692" loading="lazy" alt="The pop-up beside the rail: three agents waiting for you with what each waits on, and 1 more needs you">
       <figcaption>The pop-up, as soon as an agent waits</figcaption>
     </figure>
-    <figure>
+  </div>
+  <div class="feature flip" style="margin-top:4rem">
+    <div>
+      <h2>The Plannotator Inbox, on the rail.</h2>
+      <p>New in 0.9.0. Turn on <strong>Settings → Agents → Show the Plannotator Inbox on the rail</strong> once the Inbox is running. The number counts the threads waiting on you, on this Mac and the Macs its Inbox links to. The ring is red when one is stopped on you, teal when one holds up work, and orange otherwise. Click it for the list, and click a thread on this Mac to open it in the Inbox.</p>
+    </div>
+    <div>
+      <img class="shot" src="assets/inbox-card.png" loading="lazy" alt="The Plannotator Inbox card beside the rail, listing threads waiting on you">
+    </div>
+  </div>
+  <div class="feature" style="margin-top:4rem">
+    <div>
+      <h2>A ring pulses when something needs you.</h2>
+      <p>When an agent starts waiting or fails, or another Inbox thread needs you, its ring pulses for 15 seconds, then stays solid. Opening its card stops the pulse. <strong>Settings → Agents → Pulse the ring</strong> turns this off.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="command">
+  <div class="feature">
+    <div>
+      <h2><code>pulse usage</code> for coding agents.</h2>
+      <p>A command inside Pulse prints what the cards show, with <code>--json</code> for scripts, and makes no network calls. Copy its line from <strong>Settings → Agents → Usage command</strong> into <code>CLAUDE.md</code> or <code>AGENTS.md</code>. It works with or without Rex.</p>
+    </div>
+    <div>
       <img class="shot" src="assets/usage-command.png" width="940" height="1036" loading="lazy" alt="Usage command in Settings → Agents: the lines to add to CLAUDE.md or AGENTS.md, a Copy button, and example pulse usage output for Claude and Antigravity">
-      <figcaption>Settings → Agents: the line for your agents, and what the command prints</figcaption>
-    </figure>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="themes">
+  <div class="feature flip">
+    <div>
+      <h2>Pick a look, or make your own.</h2>
+      <p>Sixteen themes come with Pulse. Choose one for light and one for dark in <strong>Settings → Appearance</strong>. A theme is one JSON file. Click <strong>Browse</strong> to try them, or <strong>More › Create a Theme…</strong> and <strong>Copy Agent Prompt</strong> to have a coding agent make one.</p>
+      <a class="textlink more" href="https://github.com/tommyent/pulse/tree/main/themes">More themes on GitHub</a>
+    </div>
+    <div class="themes">
+      <figure><img src="assets/theme-glacier.webp" width="420" height="679" loading="lazy" alt="Glacier, a light theme: a usage card, the open rail and the rail at rest in ice blue"><figcaption><b>Glacier</b> Light</figcaption></figure>
+      <figure><img src="assets/theme-orchard.webp" width="420" height="679" loading="lazy" alt="Orchard, a light theme: a usage card, the open rail and the rail at rest in blossom pink"><figcaption><b>Orchard</b> Light</figcaption></figure>
+      <figure><img src="assets/theme-abyss.webp" width="420" height="679" loading="lazy" alt="Abyss, a dark theme: a usage card, the open rail and the rail at rest in deep blue"><figcaption><b>Abyss</b> Dark</figcaption></figure>
+    </div>
   </div>
 </section>
 
 <section class="break" id="breaks" aria-labelledby="breaks-h">
-  <h2 id="breaks-h">Time for a break.</h2>
+  <h2 id="breaks-h">Breaks, battery and the pet.</h2>
   <div class="screen">
     <video class="film" muted loop playsinline preload="none" poster="assets/promo-halloween-poster.jpg" aria-label="Pulse's Halloween promo: the rings, a usage card, the pet and a break with the Halloween film">
       <source data-src="assets/promo-halloween.mp4" type="video/mp4">
@@ -419,29 +429,43 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
     <button class="sound" type="button" aria-pressed="false"><svg class="muted-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM17 9l4 6m0-6-4 6"/></svg><span>Sound off</span></button>
   </div>
   <div class="break-copy">
-    <p>By default, Pulse gives you 20 seconds every 20 minutes and five minutes every hour. A 30-second countdown on the rail warns you before a break covers every display. Click the cup to pause breaks for 30 minutes, an hour or two. Breaks wait during calls and time away counts. In Appearance, choose the original seven backgrounds or <a href="https://github.com/tommyent/pulse/blob/v0.8.0/docs/screenshots/break-backgrounds.png">preview the seven new scenes in V2</a>. With Holiday surprises on, a silent Christmas film plays on December 24 and 25. Escape leaves the break on screen. Click Back to Work to end it early.</p>
-    <a class="download" href="https://github.com/tommyent/pulse/releases/download/v0.8.0/Pulse-0.8.0.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Mac <small>v0.8.0</small></a>
+    <p>Turn on <strong>Settings → Breaks → Remind me to take breaks</strong>. By default that is 20 seconds every 20 minutes and five minutes every hour. Click the cup to pause for 30 minutes, an hour, two hours, or <strong>Indefinitely</strong> until you choose <strong>Resume breaks</strong>.</p>
+  </div>
+  <div class="rest-more">
+    <p id="battery"><strong>Battery, when the Mac has one.</strong> The last ring is the battery. At the low and critical levels in <strong>Settings → Battery</strong>, Pulse shows an alert until you dismiss it or plug in. Click the ring for the charge, the time left and the battery's health.</p>
+    <p id="pet"><strong>A Codex pet you can talk to.</strong> Click the pet to chat, or talk to it live. It uses your own Codex sign-in. <strong><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd></strong> opens it hands-free. Turn the rail pet on or off in <strong>Settings → Codex pet</strong>.</p>
+  </div>
+  <div class="reel" id="intro" aria-label="Pulse in 30 seconds" style="padding:3rem 0 0">
+    <div class="screen">
+      <video class="intro" autoplay muted loop playsinline preload="metadata" poster="assets/pulse-intro-v4-poster.webp" width="1920" height="1080" aria-label="Pulse intro video" aria-describedby="reel-caption">
+        <source src="assets/pulse-intro-v4.mp4" type="video/mp4">
+      </video>
+      <script>if (matchMedia("(prefers-reduced-motion: reduce)").matches) { const v = document.currentScript.previousElementSibling; v.removeAttribute("autoplay"); v.preload = "none"; }</script>
+    </div>
+    <div class="under">
+      <p class="caption" id="reel-caption">Pulse in 30 seconds, without sound: the rings, a usage card, a chat with the Codex pet and a break.</p>
+      <button class="pause" type="button" data-state="playing"><svg class="i-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg><svg class="i-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg><span>Pause</span></button>
+    </div>
   </div>
 </section>
 
-<section class="facts" id="battery" aria-label="More">
+<section class="facts" aria-label="Facts">
   <dl>
-    <div><dt>Battery alerts you can't miss.</dt><dd>The last ring is the battery. At the low and critical levels Pulse shows an alert in the middle of the screen until you dismiss it or plug in. Click the ring to see what the Mac is drawing, the battery's Maximum Capacity and its cycle count.</dd></div>
     <div><dt>Your own sign-ins.</dt><dd>No API keys, no accounts with Pulse, and no backend of its own. Usage requests go straight to each provider.</dd></div>
-    <div><dt>On macOS 14 and 15 too.</dt><dd>Pulse is built for Apple silicon Macs on macOS 14 Sonoma and 15 Sequoia as well as 26 and 27. Liquid Glass shows on 26 and 27; on 14 and 15 the glass finishes take a frosted look.</dd></div>
-    <div><dt>Signed and notarized.</dt><dd>Built with a Developer ID and checked by Apple. Free, with the source on GitHub under the MIT licence.</dd></div>
+    <div><dt>macOS 14.0 or later. Apple silicon.</dt><dd>The Mac app runs on Apple silicon Macs with macOS 14.0 or later.</dd></div>
+    <div><dt>Signed and notarized.</dt><dd>The Mac app is built with a Developer ID and checked by Apple. Free, with the source on GitHub under the MIT licence.</dd></div>
   </dl>
 </section>
 
 <section class="closing" id="get">
-  <h2>Get Pulse for your Mac.</h2>
+  <h2>Get Pulse.</h2>
   <div class="actions">
-    <a class="download" href="https://github.com/tommyent/pulse/releases/download/v0.8.0/Pulse-0.8.0.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download Pulse v0.8.0</a>
-    <a class="also" href="windows.html">Windows <small>alpha</small></a>
-    <a class="textlink" href="https://github.com/tommyent/pulse/releases/tag/v0.8.0">Release notes</a>
+    <a class="download" href="https://github.com/tommyent/pulse/releases/download/v0.9.0/Pulse-0.9.0.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Mac <small>v0.9.0</small></a>
+    <a class="download" href="windows.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>Download for Windows <small>v0.9.0</small></a>
+    <a class="textlink" href="https://github.com/tommyent/pulse/releases/tag/v0.9.0">Release notes</a>
     <a class="textlink" href="https://github.com/tommyent/pulse">Source</a>
   </div>
-  <p class="meta">macOS 14.0 or later. Apple silicon. Open the DMG and drag Pulse to Applications. To check the download, save <a href="https://github.com/tommyent/pulse/releases/download/v0.8.0/Pulse-0.8.0.dmg.sha256">Pulse-0.8.0.dmg.sha256</a> beside it and run <code>shasum -a 256 -c Pulse-0.8.0.dmg.sha256</code>.</p>
+  <p class="meta">macOS 14.0 or later. Apple silicon. Open the DMG and drag Pulse to Applications. To check the download, save <a href="https://github.com/tommyent/pulse/releases/download/v0.9.0/Pulse-0.9.0.dmg.sha256">Pulse-0.9.0.dmg.sha256</a> beside it and run <code>shasum -a 256 -c Pulse-0.9.0.dmg.sha256</code>. Windows is on its <a href="windows.html">own page</a>.</p>
 </section>
 </main>
 
@@ -457,6 +481,14 @@ footer { padding: 2.4rem calc(130px + 4vw) 3rem 7vw; border-top: 1px solid rgba(
     <a class="pet" href="#pet" aria-label="Codex pet"><svg class="arcs" viewBox="0 0 52 52" style="position:absolute;inset:0;overflow:visible" aria-hidden="true"><circle class="pet-ring" cx="26" cy="26" r="26" fill="none" stroke="var(--p-track)" stroke-width="6.24"/></svg><span class="sprite"></span></a>
     <button class="wave" type="button" aria-label="Start live voice (a preview of the pet's states)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="wave-disc" cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path class="wave-bars" d="M7 11v2M9.5 8.5v7M12 10v4M14.5 9v6M17 11v2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
   </div>
+  <a class="item" href="#agents" aria-label="Rex agents, sample: 2 need you">
+    <span class="ring agents side"><svg class="arcs" viewBox="0 0 52 52" aria-hidden="true"><circle class="track" cx="26" cy="26" r="26"/><circle class="arc" cx="26" cy="26" r="26" style="stroke:var(--p-orange);stroke-dasharray:163.36 163.36"/></svg><span class="bubble b1"><img src="assets/claude.svg" alt=""></span><span class="bubble b2"><img src="assets/codex.svg" alt=""></span><span class="bubble b3"><img src="assets/grok.svg" alt=""></span></span>
+    <span class="pct" aria-hidden="true">2</span><i class="tick" style="--c:var(--p-orange);--used:70"></i>
+  </a>
+  <a class="item" href="#agents" aria-label="Plannotator Inbox, sample: 2 threads waiting on you">
+    <span class="ring inbox side"><svg class="arcs" viewBox="0 0 52 52" aria-hidden="true"><circle class="track" cx="26" cy="26" r="26"/><circle class="arc" cx="26" cy="26" r="26" style="stroke:var(--p-orange);stroke-dasharray:163.36 163.36"/></svg><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 6.2 6h11.6L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 13.5h4.2l1.3 2h5l1.3-2H20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+    <span class="pct" aria-hidden="true">2</span><i class="tick" style="--c:var(--p-orange);--used:50"></i>
+  </a>
   <a class="item" href="#rings" data-ring="claude" data-used="42" data-week="61" data-cap="22"></a>
   <a class="item" href="#rings" data-ring="codex" data-used="26" data-week="40"></a>
   <a class="item" href="#rings" data-ring="grok" data-used="38" data-what="weekly credits"></a>
