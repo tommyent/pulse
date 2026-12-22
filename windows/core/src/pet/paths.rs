@@ -48,29 +48,35 @@ fn short_name(name: &str) -> bool {
 
 /// `value` with every path in it in its one spelling, or `None` when one of them isn't certain. A plain relative path
 /// is certain only `under_folder`: beside a working folder that is itself part of what's compared.
-pub fn steady_all(value: &Json, under_folder: bool) -> Option<Json> {
+pub fn steady_all(value: &Json, under_folder: bool, field: &str) -> Option<Json> {
     Some(match value {
-        Json::String(s) => Json::String(steady_text(s, under_folder)?),
-        Json::Array(items) => Json::Array(items.iter().map(|v| steady_all(v, under_folder)).collect::<Option<_>>()?),
+        Json::String(s) => {
+            // A bare file name has no separator to distinguish it from an operation like "update".
+            let path = matches!(field, "path" | "move_path" | "movePath" | "grantRoot" | "read" | "write");
+            Json::String(steady_text(s, under_folder, path)?)
+        }
+        Json::Array(items) => {
+            Json::Array(items.iter().map(|v| steady_all(v, under_folder, field)).collect::<Option<_>>()?)
+        }
         Json::Object(members) => Json::Object(
             members
                 .iter()
-                .map(|(k, v)| Some((steady_text(k, under_folder)?, steady_all(v, under_folder)?)))
+                .map(|(k, v)| Some((steady_text(k, under_folder, false)?, steady_all(v, under_folder, k)?)))
                 .collect::<Option<_>>()?,
         ),
         other => other.clone(),
     })
 }
 
-fn steady_text(s: &str, under_folder: bool) -> Option<String> {
+fn steady_text(s: &str, under_folder: bool, path: bool) -> Option<String> {
     let has_drive = matches!(s.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
     if has_drive || s.starts_with([' ', '\\', '/']) {
         return steady(s);
     }
-    if s.contains("://") {
+    if !path && s.contains("://") {
         return Some(s.to_owned());
     }
-    if !s.contains(['\\', '/']) {
+    if !path && !s.contains(['\\', '/']) {
         return (s != ".." && !short_name(s)).then(|| s.to_owned());
     }
     (under_folder && s.split(['\\', '/']).all(|n| plain(n) && n != "~")).then(|| s.to_owned())
@@ -138,6 +144,7 @@ mod tests {
     #[test]
     fn paths_inside_a_request_are_found_wherever_they_are() {
         let read = |text: &str| Json::parse(text).unwrap();
+        let steady_all = |value: &Json, under_folder| super::steady_all(value, under_folder, "permissions");
         let (a, b) =
             (read(r#"{"fileSystem": {"write": ["c:/Work"]}}"#), read(r#"{"fileSystem": {"write": ["C:\\Work"]}}"#));
         assert_eq!(steady_all(&a, false).unwrap(), steady_all(&b, false).unwrap());
