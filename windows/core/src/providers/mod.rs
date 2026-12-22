@@ -36,10 +36,11 @@ impl ProviderEnv {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         let mut search_path: Vec<PathBuf> =
             std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-        // Where the CLIs install, in case PATH doesn't name them: agy's installer (%LOCALAPPDATA%\agy\bin), npm's
-        // global folder (codex.cmd), and per-user bin folders.
+        // Where the CLIs install, in case PATH doesn't name them: agy's installer (%LOCALAPPDATA%\agy\bin), Codex's
+        // (%LOCALAPPDATA%\Programs\OpenAI\Codex\bin), npm's global folder (codex.cmd), and per-user bin folders.
         if let Some(local) = var("LOCALAPPDATA") {
             search_path.push(local.join("agy").join("bin"));
+            search_path.push(local.join("Programs").join("OpenAI").join("Codex").join("bin"));
         }
         if let Some(appdata) = var("APPDATA") {
             search_path.push(appdata.join("npm"));

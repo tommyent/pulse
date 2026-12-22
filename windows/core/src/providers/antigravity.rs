@@ -455,7 +455,7 @@ const ALLOWED_ENV_WINDOWS: [&str; 15] = [
 
 /// Whether agy gets the variable `name`. Windows names are case-insensitive (its PATH is spelled `Path`), so there
 /// every comparison ignores case; on Unix they're exact.
-fn env_allowed(name: &str, windows: bool) -> bool {
+pub(crate) fn env_allowed(name: &str, windows: bool) -> bool {
     let same = |a: &str| if windows { a.eq_ignore_ascii_case(name) } else { a == name };
     let prefix = name.as_bytes().get(..3);
     let lc = if windows { prefix.is_some_and(|p| p.eq_ignore_ascii_case(b"LC_")) } else { prefix == Some(b"LC_") };

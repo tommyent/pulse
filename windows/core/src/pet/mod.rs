@@ -2,11 +2,16 @@
 //! (`CodexChat.swift`, `PetApprovals.swift`, `VoiceBridge.swift`, `CodexPetSprite.swift`, `HotKey.swift`).
 
 pub mod approvals;
+mod child;
+pub mod gesture;
+pub mod host;
+pub mod install;
 pub mod links;
 mod paths;
 pub mod session;
 mod sha256;
 pub mod talk;
+mod voice;
 
 use crate::json::Json;
 
