@@ -1,8 +1,8 @@
 # Pulse for Windows
 
-The Windows version of [Pulse](../README.md): floating usage rings for Claude, Codex, Grok and Antigravity. It reads the sign-ins those tools already keep on your PC, asks each service how much of your plan you have used, and shows the answer as rings on the desktop. No Pulse account, AI API keys or backend.
+The Windows version of [Pulse](../README.md): floating usage rings for Claude, Codex, Grok and Antigravity, plus a ring for your Rex agents, a Codex pet, battery status and break reminders. It uses your own provider sign-ins. No Pulse account, AI API keys or backend.
 
-Pulse for Windows is an alpha. It is not signed and doesn't update itself yet.
+Pulse for Windows is an alpha. It is not signed and doesn't update itself: a new version is a new Setup file.
 
 Windows 10 or later. x64 or ARM64.
 
@@ -17,12 +17,14 @@ Windows 10 or later. x64 or ARM64.
 
 - **Rings on the desktop.** A rail with a ring for each plan, docked to a screen edge. It widens under the pointer to show percentages, can be dragged to another edge, and can stay on top of other windows.
 - **Usage cards.** Click a ring for that plan's limits, when each one resets, and a forecast.
-- **Notification-area icon.** Click it for the Usage window. Right-click it for **Show usage**, **Settings…** and **Quit Pulse**.
 - **Limit alert.** A window of Pulse's own when a limit reaches 98%.
-- **Settings.** Which accounts show and in what order, the desktop rings, the look, **Launch at login**, and the usage command.
-- **`pulse.exe usage`.** Prints the saved usage, forecasts and sign-in health for scripts and coding agents, as text or with `--json`. It makes no network calls. **Settings → Usage command** has the lines to paste into your agents' instructions.
-
-Not in this version, though the Mac app has them: the Agents ring, the Codex pet, the battery card, breaks, themes and wallpapers, signing in through a web page, and updates.
+- **Codex pet.** Text and live voice with Codex, from the pet on the rail. Click it for the chat, Ctrl-click it for voice, or press Ctrl+Alt+Space. It needs Codex installed and signed in.
+- **Agents.** A ring for your [Rex](https://www.superlogical.com/rex) agents, with a card, and a pop-up when one waits or fails. Click a row to see that pane in Rex. It's off by default: turn it on in **Settings → Agents**, then click the ring or press Ctrl+Alt+K. The Plannotator Inbox can have a ring too.
+- **Battery.** The charge as a ring, a card with the time left and the battery's health, and an alert at each of two levels you set. A PC without a battery has no such ring.
+- **Breaks.** Short and long breaks with a countdown beside the rail, a break screen on every display with fourteen backgrounds and an idea for each break, and a history. Turn them on in **Settings → Breaks**. The cup on the rail pauses them.
+- **Themes.** The Windows look, Glass, Gloss, Flat, Groove and more, for light and for dark. See [How it looks](#how-it-looks).
+- **Notification-area icon.** Click it for the Usage window. Right-click it for **Show usage**, **Settings…** and **Quit Pulse**.
+- **`pulse.exe usage`.** Prints the saved usage, forecasts and sign-in health for scripts and coding agents, as text or with `--json`. It makes no network calls. **Settings → Agents → Usage command** has the lines to paste into your agents' instructions.
 
 ## Run it
 
@@ -32,7 +34,7 @@ Not in this version, though the Mac app has them: the Agents ring, the Codex pet
 
 To quit, right-click that icon and choose **Quit Pulse**.
 
-Setup installs Pulse for your Windows user, in `%LOCALAPPDATA%\Programs\Pulse`, and doesn't ask for an administrator. It adds Pulse to the Start menu and to Windows' list of installed apps, and it adds no desktop icon and no `PATH` entry. Installing over an older copy closes a running Pulse first. To run `pulse.exe usage`, use its full path, `%LOCALAPPDATA%\Programs\Pulse\pulse.exe`: **Settings → Usage command** shows the line with it.
+Setup installs Pulse for your Windows user, in `%LOCALAPPDATA%\Programs\Pulse`, and doesn't ask for an administrator. It adds Pulse to the Start menu and to Windows' list of installed apps, and it adds no desktop icon and no `PATH` entry. Installing over an older copy closes a running Pulse first. To run `pulse.exe usage`, use its full path, `%LOCALAPPDATA%\Programs\Pulse\pulse.exe`: **Settings → Agents → Usage command** shows the line with it.
 
 **Without Setup.** The same release has a zip for x64 and one for ARM64. Unzip one, keep `pulse-app.exe` and `pulse.exe` in the same folder, and open `pulse-app.exe`.
 
@@ -48,13 +50,15 @@ If you used a zip: turn off **Launch at login** in Settings if you turned it on,
 
 Either way, Pulse's data stays in `%LOCALAPPDATA%\Pulse`, and in the folder `PULSE_DATA_DIR` names if you set one: those are yours to delete.
 
-## The two looks
+## How it looks
 
-In **Settings → Appearance → Look**, choose **Windows** for the flat look or **Gloss** for the glossy dark look. With **Windows** selected, **App theme** lets you choose Auto, Light, or Dark.
+In **Settings → Appearance**, **Mode** follows Windows or stays light or dark, and the light look and the dark one each have a theme. **Browse** shows them all; import, export and remove your own there. To have a coding agent make one, use **Create a Theme…**, then **Copy Agent Prompt**, and paste the line into it.
+
+**Finish** draws the theme over a wallpaper, as Liquid, Glass or Frosted. **Automatic** uses the desktop picture when it is one that came with Windows, and Pulse's own picture otherwise; you can choose a picture of your own. With Windows' **Transparency effects** off, Pulse draws solid panels.
 
 ## Where it looks for sign-ins
 
-Pulse has no sign-in of its own. It uses what each provider's own tool has saved for your Windows user.
+Pulse uses what each provider's own tool has saved for your Windows user.
 
 | Provider | Where Pulse looks | What it does |
 | --- | --- | --- |
@@ -63,21 +67,27 @@ Pulse has no sign-in of its own. It uses what each provider's own tool has saved
 | Grok | `%USERPROFILE%\.grok\auth.json`, or the folder `GROK_HOME` names | Reads the token and asks `cli-chat-proxy.grok.com` for usage. Shortly before the token expires, or when the service rejects it, Pulse renews it at `auth.x.ai` and writes the new one back to that file. |
 | Antigravity | The `agy` program, on `PATH` or in `%LOCALAPPDATA%\agy\bin`, `%APPDATA%\npm`, `%USERPROFILE%\.local\bin` or `%USERPROFILE%\.codex\bin` | Runs `agy -p /usage` and reads its report. Pulse never reads the Google token. Before a run it checks that `oauth2.googleapis.com` answers. |
 
-Those are the hosts Pulse talks to. It refreshes every two minutes and when you press **Refresh**.
+It refreshes every two minutes and when you press **Refresh**.
+
+**Connect.** Without Claude Code or the Grok CLI, choose **Connect** in **Settings → Accounts** and sign in to `claude.ai` or `grok.com` in the window that opens. Pulse then reads your usage with that sign-in, until you choose **Disconnect**. Connect needs Microsoft's Edge WebView2 Runtime.
+
+Pulse also talks to `api.pushover.net` if you set up push messages for a low battery, to Rex and the Plannotator Inbox on your PC if you show them, and Codex talks to OpenAI when you use the pet.
 
 If Codex keeps its sign-in in Windows' credential store, Pulse cannot read it and says so. Set `cli_auth_credentials_store = "file"` in Codex's `config.toml`, then run `codex login`.
 
 ## What it keeps on your PC
 
-Pulse's own files are in `%LOCALAPPDATA%\Pulse`: the last usage readings (`snapshots.json`), your account settings (`state.json`), where the rings sit and how they look (`rail.settings`), and the marker that tells `pulse.exe` and a second copy that Pulse is running (`running.lock`, `running.json`). If the settings file holds something this version can't read, Pulse keeps a copy beside it as `state-unreadable-….json` before going on. After a crash, Pulse can leave `last-crash.txt` there: the time, Pulse's version, how many times it had started itself again, and the error with the place in the program where it happened. Each one replaces the one before.
+Pulse's own files are in `%LOCALAPPDATA%\Pulse`: the last usage readings (`snapshots.json`), your account settings (`state.json`), where the rings sit (`rail.settings`), the other settings (`settings.json`), the last 90 days of breaks (`break-history.jsonl`), what the pet remembers between starts (`pet.json`), your `Themes`, `Wallpapers` and `Sounds`, the browser data of a Connect sign-in (`WebView`), and the marker that tells `pulse.exe` and a second copy that Pulse is running (`running.lock`, `running.json`). If the settings file holds something this version can't read, Pulse keeps a copy beside it as `state-unreadable-….json` before going on. After a crash, Pulse can leave `last-crash.txt` there: the time, Pulse's version, how many times it had started itself again, and the error with the place in the program where it happened. Each one replaces the one before.
 
 Outside that folder:
 
 - **Launch at login** adds a value named `Pulse` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and turning it off removes it.
 - When Pulse renews Grok's token, it writes Grok's `auth.json` and uses a lock file beside it, `auth.json.lock`, which stays there.
 - While it runs `agy`, Pulse works in a folder of its own in the temporary folder and removes it afterwards.
+- The pet works in `codex-pet` in your Documents folder.
+- Push messages for a low battery read their keys from `%USERPROFILE%\.config\pushover.env`.
 
-With `PULSE_DATA_DIR` set, Pulse keeps its readings, settings, running marker and `last-crash.txt` in the folder you name; give it a folder of its own. What is already in `%LOCALAPPDATA%\Pulse` stays there, and `rail.settings` is always there.
+With `PULSE_DATA_DIR` set, Pulse keeps its readings, settings, running marker and `last-crash.txt` in the folder you name; give it a folder of its own. What is already in `%LOCALAPPDATA%\Pulse` stays there, and `rail.settings`, `settings.json`, `Themes` and `Wallpapers` are always there.
 
 ## Build and test from source
 
@@ -121,8 +131,6 @@ python3 tools/third-party-notices.py
 ## Known issues
 
 - When Windows resets its graphics, Pulse can close. It then starts again by itself with only the rings on screen; if it stays closed, open it from the Start menu.
-- After Windows' display scaling changes while Pulse runs, the rings keep their old size until the pointer next moves onto them.
-- When the pointer has not moved since a window covered it and was closed from the keyboard, Pulse ignores clicks, hover and the wheel until the pointer moves.
 - In the Gloss look, the limit alert can show white square corners.
 
 ## Licence
