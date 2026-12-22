@@ -72,4 +72,4 @@ Windows 10 or later. x64 or ARM64. The Windows app is not signed and doesn't upd
 
 ## Credits and licence
 
-Updates use [Sparkle](https://sparkle-project.org). Pulse is [MIT licensed](LICENSE).
+Updates use [Sparkle](https://sparkle-project.org). The Inbox ring's icon is the mascot of [Plannotator](https://github.com/backnotprop/plannotator), [used under its MIT licence](Sources/Pulse/Resources/inbox-LICENSE.txt). Pulse is [MIT licensed](LICENSE).

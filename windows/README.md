@@ -126,7 +126,7 @@ A fixture preview holds one view open for pictures: start the app with `PULSE_ST
 
 ### Third-party notices
 
-[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds the licence notices of the crates built into the two programs and of the fonts egui embeds. A download of the programs carries it, beside Rust's own `COPYRIGHT-library.html` from the toolchain that built them. After a change to `Cargo.lock`, write the notices again with Python 3:
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds the licence notices of the crates built into the two programs, of the fonts egui embeds and of Plannotator's mascot. A download of the programs carries it, beside Rust's own `COPYRIGHT-library.html` from the toolchain that built them. After a change to `Cargo.lock`, write the notices again with Python 3:
 
 ```
 python3 tools/third-party-notices.py
