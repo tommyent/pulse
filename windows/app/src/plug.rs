@@ -127,6 +127,7 @@ pub trait Feature: Send {
     }
 
     /// Draws its part of the panel. Play a sound in `tick`, when the alert starts.
+    /// The layout is the Mac's `AlertCard`: centred, 264 points wide, 10 points apart, Dismiss below.
     fn alert(&mut self, _ui: &mut Ui, _host: &mut Host) {}
 
     fn alert_dismissed(&mut self, _host: &mut Host) {}
