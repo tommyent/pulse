@@ -614,7 +614,8 @@ pub fn beside_contents(
     }
     let letters = themes::before_letters(ui);
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-        let (dismissed, height) = contents(ui);
+        // The panel counts as filled from the start: contents that measured themselves in it could never get shorter.
+        let (dismissed, height) = ui.scope(|ui| contents(ui)).inner;
         close |= dismissed;
         let height = (height + f32::from(tail.bottom)).min(available.y);
         let desired = vec2(width, height);
@@ -1046,6 +1047,39 @@ mod tests {
         let window = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 60.0));
         let other = painted(&mut |ui| _ = ui.painter().rect_filled(window, 0.0, crate::palette::TEXTURE_TINT));
         assert!((other.width() - 200.0).abs() < 2.0, "the next window shrank with it: {other:?}");
+    }
+
+    #[test]
+    fn a_card_shrinks_to_contents_shorter_than_its_window() {
+        let ctx = egui::Context::default();
+        let marks = ring::Marks::load(&ctx);
+        let placement = CardPlacement {
+            area_px: Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0)),
+            rail_px: Rect::from_min_size(pos2(908.0, 0.0), vec2(76.0, 800.0)),
+            anchor_px: pos2(946.0, 400.0),
+            edge: Edge::Right,
+            clear_of_px: None,
+        };
+        let mut end = 0.0;
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(333.0, 240.0)));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| {
+            beside_contents(
+                ui,
+                &placement,
+                &Beside::card(&marks, crate::dock::Dock::default()),
+                1.0,
+                false,
+                #[cfg(windows)]
+                None,
+                &mut |ui| {
+                    ui.label("64%");
+                    end = ui.min_rect().bottom();
+                    (false, end)
+                },
+            );
+        });
+        out.textures_delta.clear();
+        assert!((20.0..60.0).contains(&end), "one line ends at {end}");
     }
 
     #[test]
