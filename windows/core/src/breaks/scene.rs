@@ -324,6 +324,10 @@ mod tests {
         assert_eq!(on(2026, 10, 31, 0.0, None), None);
         assert_eq!(on(2026, 11, 26, 0.0, None), Some("thanksgiving"));
         assert_eq!(on(2025, 11, 27, 0.0, None), Some("thanksgiving"));
+        // the latest and the earliest it can be
+        assert_eq!(on(2024, 11, 28, 0.0, None), Some("thanksgiving"));
+        assert_eq!(on(2024, 11, 21, 0.0, None), None);
+        assert_eq!(on(2029, 11, 22, 0.0, None), Some("thanksgiving"));
         assert_eq!(on(2026, 11, 19, 0.0, None), None);
         assert_eq!(on(2026, 11, 27, 0.0, None), None);
         for year in [2026, 2027] {
