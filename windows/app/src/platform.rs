@@ -269,6 +269,8 @@ pub use win::*;
 mod win {
     mod accessibility;
     mod clipboard;
+    mod cover;
+    pub mod film;
     mod player;
     mod signals;
     mod title_bar;
@@ -276,6 +278,7 @@ mod win {
     pub use accessibility::WindowAccessibility;
     pub use accessibility::trace::{start as start_alert_trace, usage_tree as trace_usage_tree};
     pub use clipboard::copy_text;
+    pub use cover::{cover, hold_keyboard, release_keyboard};
     pub use player::Player;
     pub use signals::{debug_line, signed_in_at, start_signals};
     use std::{

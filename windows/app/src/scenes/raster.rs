@@ -150,13 +150,6 @@ impl Pen {
         self.ctx.pop_layer();
     }
 
-    /// What `draw` draws, faded as one piece.
-    pub fn faded(&mut self, opacity: f64, draw: impl FnOnce(&mut Self)) {
-        self.ctx.push_opacity_layer(opacity as f32);
-        draw(self);
-        self.ctx.pop_layer();
-    }
-
     /// Hard-edged pixels from here on, or smooth edges again.
     pub fn smooth(&mut self, on: bool) {
         self.ctx.set_aliasing_threshold((!on).then_some(127));

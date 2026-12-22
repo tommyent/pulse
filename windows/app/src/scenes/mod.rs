@@ -1,9 +1,16 @@
 //! The break screen: what covers every display during a break.
-#![allow(dead_code, reason = "nothing calls it until the break controller is plugged into the app")]
 
+mod art;
 mod backdrops;
+pub(crate) mod film;
+mod floor;
+mod fonts;
 mod hats;
+mod layout;
 #[cfg(test)]
 mod pictures;
 mod raster;
+mod screen;
 mod tricks;
+
+pub use screen::{Company, Ground, Screens};

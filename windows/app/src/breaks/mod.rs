@@ -10,17 +10,19 @@ use crate::{
     palette::{self, Palette},
     platform,
     plug::{Click, Feature, Host, Ink, Pane, Popup, Slot, SlotId, Spot, Wake},
-    ring, settings,
+    ring,
+    scenes::{Company, Ground, Screens},
+    settings,
 };
 use eframe::egui::{self, Align2, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 use pulse_core::battery::sounds::find;
-use pulse_core::breaks::{self, BreakSettings, Phase, Simulated};
+use pulse_core::breaks::{self, BreakAction, BreakSettings, Phase, Simulated};
 use pulse_core::json::{Json, obj};
 use pulse_core::signals::{Change, Signals};
 use pulse_core::time::{SystemClock, unix_secs};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, SystemTime};
 
 /// Its section of the settings file, its name for the sounds, and the file names' prefix.
@@ -43,6 +45,9 @@ pub struct Breaks {
     pane: pane::State,
     /// The agents in Rex, for the break screen. `None` in a test, which must never look for a real Rex.
     agents: Option<Shared>,
+    screens: Screens,
+    /// What the break screen's buttons ask for, from their windows to the next tick.
+    asks: (Sender<BreakAction>, Receiver<BreakAction>),
 }
 
 fn now() -> f64 {
@@ -73,6 +78,8 @@ impl Breaks {
             pill_width: 150.0,
             pane: pane::State::default(),
             agents: None,
+            screens: Screens::default(),
+            asks: channel(),
         }
     }
 
@@ -162,6 +169,9 @@ impl Feature for Breaks {
         self.engine.set_settings(saved, now(), &signals);
         while let Ok((change, at)) = self.changes.try_recv() {
             self.engine.signal(change, unix_secs(at), &signals);
+        }
+        while let Ok(action) = self.asks.1.try_recv() {
+            self.engine.act(action, now());
         }
         if self.engine.needs_ticks() {
             self.engine.tick(now(), &signals);
@@ -266,6 +276,19 @@ impl Feature for Breaks {
 
     fn usage_line(&self) -> Option<String> {
         self.engine.next_text(now())
+    }
+
+    fn windows(&mut self, ctx: &egui::Context, displays: &[Rect], host: &mut Host) {
+        let Some(screen) = self.engine.screen(now()) else { return self.screens.hide() };
+        let ground = Ground { palette: Some(host.palette), glass: None };
+        let agents = self.agents.as_ref().map(|a| a.rex.agents()).unwrap_or_default();
+        let company = Company { agents, ..Company::default() };
+        let (asks, wake) = (self.asks.0.clone(), self.wake.clone());
+        self.screens.show(ctx, displays, &screen, &company, &ground, move |action| {
+            if asks.send(action).is_ok() {
+                wake.now();
+            }
+        });
     }
 
     fn quit(&mut self) {

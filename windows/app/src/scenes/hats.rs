@@ -110,10 +110,6 @@ impl Outfit {
             None => hat(Hat::Crown),
         }
     }
-
-    pub fn flying(self) -> Self {
-        Self { hat: Some(Hat::Propeller), ..self }
-    }
 }
 
 /// A number per agent per break: FNV-1a over its id, mixed with the break's seed.

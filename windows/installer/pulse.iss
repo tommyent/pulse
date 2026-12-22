@@ -55,6 +55,12 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RustDoc}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Icon}"; DestDir: "{app}"; DestName: "pulse.ico"; Flags: ignoreversion
+; This release's holiday film and its still, when ..\films holds one. Pulse plays the films it finds and no others.
+Source: "..\films\holiday-*"; DestDir: "{app}\films"; Flags: ignoreversion skipifsourcedoesntexist
+
+[InstallDelete]
+; An earlier release's film.
+Type: files; Name: "{app}\films\holiday-*"
 
 [Icons]
 Name: "{autoprograms}\Pulse"; Filename: "{app}\pulse-app.exe"; IconFilename: "{app}\pulse.ico"

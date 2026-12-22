@@ -405,6 +405,10 @@ pub(crate) mod tests {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
+                // The break screen is artwork with colors of its own; no look changes them.
+                if path.ends_with("scenes") {
+                    continue;
+                }
                 check_sources(&path, palette, violations);
             } else if path != palette && path.extension().is_some_and(|ext| ext == "rs") {
                 let source = fs::read_to_string(&path).unwrap().replace(char::is_whitespace, "");

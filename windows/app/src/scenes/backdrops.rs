@@ -368,7 +368,6 @@ fn folds(g: &mut Pen, ink: Ink, (at, width, height): Corner) {
 struct Frond {
     length: f64,
     spread: f64,
-    angle: f64,
     bend: f64,
     strength: f64,
     count: u32,
@@ -387,7 +386,7 @@ fn herbarium(g: &mut Pen, ink: Ink, (at, width, height): Corner) {
     let mut random = Random(63);
     for (x, y, [length, spread, angle, bend, strength], count) in fronds {
         let at = at * Affine::translate((x, y)) * Affine::rotate(angle);
-        frond(g, ink, at, &Frond { length, spread, angle, bend, strength, count }, &mut random);
+        frond(g, ink, at, &Frond { length, spread, bend, strength, count }, &mut random);
     }
 }
 

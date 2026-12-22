@@ -129,6 +129,33 @@ fn the_agents_are_read_while_a_break_is_on_screen_and_the_pane_knows_rex() {
 }
 
 #[test]
+fn the_break_screen_comes_with_the_break_and_its_buttons_reach_it() {
+    let mut app = App::new(&[on(), ("simulatedBreak", "long".into())]);
+    let mut breaks = Breaks::new(app.signals.clone(), &Wake::new(&app.ctx), None);
+    app.plugs.host.prefs.set(NAME, "simulatedBreak", "long");
+    let host = &mut app.plugs.host;
+    breaks.tick(host);
+    let displays = [Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0)); 2];
+    let pass = |breaks: &mut Breaks, host: &mut Host| {
+        let show = |ui: &mut Ui| breaks.windows(ui.ctx(), &displays, host);
+        app.ctx.run_ui(RawInput { max_texture_side: Some(8192), ..Default::default() }, show).textures_delta.clear();
+        breaks.screens.count()
+    };
+    assert_eq!(pass(&mut breaks, host), 0, "not during the countdown");
+    breaks.engine.start_now(now());
+    assert_eq!(pass(&mut breaks, host), 2, "one on each display");
+    let ask = |breaks: &mut Breaks, host: &mut Host, action| {
+        breaks.asks.0.send(action).unwrap();
+        breaks.tick(host);
+    };
+    ask(&mut breaks, host, BreakAction::TogglePause);
+    assert!(breaks.engine.screen(now()).unwrap().paused);
+    ask(&mut breaks, host, BreakAction::BackToWork);
+    assert!(breaks.engine.screen(now()).is_none());
+    assert_eq!(pass(&mut breaks, host), 0);
+}
+
+#[test]
 fn the_cross_skips_the_countdown() {
     let mut app = App::new(&[on(), ("simulatedBreak", "micro".into())]);
     app.texts(POPUP);
