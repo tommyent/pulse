@@ -143,6 +143,17 @@ fn enter_sends_what_was_typed_and_shift_enter_starts_a_line() {
 }
 
 #[test]
+fn escape_in_the_card_ends_the_call() {
+    let mut rig = Rig::new("escape");
+    rig.open();
+    rig.session().start_voice();
+    rig.card(300.0, RawInput::default());
+    assert_eq!(rig.session().voice(), VoiceState::Connecting);
+    rig.card(300.0, key(Key::Escape, Modifiers::NONE));
+    assert_eq!(rig.session().voice(), VoiceState::Off);
+}
+
+#[test]
 fn the_card_grows_with_the_conversation_and_keeps_the_field_in_sight() {
     let mut rig = Rig::new("grow");
     rig.open();

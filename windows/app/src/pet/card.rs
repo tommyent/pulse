@@ -51,7 +51,8 @@ impl Card {
         activity(ui, session, palette);
         let room = (ui.max_rect().bottom() - ui.cursor().top() - self.below).clamp(60.0, TRANSCRIPT);
         let (missing, end, moved) = self.transcript(ui, session, palette, room, home);
-        acted |= moved | notes(ui, session, palette) | self.field(ui, session, palette);
+        notes(ui, session, palette);
+        acted |= moved | self.field(ui, session, palette);
         let bottom = ui.min_rect().bottom();
         self.below = bottom - end;
         if ui.is_visible() {
@@ -327,7 +328,7 @@ fn activity(ui: &mut Ui, session: &Session, palette: Palette) {
 }
 
 /// The lines between the transcript and the field.
-fn notes(ui: &mut Ui, session: &Session, palette: Palette) -> bool {
+fn notes(ui: &mut Ui, session: &Session, palette: Palette) {
     match session.helpers_working() {
         0 => {}
         1 => {
@@ -354,7 +355,6 @@ fn notes(ui: &mut Ui, session: &Session, palette: Palette) -> bool {
             system::open_link(system::MICROPHONE_SETTINGS);
         }
     }
-    false
 }
 
 fn empty_text(session: &Session) -> &'static str {

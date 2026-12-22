@@ -75,6 +75,22 @@ mod tests {
     }
 
     #[test]
+    fn a_hold_is_over_half_a_second_and_a_second_tap_within_400_ms() {
+        for (held, action) in [(500, None), (501, Some(Action::Mute))] {
+            let mut g = Gesture::default();
+            g.down(ms(0), true, true);
+            assert_eq!(g.up(ms(held)), action, "{held} ms");
+        }
+        for (later, action) in [(400, Some(Action::End)), (401, None)] {
+            let mut g = Gesture::default();
+            g.down(ms(0), true, true);
+            g.up(ms(100));
+            g.down(ms(100 + later), true, true);
+            assert_eq!(g.up(ms(150 + later)), action, "{later} ms");
+        }
+    }
+
+    #[test]
     fn a_tap_toggles_and_a_hold_talks() {
         let mut g = Gesture::default();
         assert_eq!(g.down(ms(1000), false, true), Some(Action::Start), "a fresh press starts even after a mute");
