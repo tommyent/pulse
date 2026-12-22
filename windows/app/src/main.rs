@@ -781,9 +781,10 @@ impl eframe::App for Pulse {
             }
         }
         {
-            let rings = self.rail.lock().unwrap().dock.show;
+            let dock = self.rail.lock().unwrap().dock;
             let mut plugs = self.plugs.lock().unwrap();
-            plugs.rings_shown(rings);
+            plugs.rings_shown(dock.show);
+            plugs.host.edge = dock.edge;
             let (next, changed) = plugs.tick(std::time::Instant::now());
             if let Some(next) = next {
                 ctx.request_repaint_after(next);

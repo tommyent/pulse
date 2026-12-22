@@ -2,7 +2,7 @@
 //! draws its ring, opens its card, lists its pane, holds its alert and registers its shortcut.
 
 use crate::{
-    dock::Dock,
+    dock::{Dock, Edge},
     palette::Palette,
     prefs::Prefs,
     ring::Marks,
@@ -363,6 +363,8 @@ pub struct Host {
     pub palette: Palette,
     /// "Show usage rings on desktop" is on. Every tick runs when it changes.
     pub rings: bool,
+    /// The edge the rail is docked to.
+    pub edge: Edge,
     /// The accounts switched on, in their order, for a card that offers `open_card` on one of their rings.
     pub accounts: Vec<ProviderId>,
     /// The look to change to, set in `tick` with `changed()`: a theme's file was edited, or its wallpaper is ready.
@@ -420,6 +422,7 @@ impl Plugs {
                 shortcuts: Shortcuts::default(),
                 palette: Palette::of(Default::default(), true),
                 rings: true,
+                edge: Dock::default().edge,
                 accounts: Vec::new(),
                 look: None,
                 wake,
