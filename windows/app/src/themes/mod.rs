@@ -12,8 +12,6 @@ mod wallpaper;
 
 pub use draw::{Dial, bar, before_letters, bubble, dial, finish, letters, logo, second_bar, surface};
 pub use feature::Themes;
-#[cfg(any(windows, test))]
-pub use look::Side;
 #[cfg(test)]
 pub use look::tests::finished;
 pub use look::{Comfort, Dress, Worn};

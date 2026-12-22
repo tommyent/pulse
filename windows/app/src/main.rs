@@ -848,8 +848,8 @@ impl eframe::App for Pulse {
         let mut rail = self.rail.lock().unwrap();
         let before = rail.dock;
         #[cfg(windows)]
-        if let Some(font) = &mut self.system_font {
-            font.apply(&ctx, rail.dock.look);
+        if let Some(font) = self.system_font.take() {
+            font.apply(&ctx);
         }
         let palette = Palette::of(rail.dock.look, ui.visuals().dark_mode);
         let panel = usage::window_frame(ui, &rail.marks, palette);

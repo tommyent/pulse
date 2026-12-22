@@ -1,12 +1,11 @@
-use crate::dock::Look;
 use eframe::egui::{Context, FontData, FontFamily};
 use std::{path::Path, sync::Arc};
 
 pub const NAME: &str = "Segoe UI Variable";
 
+/// Windows' own font, for the words of every look, as the Mac app uses the Mac's.
 pub struct SystemFont {
     face: Arc<FontData>,
-    active: bool,
 }
 
 impl SystemFont {
@@ -26,29 +25,15 @@ impl SystemFont {
         face.tweak.coords.push(b"wght", 400.0);
         // One shared proportional face uses the Windows body size (14 logical pixels at 96 DPI).
         face.tweak.coords.push(b"opsz", 10.5);
-        Some(Self { face: Arc::new(face), active: false })
+        Some(Self { face: Arc::new(face) })
     }
 
-    pub fn apply(&mut self, ctx: &Context, look: Look) {
-        let active = match look {
-            Look::Windows => true,
-            Look::Classic => false,
-            Look::Themes(worn) => worn.side(ctx.theme() == eframe::egui::Theme::Dark) == crate::themes::Side::Windows,
-        };
-        if self.active == active {
-            return;
-        }
+    /// In front of the bundled fonts, which stay for what it lacks.
+    pub fn apply(self, ctx: &Context) {
         let mut fonts = ctx.fonts(|f| f.definitions().clone());
-        let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
-        if active {
-            fonts.font_data.insert(NAME.into(), self.face.clone());
-            proportional.insert(0, NAME.into());
-        } else {
-            proportional.retain(|name| name != NAME);
-            fonts.font_data.remove(NAME);
-        }
+        fonts.font_data.insert(NAME.into(), self.face);
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, NAME.into());
         ctx.set_fonts(fonts);
-        self.active = active;
     }
 }
 
@@ -58,12 +43,12 @@ mod tests {
     use eframe::egui;
 
     #[test]
-    fn changing_looks_preserves_all_bundled_fallbacks_and_the_rail_family() {
+    fn the_system_font_leads_and_keeps_the_bundled_fallbacks_and_the_rail_family() {
         let ctx = Context::default();
         let _rail = crate::rail::Rail::new(&ctx, None, crate::dock::Dock::default());
         let original = ctx.fonts(|f| f.definitions().clone());
         let family = FontFamily::Proportional;
-        let mut font = SystemFont { face: original.font_data["Hack"].clone(), active: false };
+        let font = SystemFont { face: original.font_data["Hack"].clone() };
         let measure = |ctx: &Context| {
             ctx.fonts_mut(|fonts| {
                 fonts
@@ -77,26 +62,19 @@ mod tests {
             })
         };
         let bundled_width = measure(&ctx);
-        for look in [Look::Classic, Look::Windows, Look::Windows, Look::Classic, Look::Windows] {
-            ctx.run_ui(Default::default(), |ui| {
-                font.apply(ui.ctx(), look);
-                ui.label("Current session");
-            })
-            .textures_delta
-            .clear();
-            let fonts = ctx.fonts(|f| f.definitions().clone());
-            if look == Look::Windows {
-                assert_ne!(measure(&ctx), bundled_width);
-                assert_eq!(fonts.families[&family][0], NAME);
-                assert_eq!(fonts.families[&family][1..], original.families[&family]);
-                for (other, names) in &original.families {
-                    if *other != family {
-                        assert_eq!(&fonts.families[other], names);
-                    }
-                }
-            } else {
-                assert_eq!(measure(&ctx), bundled_width);
-                assert!(fonts == original, "switching to Gloss must restore the complete font set");
+        font.apply(&ctx);
+        ctx.run_ui(Default::default(), |ui| {
+            ui.label("Current session");
+        })
+        .textures_delta
+        .clear();
+        let fonts = ctx.fonts(|f| f.definitions().clone());
+        assert_ne!(measure(&ctx), bundled_width);
+        assert_eq!(fonts.families[&family][0], NAME);
+        assert_eq!(fonts.families[&family][1..], original.families[&family]);
+        for (other, names) in &original.families {
+            if *other != family {
+                assert_eq!(&fonts.families[other], names);
             }
         }
     }

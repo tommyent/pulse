@@ -50,13 +50,6 @@ pub struct Worn {
     pub dark: Palette,
 }
 
-impl Worn {
-    #[cfg(any(windows, test))]
-    pub fn side(&self, dark: bool) -> Side {
-        self.sides[usize::from(dark)]
-    }
-}
-
 impl std::fmt::Debug for Worn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.sides.fmt(f)
