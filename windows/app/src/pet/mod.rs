@@ -410,3 +410,6 @@ impl Feature for CodexPet {
         self.pet.next()
     }
 }
+
+#[cfg(test)]
+mod tests;
