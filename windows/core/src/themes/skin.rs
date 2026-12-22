@@ -258,6 +258,25 @@ impl Skin {
         if self.ground().luminance() > 0.18 { ColorScheme::Light } else { ColorScheme::Dark }
     }
 
+    /// The look under a Windows contrast theme, the Mac's under Increase Contrast: black or white ink, no wall shadow,
+    /// and Pulse's full colours on a dark floor. A flat theme stays as it is.
+    pub fn increased_contrast(&self) -> Skin {
+        let mut skin = self.clone();
+        let Some(g) = skin.groove.as_mut() else { return skin };
+        let on = |ground: &SkinColor| {
+            SkinColor::parse(if ground.luminance() > 0.18 { "#000000" } else { "#FFFFFF" }).expect("black or white")
+        };
+        g.wall = None;
+        g.on_face = on(&g.face);
+        g.bubble_ink = g.bubble_ink.is_some().then(|| on(g.bubble.as_ref().unwrap_or(&g.face)));
+        let text = on(&g.slab);
+        if g.floor.luminance() < 0.18 {
+            skin.accents = super::built_in("classic-solid").expect("Gloss is built in").file.look.accents.clone();
+        }
+        skin.ink = Ink { primary: Some(text.clone()), secondary: text, alert: skin.ink.alert };
+        skin
+    }
+
     /// The break screen's words are white, so a light theme's break lies on Gloss's dark ground instead.
     pub fn break_ground(&self) -> &Skin {
         if self.glass != Some(true) && self.ground_scheme() == ColorScheme::Light {
@@ -271,6 +290,21 @@ impl Skin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn increased_contrast_is_black_or_white_on_the_same_slab() {
+        let look = |id| super::super::built_in(id).unwrap().file.look.clone();
+        for (id, ink) in [("groove", "#FFFFFF"), ("groove-black", "#000000"), ("groove-white", "#000000")] {
+            let (plain, more) = (look(id), look(id).increased_contrast());
+            let (before, after) = (plain.groove.as_ref().unwrap(), more.groove.as_ref().unwrap());
+            assert_eq!((more.ink.primary.unwrap().text.as_str(), more.ink.secondary.text.as_str()), (ink, ink), "{id}");
+            assert_eq!((&after.slab, &after.wall, &more.ink.alert), (&before.slab, &None, &plain.ink.alert), "{id}");
+            assert_eq!(after.bubble_ink.is_some(), before.bubble_ink.is_some(), "{id}");
+            let full = before.floor.luminance() < 0.18;
+            assert_eq!(more.accents, if full { look("classic-solid").accents } else { plain.accents }, "{id}");
+        }
+        assert_eq!(look("flat").increased_contrast(), look("flat"));
+    }
 
     #[test]
     fn display_p3_becomes_the_nearest_srgb() {

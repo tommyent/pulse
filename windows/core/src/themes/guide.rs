@@ -20,8 +20,8 @@ const DIFFERENT: [(&str, &str); 9] = [
     ("on untinted dark Liquid Glass", "on untinted dark glass"),
     ("flat on glass, as `ember-glass.json`", "on dark glass, as `ember-glass.json`"),
     (
-        "Increase Contrast (System Settings › Accessibility › Display) makes Pulse\ndraw ink black or white, drop the wall's shadow, and use Pulse's full\ncolours on a dark floor; a theme needs nothing for it.\n\n",
-        "",
+        "Increase Contrast (System Settings › Accessibility › Display) makes Pulse\ndraw",
+        "A Windows contrast theme makes Pulse\ndraw",
     ),
 ];
 

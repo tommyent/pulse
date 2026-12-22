@@ -9,6 +9,7 @@ mod reader;
 pub mod saved;
 pub mod skin;
 pub mod store;
+pub mod words;
 
 pub use file::{ThemeFile, ThemeSlot};
 pub use folder::{ImportItem, Outcome};
