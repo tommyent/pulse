@@ -330,11 +330,11 @@ mod tests {
                 let usage = render_usage(input(ViewportId::ROOT, old, vec2(380.0, 520.0)));
                 assert_surface_and_title(&usage, next, "Usage", &case);
                 let id = ViewportId::from_hash_of("limit alert");
-                let mut alert_out = ctx.run_ui(input(id, old, vec2(340.0, 170.0)), |ui| {
+                let mut alert_out = ctx.run_ui(input(id, old, vec2(320.0, 300.0)), |ui| {
                     alert.draw_at(ui, false, Instant::now(), || {});
                 });
                 alert_out.textures_delta.clear();
-                assert_surface_and_title(&alert_out, next, "Usage limit alert", &case);
+                assert_surface_and_title(&alert_out, next, "Claude is near a limit", &case);
             }
         }
     }

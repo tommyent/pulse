@@ -59,7 +59,7 @@ pub(in crate::platform::win) fn record(message: impl FnOnce() -> String) {
 
 pub(super) fn heading(tree: &TreeUpdate) -> Option<(NodeId, Live)> {
     tree.nodes.iter().find_map(|(id, node)| {
-        (node.role() == Role::Heading && node.label().is_some_and(|label| label.starts_with("Usage limit alert")))
+        (node.role() == Role::Heading && node.label().is_some_and(|label| label.contains(" a limit. ")))
             .then(|| (*id, node.live().unwrap_or(Live::Off)))
     })
 }

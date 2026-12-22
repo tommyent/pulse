@@ -956,6 +956,7 @@ impl eframe::App for Pulse {
                 repaint_child(&ctx, id, repaint_children);
             }
         }
+        let rail = self.rail.lock().unwrap();
         let mut plugs = self.plugs.lock().unwrap();
         plugs.host.palette = Palette::of(look, ui.visuals().dark_mode);
         plugs.windows(&ctx, &displays(frame));
@@ -973,7 +974,8 @@ impl eframe::App for Pulse {
                 || ctx.input(|i| i.viewport().monitor_size.unwrap_or(i.content_rect().size())),
                 |r| r.size(),
             );
-            let size = alert.size_with(ui, remaining, &mut plugs, available);
+            let size = alert.size(ui, &rail.marks, remaining, &mut plugs, available);
+            drop(rail);
             drop(alert);
             drop(plugs);
             let mut builder = overlay("Pulse limit alert").with_inner_size(size).with_always_on_top();
@@ -990,7 +992,7 @@ impl eframe::App for Pulse {
                     classic::panel(ui, 26.0, &rail.marks.gloss, true, None);
                 }
                 let mut plugs = plugs.lock().unwrap();
-                alert.lock().unwrap().draw(ui, rail.dock.remaining, &mut plugs);
+                alert.lock().unwrap().draw(ui, &rail.marks, rail.dock.remaining, &mut plugs);
             });
             repaint_child(&ctx, Id::from_hash_of("limit alert"), repaint_children);
         }
