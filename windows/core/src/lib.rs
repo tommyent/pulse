@@ -9,6 +9,7 @@ pub mod json;
 pub mod labels;
 pub mod live;
 pub mod model;
+pub mod pet;
 pub mod providers;
 pub mod report;
 pub mod rings;
