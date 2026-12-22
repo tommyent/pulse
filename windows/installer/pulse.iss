@@ -66,8 +66,10 @@ Filename: "{app}\pulse-app.exe"; Description: "{cm:LaunchProgram,Pulse}"; Flags:
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
 
-// Ends the Pulse that runs from this folder, so its files can be replaced or removed. Pulse keeps nothing
-// unsaved, and marks itself running with a file lock in its data folder, which Setup leaves alone.
+// Closes the Pulse that runs from this folder, so its files can be replaced or removed: asks first, which lets
+// Pulse finish writing a renewed Grok sign-in, and ends it when it is still there after 10 seconds (0.1.1 and
+// older don't close when asked). Pulse marks itself running with a file lock in its data folder, which Setup
+// leaves alone.
 procedure StopPulse;
 var
   Path: String;
@@ -77,7 +79,8 @@ begin
   StringChangeEx(Path, '''', '''''', True);
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -Command "Get-Process pulse-app -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ''' + Path +
-    ''' } | ForEach-Object { $_.Kill(); [void]$_.WaitForExit(10000) }"',
+    ''' } | ForEach-Object { & $env:SystemRoot\System32\taskkill.exe /PID $_.Id | Out-Null; ' +
+    'if (-not $_.WaitForExit(10000)) { $_.Kill(); [void]$_.WaitForExit(10000) } }"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 

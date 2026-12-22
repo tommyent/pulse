@@ -11,8 +11,8 @@ use crate::storage::{interrupted_writes, rename_over, write_atomic};
 use crate::time::{iso8601, parse_iso8601, secs_between, try_add_secs};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::sync::{Mutex, TryLockError as TryLock};
+use std::time::{Duration, Instant, SystemTime};
 
 const ISSUER: &str = "https://auth.x.ai";
 /// `token_endpoint` from https://auth.x.ai/.well-known/openid-configuration.
@@ -140,6 +140,23 @@ pub fn token(http: &dyn HttpClient, auth: &Path, rejected: Option<&str>, now: Sy
     }
     let _one = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
     refresh(http, auth, rejected, now)
+}
+
+/// Waits up to `limit` for a token renewal under way, before Pulse goes: once xAI has answered, the old refresh token is
+/// spent, and only the file about to be written has the new one. False when it still runs.
+pub fn finish_refresh(limit: Duration) -> bool {
+    finished(&REFRESHING, limit)
+}
+
+fn finished(refreshing: &Mutex<()>, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    while matches!(refreshing.try_lock(), Err(TryLock::WouldBlock)) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 /// Pulse was ended (Task Manager, a shutdown) between writing a renewed sign-in and renaming it over auth.json. The
@@ -561,6 +578,20 @@ mod tests {
                 assert!(dir.0.join(theirs).exists(), "{case}: {theirs} isn't Pulse's");
             }
         }
+    }
+
+    #[test]
+    fn quitting_waits_for_a_renewal_under_way_but_not_for_ever() {
+        let renewal = Arc::new(Mutex::new(()));
+        assert!(finished(&renewal, Duration::ZERO), "nothing under way");
+        let held = renewal.lock().unwrap();
+        assert!(!finished(&renewal, Duration::from_millis(30)));
+        let waiting = renewal.clone();
+        let quit = std::thread::spawn(move || finished(&waiting, Duration::from_secs(20)));
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!quit.is_finished());
+        drop(held);
+        assert!(quit.join().unwrap());
     }
 
     #[test]

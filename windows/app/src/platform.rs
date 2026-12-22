@@ -1,6 +1,46 @@
 use std::{io, process::Command};
 
 #[cfg(any(windows, test))]
+mod reentry;
+
+/// What a message to the notification icon's hidden window asks of Pulse. Nobody can click that window closed, so a
+/// close there is a program asking politely: Setup, or `taskkill` without `/F`. (Usage's own close hides it.)
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq)]
+enum Parting {
+    Close,
+    /// Windows ends the process as soon as every window has answered.
+    SessionEnd,
+}
+
+#[cfg(any(windows, test))]
+fn parting(msg: u32, wparam: usize) -> Option<Parting> {
+    match msg {
+        0x0010 => Some(Parting::Close),                     // WM_CLOSE
+        0x0016 if wparam != 0 => Some(Parting::SessionEnd), // WM_ENDSESSION; 0 is a shutdown called off
+        _ => None,
+    }
+}
+
+/// Quits as the menu's Quit Pulse does.
+#[cfg(windows)]
+fn request_quit(ctx: &eframe::egui::Context) {
+    crate::relaunch::quit();
+    ctx.send_viewport_cmd_to(eframe::egui::ViewportId::ROOT, eframe::egui::ViewportCommand::Close);
+    crate::wake_root(ctx);
+}
+
+#[cfg(test)]
+#[test]
+fn a_polite_close_or_the_end_of_the_session_is_told_from_everything_else() {
+    assert_eq!(parting(0x0010, 0), Some(Parting::Close));
+    assert_eq!(parting(0x0016, 1), Some(Parting::SessionEnd));
+    assert_eq!(parting(0x0016, 0), None, "the shutdown was called off");
+    assert_eq!(parting(0x0011, 0), None, "WM_QUERYENDSESSION only asks");
+    assert_eq!(parting(0x001a, 0), None);
+}
+
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct TitleBarAppearance {
     theme: eframe::egui::SystemTheme,
@@ -299,6 +339,14 @@ mod win {
         fn UnregisterHotKey(hwnd: Hwnd, id: i32) -> i32;
         fn SetTimer(hwnd: Hwnd, id: usize, ms: u32, proc: *const c_void) -> usize;
         fn KillTimer(hwnd: Hwnd, id: usize) -> i32;
+        fn GetWindowRect(hwnd: Hwnd, rect: *mut [i32; 4]) -> i32;
+        fn MonitorFromWindow(hwnd: Hwnd, flags: u32) -> Hwnd;
+        fn ScreenToClient(hwnd: Hwnd, point: *mut [i32; 2]) -> i32;
+        fn SendMessageW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> isize;
+    }
+    #[link(name = "shcore")]
+    unsafe extern "system" {
+        fn GetDpiForMonitor(monitor: Hwnd, kind: i32, x: *mut u32, y: *mut u32) -> i32;
     }
     // What `overlay_frame` is told about its window.
     const RAIL: usize = 1;
@@ -365,15 +413,94 @@ mod win {
         ok != 0 && contrast.flags & 1 != 0 // HCF_HIGHCONTRASTON
     }
 
+    const WM_SETTINGCHANGE: u32 = 0x001a;
+    const WM_DISPLAYCHANGE: u32 = 0x007e;
+    pub(super) const WM_DPICHANGED: u32 = 0x02e0;
+
+    /// Tells the overlays their display's scaling. After a scaling change the resting rail kept its old size until the
+    /// pointer next entered it, as if its own WM_DPICHANGED came only then. winit does nothing when it already has the
+    /// scaling, so sending it again is harmless.
+    pub(super) fn rescale_overlays() {
+        unsafe extern "system" fn collect(hwnd: Hwnd, found: isize) -> i32 {
+            if unsafe { GetWindowSubclass(hwnd, overlay_frame, 1, ptr::null_mut()) } != 0 {
+                unsafe { (*(found as *mut Vec<Hwnd>)).push(hwnd) };
+            }
+            1
+        }
+        let mut overlays: Vec<Hwnd> = Vec::new();
+        unsafe { EnumThreadWindows(GetCurrentThreadId(), collect, (&raw mut overlays) as isize) };
+        for hwnd in overlays {
+            let (mut x, mut y, mut rect) = (0u32, 0u32, [0i32; 4]);
+            unsafe {
+                // MONITOR_DEFAULTTONEAREST, MDT_EFFECTIVE_DPI
+                if GetDpiForMonitor(MonitorFromWindow(hwnd, 2), 0, &mut x, &mut y) == 0
+                    && GetWindowRect(hwnd, &mut rect) != 0
+                {
+                    // winit takes the corner from the rectangle and works out the size itself.
+                    SendMessageW(hwnd, WM_DPICHANGED, ((y << 16) | x) as usize, (&raw const rect) as isize);
+                }
+            }
+        }
+    }
+
+    /// Lets a pointer that comes back to the pixel it left on be seen again: see `reentry`.
+    fn watch_reentry(hwnd: Hwnd) {
+        const ID: usize = 3;
+        unsafe extern "system" fn pointer(hwnd: Hwnd, msg: u32, w: usize, l: isize, id: usize, left: usize) -> isize {
+            if msg == 0x0082 {
+                unsafe { RemoveWindowSubclass(hwnd, pointer, id) }; // WM_NCDESTROY
+            }
+            let mut out = left != 0;
+            let position = || {
+                let mut at = [(l as i16) as i32, ((l >> 16) as i16) as i32];
+                if matches!(msg, 0x020a | 0x020e) {
+                    unsafe { ScreenToClient(hwnd, &mut at) }; // the wheel messages carry screen coordinates
+                }
+                at.map(|v| v as i16)
+            };
+            let mut moves = Vec::new();
+            super::reentry::deliver(msg, &mut out, position, |msg, l| moves.push((msg, l)));
+            if out != (left != 0) {
+                unsafe { SetWindowSubclass(hwnd, pointer, id, usize::from(out)) };
+            }
+            for (msg, l) in moves {
+                unsafe { DefSubclassProc(hwnd, msg, 0, l) };
+            }
+            unsafe { DefSubclassProc(hwnd, msg, w, l) }
+        }
+        unsafe {
+            if GetWindowSubclass(hwnd, pointer, ID, ptr::null_mut()) == 0 {
+                SetWindowSubclass(hwnd, pointer, ID, 0);
+            }
+        }
+    }
+
     pub fn watch_theme_changes(hwnd: Hwnd, ctx: &eframe::egui::Context) {
         thread_local! { static CONTEXT: std::cell::RefCell<Option<eframe::egui::Context>> = const { std::cell::RefCell::new(None) }; }
         unsafe extern "system" fn changed(hwnd: Hwnd, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
-            if msg == 0x001a {
-                CONTEXT.with_borrow(|ctx| {
-                    if let Some(ctx) = ctx {
-                        crate::wake_root(ctx);
+            // A clone, so nothing below holds the borrow while Windows calls back in here.
+            let ctx = || CONTEXT.with_borrow(Clone::clone);
+            match super::parting(msg, w) {
+                Some(Parting::Close) => {
+                    // The default would destroy this window, and the notification icon with it.
+                    if let Some(ctx) = ctx() {
+                        super::request_quit(&ctx);
                     }
-                });
+                    return 0;
+                }
+                Some(Parting::SessionEnd) => {
+                    crate::relaunch::quit(); // graphics going away now is no crash
+                    // Windows gives a program about five seconds here.
+                    pulse_core::providers::grok::finish_refresh(std::time::Duration::from_secs(3));
+                }
+                None => {}
+            }
+            if matches!(msg, WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED) {
+                rescale_overlays();
+                if let Some(ctx) = ctx() {
+                    crate::wake_root(&ctx);
+                    ctx.request_repaint_of(crate::rail::id());
+                }
             } else if msg == 0x0082 {
                 unsafe {
                     RemoveWindowSubclass(hwnd, changed, 1);
@@ -545,6 +672,7 @@ mod win {
     // winit's active flag affects the initial show. Keep clicks on an overlay from activating it later.
     pub fn nonactivating(title: &str) {
         let Some(hwnd) = window_named(title) else { return };
+        watch_reentry(hwnd);
         let rail = title == "Pulse rings";
         let style = unsafe { GetWindowLongW(hwnd, -20) };
         let normal = unsafe { GetWindowLongW(hwnd, -16) };

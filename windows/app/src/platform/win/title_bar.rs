@@ -2,13 +2,12 @@ use super::{
     DefSubclassProc, DwmSetWindowAttribute, GetForegroundWindow, GetWindowSubclass, Hwnd, RemoveWindowSubclass,
     SetWindowSubclass,
 };
-use super::{TitleBarAppearance, window_named};
+use super::{TitleBarAppearance, WM_DPICHANGED, rescale_overlays, watch_reentry, window_named};
 use crate::dock::Dock;
 use eframe::egui::{Context, ViewportCommand, ViewportId};
 
 const WM_SETTINGCHANGE: u32 = 0x001a;
 const WM_SHOWWINDOW: u32 = 0x0018;
-const WM_DPICHANGED: u32 = 0x02e0;
 const WM_NCACTIVATE: u32 = 0x0086;
 const WM_NCDESTROY: u32 = 0x0082;
 const DWMWA_CAPTION_COLOR: u32 = 35;
@@ -51,6 +50,9 @@ unsafe extern "system" fn title_bar(hwnd: Hwnd, msg: u32, w: usize, l: isize, id
         }
     }
     let result = unsafe { DefSubclassProc(hwnd, msg, w, l) };
+    if msg == WM_DPICHANGED {
+        rescale_overlays(); // Usage and Settings hear of a scaling change at once, the resting rail doesn't
+    }
     if matches!(msg, WM_SETTINGCHANGE | WM_DPICHANGED) || (msg == WM_SHOWWINDOW && w != 0) {
         // winit can reapply the system theme downstream. Read the state again in case it destroyed the window.
         let mut current = 0;
@@ -64,6 +66,7 @@ unsafe extern "system" fn title_bar(hwnd: Hwnd, msg: u32, w: usize, l: isize, id
 
 pub fn sync_title_bar(ctx: &Context, title: &str, dock: Dock) {
     let Some(hwnd) = window_named(title) else { return };
+    watch_reentry(hwnd);
     let appearance = dock.into();
     let mut data = 0;
     if unsafe { GetWindowSubclass(hwnd, title_bar, 1, &mut data) } != 0 {
