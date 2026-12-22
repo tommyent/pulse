@@ -74,7 +74,7 @@ fn flagged(value: &Json) -> bool {
     !matches!(value, Json::Null | Json::Bool(false))
 }
 
-fn first_str<'a>(values: [&'a Json; 2]) -> Option<&'a str> {
+fn first_str(values: [&Json; 2]) -> Option<&str> {
     values.into_iter().find(|v| !v.is_null()).and_then(Json::as_str)
 }
 
