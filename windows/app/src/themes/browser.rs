@@ -157,7 +157,9 @@ impl Browser {
                                 n.set_label(format!("Use {name} for {look} Look"));
                             });
                             let alone = self.create.is_none() && self.removing.is_none();
-                            if button.clicked() || (!used && alone && returned(ui)) {
+                            let on_row = ui.memory(|m| m.has_focus(row_id(candidate)));
+                            let entered = returned(ui) || (on_row && ui.input(|i| i.key_pressed(Key::Enter)));
+                            if button.clicked() || (!used && alone && entered) {
                                 themes.chosen.choose(target, id);
                                 open = target != slot;
                             }

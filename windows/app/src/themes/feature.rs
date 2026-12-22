@@ -367,6 +367,18 @@ mod tests {
     }
 
     #[test]
+    fn enter_uses_the_theme_previewed_with_the_arrows() {
+        let mut window = Window::new(None, Look::Windows);
+        window.click("Browse dark themes");
+        window.click("Glass");
+        window.frame(crate::tests::key(egui::Key::ArrowDown, egui::Modifiers::NONE));
+        assert!(says(&window.show(), "Use Gloss for Dark Look"));
+        assert_eq!(window.saved().dark.theme, None);
+        window.frame(crate::tests::key(egui::Key::Enter, egui::Modifiers::NONE));
+        assert_eq!(window.saved().dark.theme.as_deref(), Some("classic-solid"));
+    }
+
+    #[test]
     fn a_failed_drop_on_appearance_keeps_the_current_theme_selected() {
         let mut window = Window::new(None, Look::Classic);
         let wake = Wake::new(&window.ctx);
