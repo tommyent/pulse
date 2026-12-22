@@ -10,6 +10,7 @@ pub mod providers;
 pub mod report;
 pub mod rings;
 pub mod service;
+pub mod signals;
 pub mod snapshot;
 pub mod storage;
 pub mod stub;
