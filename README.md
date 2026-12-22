@@ -3,7 +3,7 @@
   Pulse
 </h1>
 
-<p align="center">Floating usage rings for Claude, Codex, Grok and Antigravity, plus a ring for your Rex agents, a Codex pet, battery status and break reminders.</p>
+<p align="center">Usage rings for Claude, Codex, Grok and Antigravity, alerts before a limit runs out, and rings for your Rex agents and the Plannotator Inbox.</p>
 
 <p align="center">Uses your own provider sign-ins. No Pulse account, AI API keys or backend.</p>
 
@@ -22,29 +22,24 @@ Click a picture to see it full size.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><a href="docs/screenshots/usage-card.png"><img src="docs/screenshots/thumbs/usage-card.jpg" width="100%" alt="Claude usage card with forecast lines beside the rail"></a><br><b>Usage rings</b> show limits and reset times</td>
-    <td width="33%" valign="top"><a href="docs/screenshots/pet-card.png"><img src="docs/screenshots/thumbs/pet-card.jpg" width="100%" alt="Codex pet card with a short chat and voice button"></a><br><b>Codex pet</b> for text and live voice</td>
-    <td width="33%" valign="top"><a href="docs/screenshots/battery-card.png"><img src="docs/screenshots/thumbs/battery-card.jpg" width="100%" alt="Battery card with charge, power draw and health"></a><br><b>Battery card</b> and low-charge alerts</td>
+    <td width="33%" valign="top"><a href="docs/screenshots/usage-card.png"><img src="docs/screenshots/thumbs/usage-card.jpg" width="100%" alt="Claude usage card with forecast lines beside the rail"></a><br><b>Usage rings</b> show limits, reset times and a forecast that starts "At this rate…"</td>
+    <td width="33%" valign="top"><a href="docs/screenshots/agents-card.png"><img src="docs/screenshots/thumbs/agents-card.jpg" width="100%" alt="Agents card beside the rail with sample agents grouped by Mac"></a><br><b>Agents ring</b> tracks <a href="https://www.superlogical.com/rex">Rex</a> agents. Off by default. Turn it on in <b>Settings → Agents</b>, then click the ring or press ⌥⌘K.</td>
+    <td width="33%" valign="top"><a href="docs/screenshots/inbox-card.png"><img src="docs/screenshots/thumbs/inbox-card.jpg" width="100%" alt="Plannotator Inbox card beside the rail"></a><br><b>Inbox ring</b> counts threads waiting on you. Turn it on in <b>Settings → Agents</b> once the Inbox is running. The ring pulses when something new needs you.</td>
   </tr>
   <tr>
-    <td valign="top"><a href="docs/screenshots/agents-card.png"><img src="docs/screenshots/thumbs/agents-card.jpg" width="100%" alt="Agents card beside the rail with sample agents grouped by Mac"></a><br><b>Agents ring</b> tracks <a href="https://www.superlogical.com/rex">Rex</a> agents across Macs. It's off by default. Turn it on in Settings → Agents, then click the ring or press ⌥⌘K for the card.</td>
     <td valign="top"><a href="docs/screenshots/agents-popup.png"><img src="docs/screenshots/thumbs/agents-popup.jpg" width="100%" alt="Pop-up beside the agents ring with sample approvals and a question"></a><br><b>Agent pop-up</b> opens when an agent waits or fails. Click a row to see that pane in Rex.</td>
-    <td valign="top"><a href="docs/screenshots/theme-glacier.webp"><img src="docs/screenshots/thumbs/theme-glacier.jpg" width="100%" alt="Glacier theme with an ice-blue usage card and rail"></a><br><b>Themes</b> include Glass, Gloss, Flat, Groove and ten more, such as Glacier. Browse, import and remove them in Settings → Appearance. Use Copy Agent Prompt, then paste the line into your coding agent to have it make a JSON theme.</td>
-  </tr>
-  <tr>
-    <td valign="top"><a href="docs/screenshots/break-countdown.png"><img src="docs/screenshots/thumbs/break-countdown.jpg" width="100%" alt="A break countdown beside the rail"></a><br><b>Break countdown</b> before each reminder</td>
-    <td valign="top"><a href="docs/screenshots/break-agents.png"><img src="docs/screenshots/thumbs/break-agents.jpg" width="100%" alt="Break screen with stand-in Claude Code, Codex, Antigravity and Grok agents"></a><br><b>Break screen</b> with two sets of seven backgrounds, ideas, the Codex pet and your Rex agents</td>
-    <td valign="top"><a href="docs/screenshots/break-history.png"><img src="docs/screenshots/thumbs/break-history.jpg" width="100%" alt="Break history with daily and weekly totals"></a><br><b>Break history</b> tracks breaks and time away</td>
+    <td valign="top"><a href="docs/screenshots/theme-glacier.webp"><img src="docs/screenshots/thumbs/theme-glacier.jpg" width="100%" alt="Glacier theme with an ice-blue usage card and rail"></a><br><b>Themes</b> include Glass, Gloss, Flat, Groove and ten more. Browse them in <b>Settings → Appearance</b>.</td>
+    <td valign="top"><a href="docs/screenshots/break-screen.png"><img src="docs/screenshots/break-screen.png" width="100%" alt="The break screen in violet"></a><br><b>Breaks</b> cover every display. The cup pauses them, including <b>Indefinitely</b> until you resume.</td>
   </tr>
 </table>
 
-In **Settings → Appearance**, choose the original seven break backgrounds or [preview the seven new scenes in V2](docs/screenshots/break-backgrounds.png). With **Holiday surprises** on, a silent Christmas film plays on December 24 and 25. Escape leaves the break on screen. Click **Back to Work** to end it early.
+At 98%, 99% and 100% the ring gets a red badge and an alert stays until you dismiss it.
 
 [All features →](docs/features.md)
 
 ### For coding agents
 
-The bundled `pulse usage` command prints Pulse's saved usage, forecasts and sign-in health without making network calls, with or without Rex. Add these lines to your agent's `CLAUDE.md` or `AGENTS.md`. Copy them from **Settings → Agents → Usage command** to get your app's exact path.
+The bundled `pulse usage` command prints Pulse's saved usage, forecasts and sign-in health without making network calls, with or without Rex. Copy the lines from **Settings → Agents → Usage command**.
 
 ```markdown
 - Pulse reports plan usage for Claude, Codex, Grok and Antigravity: percent used, reset times, forecasts and sign-in health.
@@ -56,13 +51,20 @@ The bundled `pulse usage` command prints Pulse's saved usage, forecasts and sign
 
 ## Install
 
+**Mac**
+
 1. [Download Pulse](https://github.com/tommyent/pulse/releases/latest) and open the DMG.
 2. Drag Pulse to Applications and open it.
 3. Sign in to the provider CLIs you use, or choose **Connect** for Claude and Grok. [Setup details](docs/getting-started.md).
 
 macOS 14.0 or later. Apple silicon. Releases are signed, notarized and update in the app.
 
-Windows: the same app is in [windows/](windows/README.md). It is unsigned and doesn't update itself yet.
+**Windows**
+
+1. Open the [Windows 0.9.0 release](https://github.com/tommyent/pulse/releases/tag/windows-v0.9.0) and download `Pulse-Windows-0.9.0-Setup.exe`.
+2. Choose **Install**, then open Pulse from the Start menu.
+
+Windows 10 or later. x64 or ARM64. The Windows app is not signed and doesn't update itself. [Windows README](windows/README.md).
 
 ## Docs
 
