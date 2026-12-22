@@ -427,6 +427,8 @@ mod tests {
         let mut chosen = Appearance::default();
         chosen.choose(ColorScheme::Dark, Some("synthwave-chrome"));
         chosen.level = Some(glass::GlassLevel::Liquid);
+        // Automatic would take a Windows PC's own desktop picture before the one held.
+        chosen.dark.set_wallpaper(Some("pulse".into()));
         prefs.set("appearance", "looks", chosen.to_json());
         window.plugs = Plugs::new(wake, prefs, vec![Box::new(themes)]);
         for (button, rotated) in [("Cancel", false), ("Done", true)] {
