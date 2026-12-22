@@ -133,6 +133,7 @@ impl Agents {
         let woken = wake.clone();
         signals.subscribe(move |_, _| woken.now()); // what was held may go now
         if let Some(inbox) = &inbox {
+            inbox.refresh_on_wake(&signals);
             let woken = wake.clone();
             inbox.on_change(move || woken.now());
         }
