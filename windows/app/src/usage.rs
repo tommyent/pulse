@@ -602,6 +602,7 @@ pub fn beside_contents(
         .input(|i| i.viewport().inner_rect.map(|r| r.min))
         .unwrap_or_else(|| placement.origin(size, rail_scale, card_scale));
     let anchor = ui.max_rect().min + (placement.anchor_px / card_scale - origin);
+    let mut grown = egui::emath::TSTransform::IDENTITY;
     if let Some(pill) = window.pill {
         let body = ui.max_rect() - tail;
         let tip = match placement.edge {
@@ -610,8 +611,7 @@ pub fn beside_contents(
             Edge::Top => ui.max_rect().center_top(),
             Edge::Bottom => ui.max_rect().center_bottom(),
         };
-        let grown = egui::emath::TSTransform::new(tip.to_vec2() * (1.0 - pill.scale), pill.scale);
-        ui.ctx().set_transform_layer(ui.layer_id(), grown);
+        grown = egui::emath::TSTransform::new(tip.to_vec2() * (1.0 - pill.scale), pill.scale);
         ui.set_opacity(pill.opacity);
         Pill::surface(ui, body, placement.edge, palette, &marks.gloss);
     } else if palette.gloss {
@@ -635,6 +635,8 @@ pub fn beside_contents(
         }
     });
     themes::letters(ui, letters, palette);
+    // Not `set_transform_layer`: egui keeps that for every window, and this layer is each one's background.
+    ui.ctx().transform_layer_shapes_after_rounding(ui.layer_id(), grown);
     #[cfg(windows)]
     if opening {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -1009,6 +1011,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_countdown_that_shrinks_leaves_pulses_other_windows_as_they_are() {
+        let ctx = egui::Context::default();
+        let marks = ring::Marks::load(&ctx);
+        let placement = CardPlacement {
+            area_px: Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0)),
+            rail_px: Rect::from_min_size(pos2(908.0, 0.0), vec2(76.0, 800.0)),
+            anchor_px: pos2(946.0, 400.0),
+            edge: Edge::Right,
+            clear_of_px: None,
+        };
+        let painted = |contents: &mut dyn FnMut(&mut egui::Ui)| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 60.0)));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| contents(ui));
+            out.textures_delta.clear();
+            let parts = ctx.tessellate(std::mem::take(&mut out.shapes), 1.0);
+            parts.iter().fold(Rect::NOTHING, |all, part| match &part.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => all.union(mesh.calc_bounds()),
+                _ => all,
+            })
+        };
+        let countdown = |ui: &mut egui::Ui, scale| {
+            let pill = Some(Pill { scale, opacity: 1.0 });
+            let window = Beside { pill, ..Beside::card(&marks, crate::dock::Dock::default()) };
+            beside_contents(
+                ui,
+                &placement,
+                &window,
+                1.0,
+                false,
+                #[cfg(windows)]
+                None,
+                &mut |_| (false, 40.0),
+            );
+        };
+        let [full, half] = [1.0, 0.5].map(|scale| painted(&mut |ui| countdown(ui, scale)).width());
+        assert!((half / full - 0.5).abs() < 0.03, "it grows from half its size: {half} of {full}");
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 60.0));
+        let other = painted(&mut |ui| _ = ui.painter().rect_filled(window, 0.0, crate::palette::TEXTURE_TINT));
+        assert!((other.width() - 200.0).abs() < 2.0, "the next window shrank with it: {other:?}");
     }
 
     #[test]
