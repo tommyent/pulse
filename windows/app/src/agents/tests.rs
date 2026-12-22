@@ -277,16 +277,19 @@ fn what_an_agent_says_stays_plain_and_on_its_line() {
     let mut scene = Scene::new("claude-code working");
     let long = "**bold** [link](https://example.com)\nsecond line ".repeat(20);
     let mut agent = Agent::new("a", App::Claude);
-    (agent.label, agent.msg) = (long.clone(), long.clone());
+    (agent.label, agent.msg) = (long.clone(), long);
     (agent.blocked, agent.kind) = (true, Some(Kind::Question));
     agent.since = Some(SystemTime::now());
     scene.agents.agents = vec![agent];
-    scene.update(SystemTime::now());
-    for (part, drawn) in [("card", scene.draw(card)), ("pop-up", scene.draw(popup))] {
+    scene.update(add_secs(SystemTime::now(), 360.0));
+    for (part, drawn) in [("card", scene.draw(card)), ("pop-up", scene.draw(popup)), ("alert", scene.draw(alert))] {
         let said: Vec<_> = drawn.texts.iter().filter(|(text, _)| text.starts_with("**bold** [link](")).collect();
         assert_eq!(said.len(), 2, "the label and the line in the {part}: {:?}", drawn.texts);
         assert!(said.iter().all(|(_, rows)| *rows == 1), "the {part} broke a line");
+        assert!(drawn.has("**bold** [link](https://example.com)"), "the {part} kept the notes");
     }
+    scene.agents.agents[0].msg = "x".repeat(201);
+    assert!(scene.draw(card).has(&("x".repeat(199) + "…")));
 }
 
 #[test]
