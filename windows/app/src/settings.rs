@@ -2,11 +2,12 @@ use crate::{
     dock::{Dock, Look},
     palette::{CLEAR, Palette},
     platform,
-    plug::{Pane, Plugs},
+    plug::{Pane, Plugs, SignIn},
     ring::Marks,
 };
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Role, Stroke, ThemePreference, Ui, pos2, vec2};
-use pulse_core::{ProviderId, UsageService};
+use pulse_core::time::{LocalClock, SystemClock, clock_label};
+use pulse_core::{Health, Provider, ProviderId, UsageService};
 use std::time::SystemTime;
 
 const SIDEBAR: f32 = 190.0;
@@ -373,7 +374,7 @@ impl Settings {
         } else {
             match self.pane {
                 Pane::Appearance => self.appearance(ui, dock),
-                Pane::Accounts => self.accounts(ui, service, dock, marks),
+                Pane::Accounts => self.accounts(ui, service, dock, marks, plugs),
                 Pane::Rings => rings(ui, dock),
                 Pane::Agents => usage_command(ui, &mut self.copied_until, &mut self.message),
                 Pane::Battery | Pane::CodexPet | Pane::Breaks => {}
@@ -388,7 +389,7 @@ impl Settings {
         }
     }
 
-    fn accounts(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &Dock, marks: &Marks) {
+    fn accounts(&mut self, ui: &mut Ui, service: &dyn UsageService, dock: &Dock, marks: &Marks, plugs: &mut Plugs) {
         let mut prefs = service.prefs();
         let before = prefs.clone();
         let report = service.report_all(SystemTime::now());
@@ -398,6 +399,9 @@ impl Settings {
                     if i > 0 {
                         divider(ui);
                     }
+                    let account = report.providers.iter().find(|p| p.id == id);
+                    let on = before.is_enabled(id);
+                    let control = Control::of(id, on, account, account.and_then(|p| plugs.sign_in(p)));
                     row(ui, 32.0, |ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
                         marks.paint(ui.painter(), id, None, rect.center(), 20.0, ui.visuals().text_color());
@@ -405,7 +409,41 @@ impl Settings {
                         let clicked =
                             ui.interact(label, ui.make_persistent_id("account label"), egui::Sense::CLICK).clicked();
                         let gap = ui.spacing().item_spacing.x;
-                        ui.add_space((ui.available_width() - 2.0 * (28.0 + gap) - SWITCH_WIDTH).max(0.0));
+                        let free = (ui.available_width() - 2.0 * (28.0 + gap) - SWITCH_WIDTH - gap).max(0.0);
+                        let button = |ui: &mut Ui, text: &str| {
+                            let response = ui.button(text);
+                            let name = format!("{text} {}", id.display_name());
+                            ui.ctx().accesskit_node_builder(response.id, |n| n.set_label(name));
+                            response.clicked()
+                        };
+                        ui.allocate_ui_with_layout(vec2(free, 28.0), Layout::right_to_left(Align::Center), |ui| {
+                            ui.set_width(free);
+                            match control {
+                                Control::Label(text) => {
+                                    let label = ui.label(caption(ui, text));
+                                    match id {
+                                        ProviderId::Claude => label.on_hover_text(
+                                            "Reads Claude Code’s own sign-in; no separate login needed",
+                                        ),
+                                        ProviderId::Codex => {
+                                            label.on_hover_text("Codex signs in through its own CLI (codex login)")
+                                        }
+                                        ProviderId::Antigravity => label.on_hover_text(
+                                            "Reads agy’s own /usage report; sign in by running agy once",
+                                        ),
+                                        ProviderId::Grok => label,
+                                    };
+                                }
+                                Control::SignIn(what) => {
+                                    let text = if what == SignIn::Connect { "Connect…" } else { "Disconnect" };
+                                    if button(ui, text) {
+                                        plugs.press_sign_in(id, what);
+                                    }
+                                }
+                                Control::Retry if button(ui, "Retry") => service.refresh(),
+                                Control::Retry | Control::None => {}
+                            }
+                        });
                         let last = before.order.len() - 1;
                         let up = move_button(ui, id, true, i > 0, &mut self.focus_move);
                         let down = move_button(ui, id, false, i < last, &mut self.focus_move);
@@ -422,7 +460,13 @@ impl Settings {
                             }
                         }
                     });
-                    if let Some(p) = report.providers.iter().find(|p| p.id == id) {
+                    if let Some(text) = subtitle(on, control, account, &SystemClock) {
+                        let margin = Margin { left: 32, bottom: 6, ..Default::default() };
+                        Frame::NONE
+                            .inner_margin(margin)
+                            .show(ui, |ui| ui.add(egui::Label::new(caption(ui, &text)).wrap()));
+                    }
+                    if let Some(p) = account.filter(|_| on) {
                         let mut pools = Vec::new();
                         for name in p.windows.iter().filter_map(|w| w.pool.as_deref()) {
                             if !pools.contains(&name) {
@@ -432,10 +476,14 @@ impl Settings {
                         for name in pools.into_iter().skip(1) {
                             let mut show = prefs.shows_pool(id, name);
                             divider(ui);
-                            let label = format!("{name} as a separate ring");
+                            let label = format!("{name} ring");
+                            let help = format!(
+                                "A second {} ring for the models that share these limits. Its limits stay in the Usage window and near-limit alerts either way.",
+                                id.display_name()
+                            );
                             let changed = Frame::NONE
                                 .inner_margin(Margin { left: 44, ..Default::default() })
-                                .show(ui, |ui| toggle_row(ui, dock.look, &label, "", &mut show))
+                                .show(ui, |ui| toggle_row(ui, dock.look, &label, &help, &mut show))
                                 .inner;
                             if changed {
                                 let key = format!("{}.{name}", id.key());
@@ -449,6 +497,7 @@ impl Settings {
                 });
             }
         });
+        ui.label(caption(ui, "Subscription accounts only. API keys are not supported."));
         if prefs != before {
             service.set_prefs(prefs);
             crate::wake_root(ui.ctx());
@@ -546,6 +595,51 @@ fn example(ui: &mut Ui, text: &str, height: f32) {
             ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend).selectable(true));
         });
     });
+}
+
+/// What stands before an account's switch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Control {
+    Label(&'static str),
+    SignIn(SignIn),
+    Retry,
+    None,
+}
+
+impl Control {
+    /// The Mac's `accountControl`. `sign_in` is what the sign-in part offers.
+    fn of(id: ProviderId, on: bool, account: Option<&Provider>, sign_in: Option<SignIn>) -> Self {
+        let health = account.map_or(Health::NoData, |p| p.health);
+        match id {
+            ProviderId::Codex => Self::Label("via Codex CLI"),
+            ProviderId::Antigravity => Self::Label("via Antigravity CLI"),
+            ProviderId::Grok if !matches!(health, Health::Ok | Health::NeedsAuth | Health::NoData) => {
+                if on {
+                    Self::Retry
+                } else {
+                    Self::None
+                }
+            }
+            _ => match sign_in {
+                Some(button) => Self::SignIn(button),
+                None if !matches!(health, Health::Ok | Health::Stale) => Self::None,
+                None if id == ProviderId::Claude => Self::Label("via Claude Code"),
+                None => Self::Label("via Grok CLI"),
+            },
+        }
+    }
+}
+
+fn subtitle(on: bool, control: Control, account: Option<&Provider>, clock: &dyn LocalClock) -> Option<String> {
+    if !on {
+        let connect = control == Control::SignIn(SignIn::Connect);
+        return Some(if connect { "Off · Readings start when switched on" } else { "Off" }.into());
+    }
+    let account = account?;
+    account.health_message.clone().or_else(|| {
+        let updated = format!("updated {}", clock_label(account.fetched_at?, clock));
+        Some(account.plan.as_ref().map_or_else(|| updated.clone(), |plan| format!("{plan} · {updated}")))
+    })
 }
 
 fn rings(ui: &mut Ui, dock: &mut Dock) {
@@ -914,7 +1008,7 @@ mod tests {
             "Move Grok down",
             "Antigravity",
             "Move Antigravity up",
-            "Claude and GPT as a separate ring",
+            "Claude and GPT ring",
             "Accounts",
             "Rings",
             "Show usage rings on desktop",
@@ -1321,6 +1415,46 @@ mod tests {
     }
 
     #[test]
+    fn accounts_say_how_they_are_signed_in_as_on_the_mac() {
+        use Control::{Label, None as Nothing, Retry};
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let report = service.report_all(SystemTime::now());
+        let account = |id, health| {
+            let p = report.providers.iter().find(|p| p.id == id).unwrap();
+            Provider { health, health_message: None, plan: Some("Max".into()), ..p.clone() }
+        };
+        let (claude, grok) = (ProviderId::Claude, ProviderId::Grok);
+        let connect = Control::SignIn(SignIn::Connect);
+        let disconnect = Control::SignIn(SignIn::Disconnect);
+        for (id, on, health, sign_in, expected) in [
+            (ProviderId::Codex, true, Health::NeedsAuth, None, Label("via Codex CLI")),
+            (ProviderId::Antigravity, false, Health::Ok, None, Label("via Antigravity CLI")),
+            (claude, true, Health::Ok, None, Label("via Claude Code")),
+            (claude, true, Health::Stale, None, Label("via Claude Code")),
+            (claude, true, Health::Stale, Some(SignIn::Disconnect), disconnect),
+            (claude, true, Health::ProviderError, Some(SignIn::Connect), connect),
+            (claude, true, Health::NeedsAuth, None, Nothing),
+            (grok, true, Health::Ok, None, Label("via Grok CLI")),
+            (grok, true, Health::Ok, Some(SignIn::Disconnect), disconnect),
+            (grok, false, Health::NoData, Some(SignIn::Connect), connect),
+            (grok, true, Health::Stale, Some(SignIn::Disconnect), Retry),
+            (grok, false, Health::ProviderError, Some(SignIn::Connect), Nothing),
+        ] {
+            assert_eq!(Control::of(id, on, Some(&account(id, health)), sign_in), expected, "{id:?} {on} {health:?}");
+        }
+
+        let clock = pulse_core::time::FixedClock { offset_secs: 0, hour24: false };
+        let mut p = account(claude, Health::Ok);
+        p.fetched_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs((14 * 60 + 14) * 60));
+        let say = |on, control, p: &Provider| subtitle(on, control, Some(p), &clock).unwrap();
+        assert_eq!(say(true, connect, &p), "Max · updated 2:14 PM");
+        assert_eq!(say(false, connect, &p), "Off · Readings start when switched on");
+        assert_eq!(say(false, disconnect, &p), "Off");
+        p.health_message = Some("Sign in again".into());
+        assert_eq!(say(true, connect, &p), "Sign in again");
+    }
+
+    #[test]
     fn settings_controls_edit_the_service_and_restore_hidden_pool() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -1349,7 +1483,7 @@ mod tests {
         let tree = render(vec![]);
         assert_eq!(focused(&tree), Some("Move Grok up"));
         let find = |label: &str| tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).unwrap().0;
-        let pool = find("Claude and GPT as a separate ring");
+        let pool = find("Claude and GPT ring");
         let switch = &tree.nodes.iter().find(|(id, _)| *id == pool).unwrap().1;
         assert_eq!(switch.role(), Role::Switch);
         assert_eq!(switch.toggled(), Some(egui::accesskit::Toggled::False));
