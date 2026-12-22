@@ -22,6 +22,11 @@ if [[ "${1:-}" == --dry-run ]]; then DRY=1; shift; fi
 git diff --quiet HEAD -- . ':(exclude)windows' || fail "commit the tracked changes first: a release is built from a commit"
 # Untracked files count too: SwiftPM compiles everything in Sources/Pulse, and the manifest would name a commit without them.
 [[ -z "$(git status --porcelain -- Sources Package.swift Package.resolved package.sh scripts)" ]] || fail "commit or remove the untracked build files first: a release is built from a commit"
+# Sparkle compares CFBundleVersion, not the version people read: with the published number again, nobody gets the update.
+NEW_BUILD="$(sed -n 's:.*<key>CFBundleVersion</key><string>\([0-9]*\)<.*:\1:p' package.sh)"
+LIVE_BUILD="$(git show origin/gh-pages:appcast.xml | sed -n 's:.*<sparkle\:version>\([0-9]*\)<.*:\1:p' | head -1)"
+[[ -n "$NEW_BUILD" && -n "$LIVE_BUILD" ]] && (( NEW_BUILD > LIVE_BUILD )) \
+    || fail "CFBundleVersion in package.sh is ${NEW_BUILD:-missing}; it must be above the published ${LIVE_BUILD:-(none found)}"
 if (( ! DRY )) && [[ -z "${DEVELOPER_ID:-}" ]]; then
     IDS=("${(@f)$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)"$/\1/p' | sort -u)}")
     (( ${#IDS} == 1 )) && [[ -n "${IDS[1]}" ]] || fail "set DEVELOPER_ID: expected one Developer ID Application identity"
