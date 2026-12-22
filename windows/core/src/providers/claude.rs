@@ -1,8 +1,8 @@
 //! Claude: Claude Code's own OAuth token (its `.credentials.json`) against the endpoint its `/usage` reads. The Mac
-//! reads the token from the Keychain and falls back to a claude.ai web session; on Windows Claude Code keeps it in the
-//! file, and the web sign-in is not in v1.
+//! reads the token from the Keychain; on Windows Claude Code keeps it in the file. When that gives nothing, the claude.ai
+//! session of Connect… is asked.
 
-use super::ProviderEnv;
+use super::{ProviderEnv, web::ClaudePage};
 use crate::http::Request;
 use crate::json::Json;
 use crate::model::{Health, ProviderId};
@@ -16,7 +16,42 @@ const API: &str = "https://api.anthropic.com/api/oauth/";
 pub fn fetch(env: &ProviderEnv, now: SystemTime) -> AccountSnapshot {
     let mut snap =
         AccountSnapshot::new(ProviderId::Claude, "Anthropic", Health::NeedsAuth, now, Source::OfficialProtocol);
-    let Some(token) = access_token(&env.claude_dir.join(".credentials.json")) else { return snap };
+    // An answer that isn't about the sign-in: the web session may still work, and if not the last numbers stay.
+    let mut failure = None;
+    if let Some(token) = access_token(&env.claude_dir.join(".credentials.json")) {
+        match from_claude_code(env, &token, &mut snap) {
+            200 if snap.health == Health::Ok => return snap,
+            // The token rotated or expired. Claude Code renews it on its next run; the web session serves meanwhile.
+            401 => {}
+            status @ (0 | 429 | 500..) => {
+                snap.health = Health::ProviderError; // offline or throttled: claude.ai would be too
+                snap.detail = Some(unavailable(status));
+                return snap;
+            }
+            status => failure = Some(unavailable(status)),
+        }
+    }
+    if env.web.claude_connected() {
+        match env.web.claude_usage() {
+            ClaudePage::Usage(json) => {
+                snap.source = Source::OfficialUsagePage;
+                snap.windows = windows(&json);
+                snap.health = Health::Ok;
+                failure = snap.windows.is_empty().then(|| "claude.ai's usage page had no limits Pulse knows".into());
+            }
+            ClaudePage::NotLoaded => failure = Some("claude.ai didn't load".into()),
+            ClaudePage::SignedOut => {}
+        }
+    }
+    if failure.is_some() {
+        snap.health = Health::ProviderError;
+        snap.detail = failure;
+    }
+    snap
+}
+
+/// Fills in the reading with Claude Code's own token and returns the HTTP status, 0 for no answer.
+fn from_claude_code(env: &ProviderEnv, token: &str, snap: &mut AccountSnapshot) -> u16 {
     let get = |path: &str| -> (u16, Option<Json>) {
         let req = Request::get(format!("{API}{path}"))
             .header("Authorization", format!("Bearer {token}"))
@@ -37,15 +72,9 @@ pub fn fetch(env: &ProviderEnv, now: SystemTime) -> AccountSnapshot {
         snap.windows = keeping_session_slot(std::mem::take(&mut snap.windows), &snap.plan_label);
         if !snap.windows.is_empty() {
             snap.health = Health::Ok;
-            return snap;
         }
     }
-    // 401: the token rotated or expired; Claude Code renews it on its next run, and the card asks for a sign-in.
-    if status != 401 {
-        snap.health = Health::ProviderError; // offline, throttled or an answer without limits: the last numbers stay
-        snap.detail = Some(unavailable(status));
-    }
-    snap
+    status
 }
 
 /// `claudeAiOauth.accessToken` from Claude Code's credentials file.
@@ -181,6 +210,44 @@ mod tests {
         creds(&dir);
         let snap = fetch(&env(&dir, Arc::new(FakeHttp::new(|_| Err("offline".into())))), from_unix(0.0));
         assert_eq!(snap.detail.as_deref(), Some("Claude didn't answer: offline or timed out"));
+    }
+
+    #[test]
+    fn the_claude_ai_session_serves_when_claude_code_gives_nothing() {
+        use crate::providers::web::tests::FakeWeb;
+        // `status`: what Claude Code's endpoint answers, or None without a sign-in on disk.
+        let read = |status: Option<u16>, page: Option<ClaudePage>| {
+            let dir = TempDir::new("claude-web");
+            if status.is_some() {
+                creds(&dir);
+            }
+            let http = Arc::new(FakeHttp::new(move |_| match status.expect("no call without a token") {
+                0 => Err("offline".into()),
+                status => reply(status, "{}"),
+            }));
+            let web = Arc::new(FakeWeb { claude: page, grok: None });
+            let snap = fetch(&ProviderEnv { web, ..env(&dir, http) }, from_unix(0.0));
+            (snap.health, snap.source, snap.windows.len(), snap.detail)
+        };
+        let usage = || Some(ClaudePage::Usage(Json::parse(USAGE).unwrap()));
+        let (page, own) = (Source::OfficialUsagePage, Source::OfficialProtocol);
+        for status in [None, Some(401), Some(200), Some(404)] {
+            assert_eq!(read(status, usage()), (Health::Ok, page, 4, None), "{status:?}");
+        }
+        for status in [0, 429, 503] {
+            let kept = (Health::ProviderError, own, 0, Some(unavailable(status)));
+            assert_eq!(read(Some(status), usage()), kept, "HTTP {status}: claude.ai isn't asked");
+        }
+        let failed = |source, why: &str| (Health::ProviderError, source, 0, Some(why.to_owned()));
+        assert_eq!(read(None, Some(ClaudePage::NotLoaded)), failed(own, "claude.ai didn't load"));
+        assert_eq!(read(None, Some(ClaudePage::SignedOut)), (Health::NeedsAuth, own, 0, None));
+        assert_eq!(read(Some(404), Some(ClaudePage::SignedOut)), failed(own, "Claude answered HTTP 404"));
+        let empty = Some(ClaudePage::Usage(Json::parse("{}").unwrap()));
+        assert_eq!(read(None, empty), failed(page, "claude.ai's usage page had no limits Pulse knows"));
+        // Never connected: FakeWeb panics if the page is asked for.
+        assert_eq!(read(None, None), (Health::NeedsAuth, own, 0, None));
+        assert_eq!(read(Some(401), None), (Health::NeedsAuth, own, 0, None));
+        assert_eq!(read(Some(404), None), failed(own, "Claude answered HTTP 404"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ mod system;
 #[cfg(windows)]
 pub use system::{details, read, watch};
 
-use crate::json::{Json, obj};
+use crate::json::Json;
 
 /// The battery right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,15 +120,16 @@ impl Settings {
         }
     }
 
-    /// Reads what `to_json` wrote. A value that is missing or makes no sense keeps its default.
-    pub fn from_json(json: &Json) -> Settings {
+    /// Reads what `saved` gave, key by key. A value that is missing or makes no sense keeps its default.
+    pub fn read<'a>(get: impl Fn(&str) -> &'a Json) -> Settings {
         let d = Settings::default();
-        let flag = |key: &str, default: bool| json.get(key).as_bool().unwrap_or(default);
-        let sound = |key: &str, default: Option<String>| match json.members() {
-            Some(m) if m.iter().any(|(k, v)| k == key && v.is_null()) => None,
-            _ => json.get(key).as_str().map(str::to_owned).or(default),
+        let flag = |key: &str, default: bool| get(key).as_bool().unwrap_or(default);
+        let sound = |key: &str, default: Option<String>| match get(key).as_str() {
+            Some("") => None, // silent
+            Some(name) => Some(name.to_owned()),
+            None => default,
         };
-        let percent = |key: &str| json.get(key).as_f64().filter(|p| (5.0..=90.0).contains(p)).map(|p| p as u8);
+        let percent = |key: &str| get(key).as_f64().filter(|p| (5.0..=90.0).contains(p)).map(|p| p as u8);
         let (low_percent, critical_percent) = match (percent("lowPercent"), percent("criticalPercent")) {
             (Some(low), Some(critical)) if critical + Self::STEP <= low => (low, critical),
             _ => (d.low_percent, d.critical_percent),
@@ -146,18 +147,19 @@ impl Settings {
         }
     }
 
-    pub fn to_json(&self) -> Json {
-        obj([
+    /// Every setting under its key.
+    pub fn saved(&self) -> [(&'static str, Json); 9] {
+        [
             ("showInRail", self.show_in_rail.into()),
             ("alerts", self.alerts.into()),
             ("lowPercent", f64::from(self.low_percent).into()),
             ("criticalPercent", f64::from(self.critical_percent).into()),
-            ("lowSound", self.low_sound.clone().into()),
+            ("lowSound", self.low_sound.clone().unwrap_or_default().into()),
             ("lowLoops", self.low_loops.into()),
-            ("criticalSound", self.critical_sound.clone().into()),
+            ("criticalSound", self.critical_sound.clone().unwrap_or_default().into()),
             ("criticalLoops", self.critical_loops.into()),
             ("pushover", self.pushover.into()),
-        ])
+        ]
     }
 }
 
@@ -418,14 +420,18 @@ mod tests {
             pushover: false,
             ..Settings::default()
         };
-        assert_eq!(Settings::from_json(&Json::parse(&changed.to_json().to_pretty()).unwrap()), changed);
-        assert_eq!(Settings::from_json(&Json::Null), Settings::default());
+        let read = |text: &str| {
+            let json = Json::parse(text).unwrap();
+            Settings::read(|key| json.get(key))
+        };
+        assert_eq!(read(&crate::json::obj(changed.saved()).to_pretty()), changed);
+        assert_eq!(read("{}"), Settings::default());
         for odd in [
             r#"{"lowPercent": 10, "criticalPercent": 10}"#, // the levels must stay apart
             r#"{"lowPercent": 400, "criticalPercent": -3}"#,
             r#"{"lowPercent": "20", "alerts": 1, "lowSound": 7}"#,
         ] {
-            assert_eq!(Settings::from_json(&Json::parse(odd).unwrap()), Settings::default(), "{odd}");
+            assert_eq!(read(odd), Settings::default(), "{odd}");
         }
     }
 

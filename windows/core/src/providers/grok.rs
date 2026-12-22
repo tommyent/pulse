@@ -1,10 +1,10 @@
 //! Grok: the Grok CLI's OAuth session (`~/.grok/auth.json`) against the CLI's billing endpoint. Pulse refreshes the
-//! 6-hour token in place with the same refresh grant the CLI uses. The Mac's grok.com web-session fallback needs a web
-//! sign-in and is not in v1.
+//! 6-hour token in place with the same refresh grant the CLI uses. When that gives nothing, the grok.com session of
+//! Connect… is asked.
 
-use super::{ProviderEnv, form_encode};
+use super::{ProviderEnv, form_encode, web::GrokSession};
 use crate::http::{HttpClient, Request, Response};
-use crate::json::Json;
+use crate::json::{Json, obj};
 use crate::model::{Health, ProviderId};
 use crate::snapshot::{AccountSnapshot, CreditPeriod, Source, UsageWindow};
 use crate::storage::{interrupted_writes, rename_over, write_atomic};
@@ -62,17 +62,58 @@ static REFRESHING: Mutex<()> = Mutex::new(());
 pub fn fetch(env: &ProviderEnv, now: SystemTime) -> AccountSnapshot {
     // The billing reply names no plan, so the card names the company.
     let mut snap = AccountSnapshot::new(ProviderId::Grok, "xAI", Health::NeedsAuth, now, Source::CliStatus);
-    match fetch_cli(env.http.as_ref(), &env.grok_auth, now) {
+    let first = match fetch_cli(env.http.as_ref(), &env.grok_auth, now) {
         Ok(windows) => {
             snap.windows = windows;
             snap.health = Health::Ok;
+            return snap;
         }
-        Err(e) => {
-            snap.health = e.health();
-            snap.detail = Some(e.description());
+        Err(e) => e,
+    };
+    let mut reason = first;
+    if let Some(session) = env.web.grok() {
+        snap.source = Source::OfficialUsagePage;
+        match web_windows(env.http.as_ref(), &session) {
+            Ok(windows) => {
+                snap.windows = windows;
+                snap.health = Health::Ok;
+                return snap;
+            }
+            // Not reaching either says "unknown", not "signed out", so it wins and the last numbers stay.
+            Err(e) if reason.health() != Health::ProviderError && e.health() == Health::ProviderError => reason = e,
+            Err(_) => {}
         }
     }
+    snap.health = reason.health();
+    snap.detail = Some(reason.description());
     snap
+}
+
+/// grok.com's rolling query buckets per model: no reset time and no weekly pool, so only without the CLI.
+const MODELS: [(&str, &str); 3] =
+    [("grok-4", "Grok 4 (2h window)"), ("grok-4-heavy", "Grok 4 Heavy (2h window)"), ("grok-3", "Grok 3 (2h window)")];
+
+/// Also how Connect tells a signed-in session from a guest's: only the first has real quota numbers.
+pub fn web_windows(http: &dyn HttpClient, session: &GrokSession) -> Result<Vec<UsageWindow>, GrokError> {
+    let mut out = Vec::new();
+    for (model, label) in MODELS {
+        let body = obj([("requestKind", "DEFAULT".into()), ("modelName", model.into())]).to_pretty();
+        let req = Request::post("https://grok.com/rest/rate-limits", "application/json", body.into_bytes())
+            .header("Cookie", session.cookies.clone())
+            .header("Origin", "https://grok.com")
+            .header("User-Agent", session.user_agent.clone());
+        let resp = send(http, &req, "grok.com session")?;
+        let json = Json::parse_bytes(&resp.body).unwrap_or(Json::Null);
+        let total = json.get("totalQueries").as_f64().filter(|total| resp.status == 200 && *total > 0.0);
+        if let (Some(total), Some(remaining)) = (total, json.get("remainingQueries").as_f64()) {
+            let used = (1.0 - remaining / total) * 100.0;
+            out.push(UsageWindow::new(format!("session_{model}"), label, Some(used), None));
+        }
+    }
+    if out.is_empty() {
+        return Err(GrokError::BadPayload("rate-limits had no query buckets".into()));
+    }
+    Ok(out)
 }
 
 /// A token that is fresh on disk but rejected upstream (revoked, signed out elsewhere) gets one forced refresh.
@@ -403,6 +444,50 @@ mod tests {
         assert_eq!((w[2].label.as_str(), w[2].percent_used), ("Grok Chat", Some(0.0)));
         let zero = billing_windows(&Json::parse(r#"{"currentPeriod": {}}"#).unwrap());
         assert_eq!(zero[0].percent_used, Some(0.0));
+    }
+
+    #[test]
+    fn the_grok_com_session_serves_when_the_cli_gives_nothing() {
+        use crate::providers::web::tests::FakeWeb;
+        const QUOTA: &str = r#"{"totalQueries": 80, "remainingQueries": 60}"#;
+        let session = || GrokSession { cookies: "sso=made-up".into(), user_agent: "Edge".into() };
+        // No CLI sign-in, unless `billing` says what its endpoint answers.
+        let read = |billing: Option<u16>, web: (u16, &'static str), connected: bool| {
+            let dir = TempDir::new("grok-web");
+            if billing.is_some() {
+                auth(&dir, add_secs(now(), 3600.0));
+            }
+            let http = Arc::new(FakeHttp::new(move |req| {
+                if req.url == BILLING_URL {
+                    return reply(billing.expect("no CLI sign-in"), BILLING);
+                }
+                assert!(connected && req.url == "https://grok.com/rest/rate-limits", "{}", req.url);
+                assert!(req.headers.contains(&("Cookie", "sso=made-up".into())));
+                assert!(req.headers.contains(&("User-Agent", "Edge".into())));
+                let heavy = String::from_utf8_lossy(req.body.as_ref().unwrap()).contains("grok-4-heavy");
+                if heavy { reply(200, r#"{"totalQueries": 0}"#) } else { reply(web.0, web.1) }
+            }));
+            let web = Arc::new(FakeWeb { claude: None, grok: connected.then(session) });
+            fetch(&ProviderEnv { web, ..env(&dir, http) }, now())
+        };
+        let snap = read(None, (200, QUOTA), true);
+        assert_eq!((snap.health, snap.source), (Health::Ok, Source::OfficialUsagePage));
+        let shown: Vec<_> = snap.windows.iter().map(|w| (w.label.as_str(), w.percent_used)).collect();
+        assert_eq!(shown, [("Grok 4 (2h window)", Some(25.0)), ("Grok 3 (2h window)", Some(25.0))]);
+        let snap = read(Some(200), (200, QUOTA), true);
+        assert_eq!(
+            (snap.source, snap.windows[0].id.as_str()),
+            (Source::CliStatus, "period_all"),
+            "the CLI comes first"
+        );
+
+        let why = |snap: AccountSnapshot| (snap.health, snap.detail.unwrap());
+        let signed_out = (Health::NeedsAuth, GrokError::NoCliAuth.description());
+        assert_eq!(why(read(None, (200, QUOTA), false)), signed_out);
+        assert_eq!(why(read(None, (401, ""), true)), signed_out);
+        assert_eq!(why(read(None, (503, ""), true)), (Health::ProviderError, "Grok unreachable (HTTP 503)".into()));
+        let cli = (Health::ProviderError, "Grok unreachable (HTTP 500)".into());
+        assert_eq!(why(read(Some(500), (401, ""), true)), cli, "the first reason that isn't about the sign-in");
     }
 
     #[test]

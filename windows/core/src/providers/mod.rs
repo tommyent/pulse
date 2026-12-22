@@ -5,6 +5,7 @@ pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod grok;
+pub mod web;
 
 use crate::http::HttpClient;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,8 @@ use std::sync::Arc;
 /// Where each provider's sign-in and tools live on this machine.
 pub struct ProviderEnv {
     pub http: Arc<dyn HttpClient>,
+    /// The sign-ins made with Connect….
+    pub web: Arc<dyn web::WebSession>,
     /// Claude Code's folder: `CLAUDE_CONFIG_DIR`, else `~/.claude` (Claude Code's docs: `%USERPROFILE%\.claude` on
     /// Windows). Holds `.credentials.json`.
     pub claude_dir: PathBuf,
@@ -49,6 +52,7 @@ impl ProviderEnv {
         search_path.push(home.join(".codex").join("bin"));
         Some(ProviderEnv {
             http,
+            web: Arc::new(web::NoWeb),
             claude_dir: var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex_dir: var("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             grok_auth: var("GROK_HOME").unwrap_or_else(|| home.join(".grok")).join("auth.json"),
@@ -66,6 +70,7 @@ impl ProviderEnv {
         let home = std::env::var_os("PULSE_PROVIDER_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)?;
         Some(ProviderEnv {
             http,
+            web: Arc::new(web::NoWeb),
             claude_dir: home.join(".claude"),
             codex_dir: home.join(".codex"),
             grok_auth: home.join(".grok").join("auth.json"),
@@ -120,6 +125,7 @@ pub(crate) mod testenv {
     pub fn env(dir: &TempDir, http: Arc<FakeHttp>) -> ProviderEnv {
         ProviderEnv {
             http,
+            web: Arc::new(web::tests::FakeWeb { claude: None, grok: None }),
             claude_dir: dir.0.join(".claude"),
             codex_dir: dir.0.join(".codex"),
             grok_auth: dir.0.join(".grok").join("auth.json"),
