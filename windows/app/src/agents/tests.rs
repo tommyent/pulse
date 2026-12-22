@@ -1,0 +1,322 @@
+//! The feature with stand-in agents (`simulatedAgents`), drawn unseen. Nothing here reads Rex, an Inbox or an agent's
+//! files: a preview has none of them, and a click in one goes nowhere.
+
+use super::*;
+use crate::palette::{Palette, tests::painted_shapes};
+use crate::plug::{Plugs, tests::plugs};
+use crate::ring::Marks;
+use crate::tests::{click, key};
+use eframe::egui::{self, RawInput, Rect, Shape, accesskit::NodeId, vec2};
+use pulse_core::agents::{App, Kind};
+use std::cell::Cell;
+use std::sync::Mutex;
+
+fn add_secs(time: SystemTime, seconds: f64) -> SystemTime {
+    time + Duration::from_secs_f64(seconds)
+}
+
+struct Scene {
+    ctx: egui::Context,
+    plugs: Plugs,
+    agents: Agents,
+    outside: Arc<Mutex<Outside>>,
+    time: Cell<f64>,
+}
+
+impl Scene {
+    /// A preview with these stand-in agents, its ring on.
+    fn new(simulated: &str) -> Scene {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut plugs = plugs(&ctx, Vec::new());
+        plugs.host.prefs.set("agents", "simulatedAgents", simulated);
+        plugs.host.prefs.set("agents", "showOnRail", true);
+        let outside = Arc::new(Mutex::new(Outside::default()));
+        let read = outside.clone();
+        let agents = Agents::new(&Wake::new(&ctx), true, None, Box::new(move || *read.lock().unwrap()));
+        let mut scene = Scene { ctx, plugs, agents, outside, time: Cell::new(0.0) };
+        scene.tick();
+        scene
+    }
+
+    fn tick(&mut self) -> Option<Duration> {
+        self.agents.tick(&mut self.plugs.host)
+    }
+
+    fn update(&mut self, now: SystemTime) -> bool {
+        let outside = *self.outside.lock().unwrap();
+        self.agents.update(now, outside, &mut self.plugs.host)
+    }
+
+    /// One frame of a part, with what it painted and the names of what can be clicked.
+    fn frame(&mut self, input: RawInput, draw: impl FnOnce(&mut Agents, &mut Ui, &mut Host)) -> Drawn {
+        self.time.set(self.time.get() + 0.1);
+        let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 2000.0)));
+        let input = RawInput { time: Some(self.time.get()), screen_rect, ..input };
+        let (agents, host) = (&mut self.agents, &mut self.plugs.host);
+        let mut draw = Some(draw);
+        let mut out = self.ctx.run_ui(input, |ui| {
+            if let Some(draw) = draw.take() {
+                draw(agents, ui, host);
+            }
+        });
+        out.textures_delta.clear();
+        let texts = painted_shapes(&out).into_iter().filter_map(|shape| match shape {
+            Shape::Text(text) => Some((text.galley.text().to_owned(), text.galley.rows.len())),
+            _ => None,
+        });
+        let texts = texts.collect();
+        let nodes = out.platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default();
+        let nodes = nodes.into_iter().filter_map(|(id, node)| Some((node.label()?.to_owned(), id))).collect();
+        Drawn { texts, nodes }
+    }
+
+    fn draw(&mut self, draw: impl FnOnce(&mut Agents, &mut Ui, &mut Host)) -> Drawn {
+        self.frame(RawInput::default(), draw)
+    }
+
+    fn click(&mut self, node: NodeId, draw: impl FnOnce(&mut Agents, &mut Ui, &mut Host)) {
+        self.frame(RawInput { events: vec![click(node)], ..Default::default() }, draw);
+    }
+}
+
+struct Drawn {
+    texts: Vec<(String, usize)>,
+    nodes: Vec<(String, NodeId)>,
+}
+
+impl Drawn {
+    fn has(&self, text: &str) -> bool {
+        self.texts.iter().any(|(t, _)| t == text)
+    }
+
+    fn node(&self, start: &str) -> NodeId {
+        let found = self.nodes.iter().find(|(name, _)| name.starts_with(start));
+        found.unwrap_or_else(|| panic!("nothing called {start:?} in {:?}", self.nodes)).1
+    }
+}
+
+fn card(agents: &mut Agents, ui: &mut Ui, host: &mut Host) {
+    agents.card(&SlotId::Agents, ui, host);
+}
+
+fn popup(agents: &mut Agents, ui: &mut Ui, host: &mut Host) {
+    agents.draw_popup(ui, host);
+}
+
+fn alert(agents: &mut Agents, ui: &mut Ui, host: &mut Host) {
+    agents.alert(ui, host);
+}
+
+fn ids(rows: &[Row]) -> Vec<&str> {
+    rows.iter().map(|r| r.agent.id.as_str()).collect()
+}
+
+#[test]
+fn the_ring_shows_who_needs_you_and_only_while_it_is_wanted() {
+    let mut scene = Scene::new("claude-code working, codex blocked permission 2, grok error 1");
+    let marks = Marks::load(&scene.ctx);
+    let palette = Palette::of(Default::default(), true);
+    let ink = Ink { marks: &marks, palette, remaining: false };
+    let ring = |scene: &Scene| {
+        let slots = scene.agents.slots(&ink);
+        let slot = slots.iter().find(|s| s.id == SlotId::Agents)?;
+        let Caption::Number(number, _) = &slot.caption else { panic!("the ring has a number") };
+        let tick = slot.tick.as_ref().map(|t| (t.length, t.color));
+        Some((number.clone(), slot.value.clone(), tick, slot.pulse.map(|(_, color)| color)))
+    };
+    let red = palette.alert;
+    let failed =
+        Some(("2".to_owned(), "1 waiting for you, 1 failed, 1 working".to_owned(), Some((12.0, red)), Some(red)));
+    assert_eq!(ring(&scene), failed);
+    assert_eq!(scene.tick(), Some(Duration::from_secs(5)), "waits are looked at every 5 seconds");
+
+    scene.plugs.host.prefs.set("agents", "pulseRings", false);
+    scene.tick();
+    assert_eq!(ring(&scene).unwrap().3, None, "the pulse is switched off");
+    scene.plugs.host.rings = false;
+    scene.tick();
+    assert_eq!(ring(&scene), None, "the rings are hidden");
+    assert!(scene.agents.popup().is_none());
+    scene.plugs.host.rings = true;
+    scene.plugs.host.prefs.set("agents", "simulatedAgents", "claude-code working, codex working");
+    assert_eq!(scene.tick(), None);
+    assert_eq!(ring(&scene), Some(("2".into(), "2 working".into(), None, None)));
+    scene.plugs.host.prefs.set("agents", "showOnRail", false);
+    scene.tick();
+    assert_eq!(ring(&scene), None);
+}
+
+#[test]
+fn a_tick_that_changes_nothing_redraws_nothing() {
+    let ctx = egui::Context::default();
+    let agents = Agents::new(&Wake::new(&ctx), true, None, Box::new(Outside::default));
+    let mut plugs = plugs(&ctx, vec![Box::new(agents)]);
+    plugs.host.prefs.set("agents", "showOnRail", true);
+    plugs.host.prefs.set("agents", "simulatedAgents", "claude-code blocked question 2");
+    let start = Instant::now();
+    assert_eq!(plugs.tick(start), (Some(Duration::from_secs(5)), true));
+    assert_eq!(plugs.tick(start + Duration::from_secs(6)), (Some(Duration::from_secs(5)), false));
+}
+
+#[test]
+fn a_click_in_the_popup_shows_that_agent_and_the_cross_closes_it_for_the_rest() {
+    let mut scene = Scene::new("claude-code blocked permission 9, codex blocked permission 4, grok blocked 3");
+    assert_eq!(scene.agents.popup().unwrap().at, Spot::Slot(SlotId::Agents));
+    let drawn = scene.draw(popup);
+    assert!(drawn.has("claude-code 1") && drawn.has("Stand-in agent 1"), "{:?}", drawn.texts);
+    assert!(!drawn.has("Stand-in agent 2"), "what a Codex approval says is never shown");
+    scene.click(drawn.node("claude-code 1"), popup);
+    scene.tick();
+    assert_eq!(ids(&scene.agents.view.popup), ["simulated-1", "simulated-2"]);
+    assert_eq!(scene.agents.view.board.needs_you(), 3, "seen, but still waiting");
+
+    let pointer = || vec![egui::Event::PointerMoved(egui::pos2(60.0, 60.0))];
+    scene.frame(RawInput { events: pointer(), ..Default::default() }, popup);
+    let drawn = scene.frame(RawInput { events: pointer(), ..Default::default() }, popup);
+    let cross = drawn.node("Close the agents pop-up");
+    scene.frame(RawInput { events: [pointer(), vec![click(cross)]].concat(), ..Default::default() }, popup);
+    scene.tick();
+    assert!(scene.agents.popup().is_none());
+}
+
+#[test]
+fn the_shortcut_opens_the_card_and_the_keyboard_picks_a_row() {
+    let mut scene = Scene::new("claude-code working, codex blocked question 4, grok idle 9");
+    let host = &mut scene.plugs.host;
+    scene.agents.shortcut("agents", false, host);
+    assert!(!scene.agents.card_types(&SlotId::Agents), "letting go does nothing");
+    scene.agents.shortcut("agents", true, host);
+    assert!(matches!(host.card.take(), Some(crate::plug::CardAsk::Open(SlotId::Agents))));
+    scene.agents.card_moved(&SlotId::Agents, true, host);
+    assert!(scene.agents.card_types(&SlotId::Agents));
+    assert_eq!(scene.agents.view.arrived, None, "opening the card stops the pulse");
+    let drawn = scene.draw(card);
+    for text in ["Agents", "1 needs you · 1 working", "codex 2", "claude-code 1", "Idle · 1"] {
+        assert!(drawn.has(text), "no {text:?} in {:?}", drawn.texts);
+    }
+    scene.frame(key(Key::ArrowDown, Modifiers::NONE), card);
+    let board = scene.agents.view.board.clone();
+    assert_eq!(scene.agents.selection.row(&board).unwrap().agent.id, "simulated-0");
+    assert!(scene.plugs.host.card.is_none());
+    scene.frame(key(Key::Enter, Modifiers::NONE), card);
+    assert!(matches!(scene.plugs.host.card.take(), Some(crate::plug::CardAsk::Close)));
+    scene.agents.card_moved(&SlotId::Agents, false, &mut scene.plugs.host);
+    assert!(!scene.agents.card_types(&SlotId::Agents));
+
+    // opened by a click it never takes the keyboard, and the shortcut closes it
+    scene.agents.click(&SlotId::Agents, Click::Primary, &mut scene.plugs.host);
+    scene.agents.card_moved(&SlotId::Agents, true, &mut scene.plugs.host);
+    assert!(!scene.agents.card_types(&SlotId::Agents));
+    scene.agents.shortcut("agents", true, &mut scene.plugs.host);
+    assert!(matches!(scene.plugs.host.card.take(), Some(crate::plug::CardAsk::Close)));
+}
+
+#[test]
+fn a_failed_mark_is_cleared_on_the_card_until_it_fails_again() {
+    let mut scene = Scene::new("claude-code error 3, codex working");
+    let drawn = scene.draw(card);
+    scene.click(drawn.node("Clear the failed mark on claude-code 1"), card);
+    scene.tick();
+    assert_eq!(ids(&scene.agents.view.board.rows), ["simulated-1"]);
+    scene.agents.agents[0].since = Some(SystemTime::now());
+    scene.update(SystemTime::now());
+    assert_eq!(scene.agents.view.board.needs_you(), 1);
+}
+
+#[test]
+fn the_alert_comes_once_its_minutes_pass_and_waits_for_a_locked_screen() {
+    let mut scene = Scene::new("claude-code blocked permission 0, codex working");
+    let now = SystemTime::now();
+    assert!(!scene.update(add_secs(now, 4.0 * 60.0)) && !scene.agents.alert_open());
+    scene.outside.lock().unwrap().away = true;
+    assert!(!scene.update(add_secs(now, 6.0 * 60.0)) && !scene.agents.alert_open());
+    assert!(scene.agents.view.popup.is_empty(), "the pop-up waits too");
+    scene.outside.lock().unwrap().away = false;
+    assert!(scene.update(add_secs(now, 7.0 * 60.0)), "its sound");
+    let drawn = scene.draw(alert);
+    for text in ["1 agent needs you", "While the screen was locked", "claude-code 1"] {
+        assert!(drawn.has(text), "no {text:?} in {:?}", drawn.texts);
+    }
+    scene.agents.alert_dismissed(&mut scene.plugs.host);
+    assert!(!scene.update(add_secs(now, 8.0 * 60.0)) && !scene.agents.alert_open(), "once for each wait");
+}
+
+#[test]
+fn a_call_keeps_the_alert_silent_and_the_card_says_what_waits() {
+    let mut scene = Scene::new("claude-code blocked permission 0");
+    scene.plugs.host.prefs.set("agents", "sound", "chimes");
+    scene.outside.lock().unwrap().call_active = true;
+    scene.tick();
+    assert!(scene.draw(card).has("The sound waits for your call to end"));
+    assert!(!scene.update(add_secs(SystemTime::now(), 6.0 * 60.0)), "no sound");
+    assert!(scene.agents.alert_open());
+    let drawn = scene.draw(alert);
+    scene.click(drawn.node("claude-code 1"), alert);
+    scene.update(add_secs(SystemTime::now(), 6.0 * 60.0));
+    assert!(!scene.agents.alert_open(), "everyone on it was clicked");
+}
+
+#[test]
+fn what_an_agent_says_stays_plain_and_on_its_line() {
+    let mut scene = Scene::new("claude-code working");
+    let long = "**bold** [link](https://example.com)\nsecond line ".repeat(20);
+    let mut agent = Agent::new("a", App::Claude);
+    (agent.label, agent.msg) = (long.clone(), long.clone());
+    (agent.blocked, agent.kind) = (true, Some(Kind::Question));
+    agent.since = Some(SystemTime::now());
+    scene.agents.agents = vec![agent];
+    scene.update(SystemTime::now());
+    for (part, drawn) in [("card", scene.draw(card)), ("pop-up", scene.draw(popup))] {
+        let said: Vec<_> = drawn.texts.iter().filter(|(text, _)| text.starts_with("**bold** [link](")).collect();
+        assert_eq!(said.len(), 2, "the label and the line in the {part}: {:?}", drawn.texts);
+        assert!(said.iter().all(|(_, rows)| *rows == 1), "the {part} broke a line");
+    }
+}
+
+#[test]
+fn a_thread_that_waits_is_listed_with_its_ring_in_the_strongest_colour() {
+    let mut scene = Scene::new("claude-code working");
+    let marks = Marks::load(&scene.ctx);
+    let palette = Palette::of(Default::default(), true);
+    let ink = Ink { marks: &marks, palette, remaining: false };
+    assert_eq!(scene.agents.slots(&ink).len(), 1, "the Inbox ring is off by default");
+    scene.plugs.host.prefs.set("inbox", "showOnRail", true);
+    scene.tick();
+    let slots = scene.agents.slots(&ink);
+    assert_eq!(slots[1].id, SlotId::Inbox);
+    assert_eq!(slots[1].tick.as_ref().map(|t| (t.length, t.color)), Some((16.0, palette.holding)));
+    drop(slots);
+    let drawn = scene.draw(|agents, ui, host| {
+        agents.card(&SlotId::Inbox, ui, host);
+    });
+    for text in ["Plannotator Inbox", "3 waiting", "Ship the new icon in this build?", "Open the Inbox"] {
+        assert!(drawn.has(text), "no {text:?} in {:?}", drawn.texts);
+    }
+    scene.agents.view.inbox = None;
+    let drawn = scene.draw(|agents, ui, host| {
+        agents.card(&SlotId::Inbox, ui, host);
+    });
+    assert!(drawn.has("Pulse can't read the Inbox right now."));
+}
+
+#[test]
+fn the_pane_saves_a_switch_at_once_and_speaks_of_this_pc() {
+    let mut scene = Scene::new("claude-code working");
+    scene.agents.preview = false; // as with Rex on this PC
+    let mut dock = Dock::default();
+    let mut draw = |agents: &mut Agents, ui: &mut Ui, host: &mut Host| agents.pane(Pane::Agents, ui, &mut dock, host);
+    let drawn = scene.draw(&mut draw);
+    for name in ["Shortcut for the agents card", "Sound when an agent needs you", "Hold the pop-up, sounds and alerts"]
+    {
+        assert!(drawn.texts.iter().any(|(text, _)| text.starts_with(name)), "no {name:?}");
+    }
+    assert!(drawn.texts.iter().any(|(text, _)| text.contains("- Pulse reports plan usage")), "the usage command");
+    let mac = |text: &&(String, usize)| text.0.split(|c: char| !c.is_alphanumeric()).any(|w| w == "Mac" || w == "Macs");
+    assert_eq!(drawn.texts.iter().find(mac), None);
+    let toggle = drawn.nodes.iter().rfind(|(name, _)| name == "While the screen is locked").unwrap().1;
+    scene.click(toggle, &mut draw);
+    assert_eq!(scene.plugs.host.prefs.get("agents", "holdWhileLocked").as_bool(), Some(false));
+    assert!(!scene.agents.view.settings.hold_while_locked);
+    assert_eq!(scene.plugs.host.prefs.get("agents", "simulatedAgents").as_str(), Some("claude-code working"));
+}

@@ -11,6 +11,10 @@ pub struct Palette {
     pub secondary: Color32,
     pub track: Color32,
     pub alert: Color32,
+    /// An agent or a thread waiting on the user.
+    pub waiting: Color32,
+    /// A thread holding up work.
+    pub holding: Color32,
     accents: [Color32; 5],
     pub control: Color32,
     control_hover: Color32,
@@ -33,6 +37,13 @@ pub fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// The disc under an agent's icon, the same in every look, its rim, and what is written on it.
+pub const DISC: Color32 = Color32::from_gray(31);
+pub const DISC_RIM: Color32 = Color32::from_rgba_premultiplied(77, 77, 77, 77);
+pub const DISC_INK: Color32 = Color32::from_gray(222);
+/// A ring's small badge, with a white mark on it.
+pub const BADGE: Color32 = Color32::from_gray(77);
+
 pub fn tray_ink(light: bool) -> u8 {
     if light { 24 } else { TEXTURE_TINT.r() }
 }
@@ -45,6 +56,8 @@ const WINDOWS_DARK: Palette = Palette {
     secondary: Color32::from_gray(204),
     track: Color32::from_gray(69),
     alert: ALERT_RED,
+    waiting: Color32::from_rgb(255, 146, 48),
+    holding: Color32::from_rgb(0, 210, 224),
     accents: [
         Color32::from_rgb(255, 87, 0),
         Color32::from_rgb(0, 83, 255),
@@ -68,6 +81,8 @@ const WINDOWS_LIGHT: Palette = Palette {
     secondary: Color32::from_gray(96),
     track: Color32::from_gray(218),
     alert: Color32::from_rgb(177, 33, 22),
+    waiting: Color32::from_rgb(157, 93, 0),
+    holding: Color32::from_rgb(0, 105, 112),
     accents: WINDOWS_DARK.accents,
     control: Color32::from_gray(251),
     control_hover: Color32::from_gray(246),

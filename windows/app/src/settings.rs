@@ -375,7 +375,7 @@ impl Settings {
                 Pane::Appearance => self.appearance(ui, dock),
                 Pane::Accounts => self.accounts(ui, service, dock, marks),
                 Pane::Rings => rings(ui, dock),
-                Pane::Agents => self.usage_command(ui),
+                Pane::Agents => usage_command(ui, &mut self.copied_until, &mut self.message),
                 Pane::Battery | Pane::CodexPet | Pane::Breaks => {}
             }
         }
@@ -489,38 +489,63 @@ impl Settings {
             }
         });
     }
+}
 
-    fn usage_command(&mut self, ui: &mut Ui) {
-        section(ui, "Usage command", |ui| {
-            ui.label(caption(
-                ui,
-                "Let your coding agents check plan usage. Add this to their instructions (CLAUDE.md, AGENTS.md):",
-            ));
-            #[cfg(windows)]
-            let command =
-                std::env::current_exe().map(|exe| powershell(&exe.with_file_name("pulse.exe").to_string_lossy()));
-            #[cfg(not(windows))]
-            let command = Ok::<_, std::io::Error>(powershell(if crate::preview::Preview::requested().is_some() {
-                r"C:\pulse\src\windows\target\debug\pulse.exe"
-            } else {
-                r".\pulse.exe"
-            }));
-            match command {
-                Ok(command) => {
-                    ui.add_space(4.0);
-                    let instructions = agent_instructions(&command);
-                    if let Some(result) =
-                        instructions_box(ui, &instructions, &mut self.copied_until, platform::copy_text)
-                    {
-                        self.message = result.err().map_or_else(String::new, |e| format!("Copy failed: {e}"));
-                    }
-                }
-                Err(e) => {
-                    ui.label(format!("Couldn’t locate pulse.exe: {e}"));
+/// The Agents pane's last section, with or without Rex. `message` says when copying failed.
+pub fn usage_command(ui: &mut Ui, copied_until: &mut f64, message: &mut String) {
+    section(ui, "Usage command", |ui| {
+        ui.label(caption(
+            ui,
+            "Let your coding agents check plan usage. Add this to their instructions (CLAUDE.md, AGENTS.md):",
+        ));
+        #[cfg(windows)]
+        let command = std::env::current_exe().map(|exe| powershell(&exe.with_file_name("pulse.exe").to_string_lossy()));
+        #[cfg(not(windows))]
+        let command = Ok::<_, std::io::Error>(powershell(if crate::preview::Preview::requested().is_some() {
+            r"C:\pulse\src\windows\target\debug\pulse.exe"
+        } else {
+            r".\pulse.exe"
+        }));
+        match command {
+            Ok(command) => {
+                ui.add_space(4.0);
+                let instructions = agent_instructions(&command);
+                if let Some(result) = instructions_box(ui, &instructions, copied_until, platform::copy_text) {
+                    *message = result.err().map_or_else(String::new, |e| format!("Copy failed: {e}"));
                 }
             }
+            Err(e) => {
+                ui.label(format!("Couldn’t locate pulse.exe: {e}"));
+            }
+        }
+        ui.add_space(4.0);
+        ui.collapsing("Example output", |ui| {
+            let text = format!("> pulse.exe usage\n{}", pulse_core::report::to_text(&example_report()));
+            example(ui, &text, f32::INFINITY);
         });
-    }
+        ui.collapsing("Example --json output", |ui| {
+            example(ui, &pulse_core::report::to_json(&example_report()), 220.0);
+        });
+        ui.add_space(4.0);
+    });
+}
+
+/// Made-up numbers for Claude and Antigravity, as in the Mac's example.
+fn example_report() -> pulse_core::UsageReport {
+    let service = pulse_core::StubService::new(pulse_core::Scenario::Typical, std::time::Duration::ZERO);
+    let mut report = service.report(SystemTime::now());
+    report.providers.retain(|p| matches!(p.id, ProviderId::Claude | ProviderId::Antigravity));
+    report
+}
+
+fn example(ui: &mut Ui, text: &str, height: f32) {
+    Frame::new().fill(ui.visuals().text_edit_bg_color()).inner_margin(10).corner_radius(8).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        egui::ScrollArea::both().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+            let text = RichText::new(text).monospace().size(12.0);
+            ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend).selectable(true));
+        });
+    });
 }
 
 fn rings(ui: &mut Ui, dock: &mut Dock) {

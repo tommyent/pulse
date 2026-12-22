@@ -2,6 +2,7 @@
 
 #[cfg(any(windows, test))]
 mod accessibility;
+mod agents;
 mod alert;
 mod atlas;
 mod breaks;
