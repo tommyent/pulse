@@ -47,7 +47,6 @@ pub struct Pet {
     places: Places,
     find: Box<dyn Fn() -> Option<Codex> + Send>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    began: Instant,
     say: Sender<From>,
     heard: Receiver<From>,
     /// One per started server and helper: what an older one still says is ignored.
@@ -72,12 +71,13 @@ impl Pet {
         let saved = places.saved.as_ref().and_then(|path| crate::storage::read_retrying(path).ok());
         let saved = saved.and_then(|bytes| Json::parse_bytes(&bytes).ok()).map(|j| Saved::from_json(&j));
         let (say, heard) = channel();
+        let mut session = Session::new(saved.unwrap_or_default(), places.folder.clone(), version, microphone_allowed);
+        session.began = Some(Instant::now());
         Pet {
-            session: Session::new(saved.unwrap_or_default(), places.folder.clone(), version, microphone_allowed),
+            session,
             places,
             find: Box::new(find),
             wake: Arc::new(wake),
-            began: Instant::now(),
             say,
             heard,
             run: 0,
@@ -92,7 +92,7 @@ impl Pet {
 
     /// The time the session's clock and the voice shortcut run on.
     pub fn now(&self) -> Duration {
-        self.began.elapsed()
+        self.session.elapsed()
     }
 
     /// Whether a call can be made with the Codex that is installed, else why not.
@@ -418,6 +418,19 @@ while :; do take; say '{"type":"audioState","state":{"microphonePeak":0,"speaker
             assert!(Instant::now() < end, "its input closed, it leaves by itself");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn a_message_after_a_quiet_minute_gets_a_fresh_timeout() {
+        let mut b = Bench::new("pet-timeout");
+        b.pet.session.send("first");
+        b.until("first answer", |s| s.messages().iter().any(|m| m.text == "Hello é.") && !s.thinking());
+        b.pet.session.began = Some(Instant::now() - Duration::from_secs(60));
+        b.pet.session.send("second");
+        b.pet.pump();
+        assert_eq!(b.pet.session.status(), None);
+        b.until("second answer", |s| s.messages().iter().filter(|m| m.text == "Hello é.").count() == 2);
+        assert_eq!(b.pet.session.status(), None);
     }
 
     #[test]

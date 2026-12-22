@@ -10,7 +10,7 @@ use crate::json::{Json, obj};
 use crate::time::try_from_unix;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(test)]
 mod tests;
@@ -358,6 +358,8 @@ struct HeldItem {
 }
 
 pub struct Session {
+    /// The host can sleep between ticks. Stand-in sessions advance only by explicit ticks.
+    pub(super) began: Option<Instant>,
     now: Duration,
     out: Vec<Do>,
     timers: Vec<(Duration, Timer)>,
@@ -532,6 +534,7 @@ impl Session {
         microphone_allowed: impl Fn() -> bool + Send + 'static,
     ) -> Session {
         Session {
+            began: None,
             now: Duration::ZERO,
             out: Vec::new(),
             timers: Vec::new(),
@@ -814,9 +817,13 @@ impl Session {
         }
     }
 
+    pub(super) fn elapsed(&self) -> Duration {
+        self.began.map_or(self.now, |start| start.elapsed().max(self.now))
+    }
+
     fn after(&mut self, wait: Duration, timer: Timer) {
         self.timers.retain(|t| t.1 != timer);
-        self.timers.push((self.now + wait, timer));
+        self.timers.push((self.elapsed() + wait, timer));
     }
 
     // The server's life.
@@ -855,11 +862,12 @@ impl Session {
         if !self.hidden && self.card_open {
             return;
         }
+        let now = self.elapsed();
         if self.hidden {
             self.stop_if_drained();
         } else if !self.drained() || self.unwritten {
             self.idle_since = None;
-        } else if self.now.saturating_sub(*self.idle_since.get_or_insert(self.now)) >= IDLE_STOP {
+        } else if now.saturating_sub(*self.idle_since.get_or_insert(now)) >= IDLE_STOP {
             self.stop_if_drained();
         }
         if self.server != Server::Down {
