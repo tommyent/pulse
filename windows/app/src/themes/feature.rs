@@ -114,7 +114,7 @@ impl Themes {
         let any = !news.is_empty();
         for item in news {
             match item {
-                News::Imported(items) => self.pane.imported(items),
+                News::Imported(items) => self.pane.imported(items, &self.chosen, &self.themes.all),
                 News::Said(line) => self.pane.say(line),
                 News::Removed(id, result) => {
                     let used = SCHEMES.iter().any(|s| self.chosen.look(*s).theme.as_ref() == Some(&id));
@@ -364,6 +364,19 @@ mod tests {
         assert!(says(&tree, "Saved for light mode"));
         window.click("Browse light themes");
         assert!(says(&window.click("Gloss"), "Use Gloss for Light Look"));
+    }
+
+    #[test]
+    fn a_failed_drop_on_appearance_keeps_the_current_theme_selected() {
+        let mut window = Window::new(None, Look::Classic);
+        let wake = Wake::new(&window.ctx);
+        let themes = Themes::new(&wake, None, Look::Classic);
+        let item = words::refuse_dropped("notes.txt").unwrap();
+        themes.tell()(News::Imported(vec![item]));
+        window.plugs = Plugs::new(wake, Prefs::in_memory(), vec![Box::new(themes)]);
+        let tree = window.show();
+        assert!(says(&tree, "notes.txt"));
+        assert!(says(&tree, "Use Gloss for Dark Look"));
     }
 
     #[test]
