@@ -227,6 +227,30 @@ fn hidden_it_has_no_ring_and_no_shortcut() {
 }
 
 #[test]
+fn a_rail_call_without_opening_the_card_still_stops_codex_after_idle() {
+    for hide in [false, true] {
+        let mut rig = Rig::new("rail-call");
+        rig.pet.tick(&mut rig.host);
+        if hide {
+            rig.open();
+            rig.host.rings = false;
+            rig.pet.tick(&mut rig.host);
+            rig.host.rings = true;
+            rig.pet.tick(&mut rig.host);
+        }
+        rig.pet.click(&SlotId::Pet, Click::Caption, &mut rig.host);
+        rig.serve();
+        rig.tell("turn/started", r#"{"threadId":"t1","turn":{"id":"u1"}}"#);
+        rig.tell("turn/completed", r#"{"threadId":"t1","turn":{"id":"u1","status":"completed"}}"#);
+        rig.pet.click(&SlotId::Pet, Click::Caption, &mut rig.host);
+        rig.serve();
+        rig.session().tick(Duration::from_secs(10));
+        rig.session().tick(Duration::from_secs(310));
+        assert!(rig.session().drain().contains(&Do::StopServer), "hidden and shown again: {hide}");
+    }
+}
+
+#[test]
 fn the_shortcut_starts_a_call_that_breaks_hear_of() {
     let mut rig = Rig::new("shortcut");
     rig.pet.tick(&mut rig.host);
@@ -280,6 +304,23 @@ fn a_request_opens_its_window_and_gets_the_answer_given_there() {
     rig.session().interrupt();
     rig.pet.ask();
     assert!(rig.pet.ask.lock().unwrap().is_none(), "Stop closes the window");
+}
+
+#[test]
+fn a_new_remembered_approval_replaces_the_old_reset_notice() {
+    let mut rig = Rig::new("remember");
+    rig.session().send("hi");
+    rig.serve();
+    rig.pet.reset.done = Some(cleared(2));
+    rig.session().line(
+        r#"{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"t1","command":"dir","cwd":"C:\\work"}}"#,
+    );
+    let serial = rig.session().prompt().unwrap().serial;
+    rig.session().decide(serial, pulse_core::pet::approvals::Decision::Always);
+    let mut out = rig.ctx.run_ui(RawInput::default(), |ui| rig.pet.approvals_row(ui));
+    out.textures_delta.clear();
+    let drawn = crate::palette::tests::painted_shapes(&out);
+    assert!(drawn.iter().any(|s| matches!(s, Shape::Text(t) if t.galley.text().starts_with("1 saved"))));
 }
 
 #[test]

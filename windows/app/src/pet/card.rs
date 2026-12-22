@@ -217,7 +217,7 @@ impl Card {
             }
         });
         if let Some(link) = link {
-            follow(&link, session.folder(), home);
+            follow(session.link_target(&link, home));
         }
         if earlier {
             session.load_earlier();
@@ -481,8 +481,8 @@ fn bubble(ui: &mut Ui, message: &Message, palette: Palette) -> Option<String> {
 }
 
 /// Web and mail links open; a file opens or is shown in Explorer, as `links::opens` decides.
-fn follow(link: &str, folder: Option<&str>, home: &str) {
-    match links::target(link, folder.unwrap_or_default(), home) {
+fn follow(target: Option<Link>) {
+    match target {
         Some(Link::Web(link)) => system::open_link(&link),
         Some(Link::File(file)) => match links::opens(Path::new(&file)) {
             Some((file, true)) => system::open(&file),

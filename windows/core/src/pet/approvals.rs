@@ -122,11 +122,12 @@ impl Approval {
         }
         // Whether every path in what's asked can mean only one place.
         let mut certain = cwd.is_none() || steady_cwd.is_some();
-        let mut settle = |rule: &mut Json, field: &str| match paths::steady_all(rule.get(field), steady_cwd.is_some()) {
-            Some(value) if !value.is_null() => rule.set(field, value),
-            Some(_) => {}
-            None => certain = false,
-        };
+        let mut settle =
+            |rule: &mut Json, field: &str| match paths::steady_all(rule.get(field), steady_cwd.is_some(), field) {
+                Some(value) if !value.is_null() => rule.set(field, value),
+                Some(_) => {}
+                None => certain = false,
+            };
         match method {
             "item/commandExecution/requestApproval" => {
                 if let Json::Array(options) = p.get("availableDecisions")
@@ -775,6 +776,15 @@ mod tests {
         let change =
             |path: &str| format!(r#"{{"changes": [{{"path": "{path}", "kind": {{"type": "update"}}, "diff": "x"}}]}}"#);
         assert!(can("{}", &change(r"C:\\work\\a.txt"), FILES));
+        assert!(!can("{}", &change("a.txt"), FILES), "a bare name also needs its working folder");
+        assert!(can(r#"{"cwd": "C:\\work"}"#, &change("a.txt"), FILES));
+        for name in ["", ".", "a.", "a ", "a.txt:stream", "~"] {
+            assert!(!can(r#"{"cwd": "C:\\work"}"#, &change(name), FILES), "{name}");
+        }
+        let moved = r#"{"changes": [{"path": "C:\\work\\a", "kind": {"type": "update", "move_path": "b"}}]}"#;
+        assert!(!can("{}", moved, FILES));
+        assert!(!can(r#"{"grantRoot": "work"}"#, &change(r"C:\\work\\a.txt"), FILES));
+        assert!(!can(r#"{"permissions": {"fileSystem": {"write": ["work"]}}}"#, "null", ACCESS));
         assert!(!can("{}", &change(r"a\\b.txt"), FILES), "relative to an unknown folder");
         assert!(can(r#"{"cwd": "C:\\work"}"#, &change(r"a\\b.txt"), FILES));
         assert!(!can(r#"{"cwd": "C:\\work"}"#, &change(r"..\\b.txt"), FILES));
