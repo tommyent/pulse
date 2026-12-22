@@ -2802,7 +2802,7 @@ enum CodexSessionChecks {
         do { _ = try await bridge.createOffer(muted: true); assertionFailure("a held voice must not start a call") }
         catch { assert("\(error)".contains("in use in another Codex window"), "a held voice says who has it (got \(error))") }
         try FileManager.default.removeItem(at: held)
-        ready = false; speaking = false
+        ready = false; speaking = false; failure = nil
         let cancelled = Task { try await bridge.createOffer(muted: false) }
         try await Task.sleep(for: .milliseconds(10))
         bridge.close()
@@ -2812,7 +2812,8 @@ enum CodexSessionChecks {
         bridge.accept(answer: "malformed-frame")
         deadline = Date().addingTimeInterval(5)
         while failure == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        assert(failure != nil && !bridge.lastFailureWasEarlyDeath, "oversized helper frames must fail and close the process")
+        assert(failure?.hasPrefix("Invalid native voice frame.") == true && !bridge.lastFailureWasEarlyDeath,
+               "oversized helper frames must fail and close the process (got \(failure ?? "none"))")
         bridge.close()
         failure = nil
         let dying = try await bridge.createOffer(muted: true)
