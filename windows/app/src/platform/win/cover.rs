@@ -1,6 +1,6 @@
 //! The break screen's windows: laid over whole displays, with the keyboard for as long as the break lasts.
 
-use super::{Hwnd, window_named};
+use super::{DwmSetWindowAttribute, Hwnd, window_named};
 use eframe::egui::Rect;
 use std::{cell::Cell, ptr};
 
@@ -22,6 +22,11 @@ unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
 }
 
+const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+const DWMWCP_DONOTROUND: u32 = 1;
+const DWMWA_BORDER_COLOR: u32 = 34;
+const NO_BORDER: u32 = 0xffff_fffe; // DWMWA_COLOR_NONE
+
 thread_local! {
     /// The window that had the keyboard before the break, and how often it was asked for.
     static LENDER: Cell<(Hwnd, u8)> = const { Cell::new((ptr::null_mut(), 0)) };
@@ -34,6 +39,11 @@ pub fn cover(title: &str, display: Rect) {
     let wanted = [display.left(), display.top(), display.right(), display.bottom()].map(|v| v.round() as i32);
     let mut now = [0; 4];
     unsafe {
+        // Windows 11 rounds a window's corners and draws a line around it, which would show the desktop at the edge.
+        for (attribute, value) in [(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND), (DWMWA_BORDER_COLOR, NO_BORDER)]
+        {
+            DwmSetWindowAttribute(hwnd, attribute, (&raw const value).cast(), 4);
+        }
         if GetWindowRect(hwnd, &raw mut now) != 0 && now != wanted {
             let [left, top, right, bottom] = wanted;
             // HWND_TOPMOST, without activating
