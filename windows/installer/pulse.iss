@@ -66,6 +66,9 @@ Filename: "{app}\pulse-app.exe"; Description: "{cm:LaunchProgram,Pulse}"; Flags:
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
 
+var
+  Relaunch: String;
+
 // Closes the Pulse that runs from this folder, so its files can be replaced or removed: asks first, which lets
 // Pulse finish writing a renewed Grok sign-in, and ends it when it is still there after 10 seconds (0.1.1 and
 // older don't close when asked). Pulse marks itself running with a file lock in its data folder, which Setup
@@ -87,7 +90,19 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopPulse;
+  // Pulse's updater passes /RELAUNCH=1.
+  if ExpandConstant('{param:RELAUNCH|0}') = '1' then
+    Relaunch := ExpandConstant('{app}\pulse-app.exe');
   Result := '';
+end;
+
+// Setup closed Pulse to update it: it comes back also when the update failed or was cancelled after that.
+procedure DeinitializeSetup;
+var
+  ResultCode: Integer;
+begin
+  if (Relaunch <> '') and FileExists(Relaunch) then
+    Exec(Relaunch, '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

@@ -114,6 +114,23 @@ impl HttpClient for UreqClient {
     }
 }
 
+impl crate::updates::Fetch for UreqClient {
+    fn fetch(&self, url: &str, limit: u64, timeout: Duration) -> Result<crate::updates::Fetched, String> {
+        use crate::updates::Fetched;
+        let request = self.agent.get(url).config().timeout_global(Some(timeout)).build();
+        let mut response = request.call().map_err(|e| e.to_string())?;
+        let status = response.status();
+        if status.is_redirection() {
+            let to = response.headers().get("location").and_then(|to| to.to_str().ok());
+            return to.map(|to| Fetched::Redirect(to.to_owned())).ok_or_else(|| format!("HTTP {}", status.as_u16()));
+        }
+        if status.as_u16() != 200 {
+            return Err(format!("HTTP {}", status.as_u16()));
+        }
+        response.body_mut().with_config().limit(limit).read_to_vec().map(Fetched::Body).map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod ureq_tests {
     use super::*;
@@ -172,6 +189,25 @@ mod ureq_tests {
         assert!(seen.iter().any(|l| l == "Authorization: Bearer made-up" || l == "authorization: Bearer made-up"));
         assert!(seen.iter().any(|l| l == "POST /token HTTP/1.1") && seen.last().map(String::as_str) == Some("a=1"));
         assert!(!seen.iter().any(|l| l.contains("/steal")));
+    }
+
+    #[test]
+    fn a_download_reports_redirects_statuses_and_a_body_over_its_limit() {
+        use crate::updates::{Fetch, Fetched};
+        let (url, server) = serve(vec![
+            "HTTP/1.1 302 Found\r\nLocation: https://cdn.test/a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope",
+            "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfour",
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nfiver",
+        ]);
+        let client = UreqClient::with_https_only(false);
+        let fetch = || client.fetch(&url, 4, Duration::from_secs(5));
+        assert_eq!(fetch(), Ok(Fetched::Redirect("https://cdn.test/a".into())));
+        assert_eq!(fetch(), Err("HTTP 404".into()));
+        assert_eq!(fetch(), Ok(Fetched::Body(b"four".to_vec())));
+        assert!(fetch().is_err(), "five bytes, limit four");
+        server.join().unwrap();
+        assert!(UreqClient::new().fetch("http://127.0.0.1:9/", 4, Duration::from_secs(5)).is_err(), "HTTPS only");
     }
 
     #[test]

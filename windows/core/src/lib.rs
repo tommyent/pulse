@@ -20,6 +20,7 @@ pub mod snapshot;
 pub mod storage;
 pub mod stub;
 pub mod time;
+pub mod updates;
 pub mod usage_command;
 
 pub use http::{HttpClient, UreqClient};
