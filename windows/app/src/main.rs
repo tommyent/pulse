@@ -593,6 +593,46 @@ fn set_reduced_motion(ctx: &egui::Context, reduced: bool) {
     }
 }
 
+impl Pulse {
+    /// A break's countdown while there is no rail for it to stand beside.
+    fn show_detached_popup(&self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+        let Some(area_px) = displays(frame).first().copied() else { return };
+        #[cfg(windows)]
+        let area_px = dock::work_area(area_px);
+        let scale = ui.ctx().pixels_per_point();
+        let rail = self.rail.lock().unwrap();
+        let mut plugs = self.plugs.lock().unwrap();
+        let Some((i, place, width)) = rail.detached_popup(&plugs, dock::logical_rect(area_px, scale), scale) else {
+            return;
+        };
+        let window = rail.detached_window(width);
+        let id = window.id;
+        let plug::Plugs { features, host, .. } = &mut *plugs;
+        let (builder, opening) =
+            usage::beside_window(ui, &place, &window, &mut |ui| (false, features[i].draw_popup(ui, host).ceil()));
+        #[cfg(windows)]
+        if opening {
+            request_hidden_child_paint(ui.ctx(), id);
+        }
+        let (rail, plugs) = (self.rail.clone(), self.plugs.clone());
+        ui.ctx().show_viewport_deferred(id, builder, move |ui, _| {
+            let rail = rail.lock().unwrap();
+            let plug::Plugs { features, host, .. } = &mut *plugs.lock().unwrap();
+            usage::beside_contents(
+                ui,
+                &place,
+                &rail.detached_window(width),
+                scale,
+                opening,
+                #[cfg(windows)]
+                None,
+                &mut |ui| (false, features[i].draw_popup(ui, host).ceil()),
+            );
+        });
+        repaint_child(ui.ctx(), id, true);
+    }
+}
+
 impl eframe::App for Pulse {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         palette::CLEAR.to_normalized_gamma_f32()
@@ -719,7 +759,9 @@ impl eframe::App for Pulse {
             }
         }
         {
+            let rings = self.rail.lock().unwrap().dock.show;
             let mut plugs = self.plugs.lock().unwrap();
+            plugs.rings_shown(rings);
             let (next, changed) = plugs.tick(std::time::Instant::now());
             if let Some(next) = next {
                 ctx.request_repaint_after(next);
@@ -867,6 +909,9 @@ impl eframe::App for Pulse {
                 }
             });
             repaint_child(&ctx, rail::id(), repaint_children);
+        }
+        if !visible {
+            self.show_detached_popup(ui, frame);
         }
         let focus_settings = std::mem::take(&mut self.focus_settings);
         if let Some(settings) = self.settings.clone() {

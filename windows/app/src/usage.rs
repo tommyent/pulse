@@ -368,8 +368,8 @@ pub struct Beside<'a> {
     /// Without the tail.
     pub width: f32,
     pub margin: i8,
-    /// Has a tail pointing at its ring; without one it's a capsule beside the rail.
-    pub tail: bool,
+    /// A capsule with a small tail at its middle, in place of a card.
+    pub pill: Option<Pill>,
     /// Holds the keyboard.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub types: bool,
@@ -379,7 +379,60 @@ pub struct Beside<'a> {
 
 impl<'a> Beside<'a> {
     pub fn card(marks: &'a ring::Marks, dock: crate::dock::Dock) -> Self {
-        Self { id: card_id(), title: CARD_TITLE, width: 320.0, margin: 16, tail: true, types: false, marks, dock }
+        Self { id: card_id(), title: CARD_TITLE, width: 320.0, margin: 16, pill: None, types: false, marks, dock }
+    }
+
+    /// The tail's room, and around a pill the room its spring overshoots into.
+    fn tail_margin(&self, edge: Edge) -> egui::Margin {
+        let tail = crate::classic::tail_margin(edge);
+        if self.pill.is_none() {
+            return tail;
+        }
+        let side = |tail| if tail > 0 { Pill::TAIL as i8 } else { 4 };
+        egui::Margin { left: side(tail.left), right: side(tail.right), top: side(tail.top), bottom: side(tail.bottom) }
+    }
+
+    fn frame(&self, ui: &egui::Ui, edge: Edge) -> egui::Frame {
+        egui::Frame::central_panel(ui.style())
+            .corner_radius(18)
+            .inner_margin(egui::Margin::same(self.margin) + self.tail_margin(edge))
+            .fill(CLEAR)
+    }
+}
+
+/// How far a pill has grown out of the rail: its scale, from its tail, and its opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pill {
+    pub scale: f32,
+    pub opacity: f32,
+}
+
+impl Pill {
+    const TAIL: f32 = 7.0;
+    pub const FULL: Self = Self { scale: 1.0, opacity: 1.0 };
+
+    fn surface(ui: &mut egui::Ui, body: Rect, edge: Edge, palette: Palette, gloss: &egui::TextureHandle) {
+        let radius = body.size().min_elem() / 2.0;
+        if palette.gloss {
+            let mut capsule = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            crate::classic::panel(&mut capsule, radius, gloss, true, None);
+        } else {
+            let stroke = egui::Stroke::new(1.0, palette.border);
+            ui.painter().rect(body, radius, palette.surface, stroke, egui::StrokeKind::Inside);
+        }
+        let (middle, out) = match edge {
+            Edge::Right => (body.right_center(), vec2(1.0, 0.0)),
+            Edge::Left => (body.left_center(), vec2(-1.0, 0.0)),
+            Edge::Top => (body.center_top(), vec2(0.0, -1.0)),
+            Edge::Bottom => (body.center_bottom(), vec2(0.0, 1.0)),
+        };
+        let tip = middle + out * Self::TAIL;
+        let base = [-8.0, 8.0].map(|side| middle - out * 4.0 + out.rot90() * side);
+        ui.painter().add(egui::Shape::convex_polygon(vec![base[0], tip, base[1]], palette.surface, egui::Stroke::NONE));
+        // The outline follows the tail from where it leaves the capsule.
+        for start in base {
+            ui.painter().line_segment([start.lerp(tip, 0.32), tip], egui::Stroke::new(1.0, palette.border));
+        }
     }
 }
 
@@ -392,18 +445,36 @@ pub fn beside(
     #[cfg(windows)] mut dismiss: Option<&mut CardDismiss>,
     contents: &mut dyn FnMut(&mut egui::Ui) -> (bool, f32),
 ) -> bool {
-    let Beside { id, title, marks, dock, .. } = window;
+    let rail_scale = ui.ctx().pixels_per_point();
+    let (builder, opening) = beside_window(ui, &placement, &window, contents);
+    ui.ctx().show_viewport_immediate(window.id, builder, |ui, _| {
+        beside_contents(
+            ui,
+            &placement,
+            &window,
+            rail_scale,
+            opening,
+            #[cfg(windows)]
+            dismiss.as_deref_mut(),
+            contents,
+        )
+    })
+}
+
+/// The window for `beside_contents`, measured and placed when it isn't open yet, and whether it wasn't.
+pub fn beside_window(
+    ui: &mut egui::Ui,
+    placement: &CardPlacement,
+    window: &Beside<'_>,
+    contents: &mut dyn FnMut(&mut egui::Ui) -> (bool, f32),
+) -> (egui::ViewportBuilder, bool) {
     let rail_scale = ui.ctx().pixels_per_point();
     let available = placement.area_px.size() / rail_scale;
-    let palette = Palette::of(dock.look, ui.visuals().dark_mode);
-    let tail = crate::classic::tail_margin(placement.edge);
+    let tail = window.tail_margin(placement.edge);
     let width = available.x.min(window.width + tail.sum().x);
-    let frame = egui::Frame::central_panel(ui.style())
-        .corner_radius(18)
-        .inner_margin(egui::Margin::same(window.margin) + tail)
-        .fill(CLEAR);
-    let opening = ui.input(|i| !i.raw.viewports.contains_key(&id));
-    let mut builder = crate::overlay(title);
+    let frame = window.frame(ui, placement.edge);
+    let opening = ui.input(|i| !i.raw.viewports.contains_key(&window.id));
+    let mut builder = crate::overlay(window.title);
     if opening {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, available.y)) - frame.total_margin();
         let mut measure = ui.new_child(
@@ -423,73 +494,91 @@ pub fn beside(
             builder = builder.with_visible(false);
         }
     }
-    if dock.topmost {
+    if window.dock.topmost {
         builder = builder.with_always_on_top();
     }
-    ui.ctx().show_viewport_immediate(id, builder, |ui, _| {
-        #[cfg(windows)]
+    (builder, opening)
+}
+
+/// What `beside` paints in its window. Returns whether to close it.
+pub fn beside_contents(
+    ui: &mut egui::Ui,
+    placement: &CardPlacement,
+    window: &Beside<'_>,
+    rail_scale: f32,
+    #[cfg_attr(not(windows), allow(unused_variables))] opening: bool,
+    #[cfg(windows)] mut dismiss: Option<&mut CardDismiss>,
+    contents: &mut dyn FnMut(&mut egui::Ui) -> (bool, f32),
+) -> bool {
+    let Beside { marks, dock, .. } = window;
+    let available = placement.area_px.size() / rail_scale;
+    let palette = Palette::of(dock.look, ui.visuals().dark_mode);
+    let tail = window.tail_margin(placement.edge);
+    let width = available.x.min(window.width + tail.sum().x);
+    let frame = window.frame(ui, placement.edge);
+    #[cfg(windows)]
+    if window.types {
+        crate::platform::take_keyboard(window.title);
+    } else {
+        crate::platform::nonactivating(window.title);
+    }
+    let card_scale = ui.ctx().pixels_per_point();
+    let mut close = ui.ctx().input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
+    #[cfg(windows)]
+    if let Some(dismiss) = &mut dismiss
+        && let Some(cursor) = crate::platform::cursor()
+        && let Some(frame) = ui.ctx().input(|i| i.viewport().inner_rect)
+    {
+        let outside = placement.pointer_outside(cursor, frame, card_scale, rail_scale);
+        let (escape, mouse) = crate::platform::card_buttons_down();
+        let now = ui.ctx().input(|i| i.time);
         if window.types {
-            crate::platform::take_keyboard(title);
-        } else {
-            crate::platform::nonactivating(title);
+            dismiss.outside_since = None; // only a click elsewhere closes it, not the pointer leaving
         }
-        let card_scale = ui.ctx().pixels_per_point();
-        let mut close = ui.ctx().input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
-        #[cfg(windows)]
-        if let Some(dismiss) = &mut dismiss
-            && let Some(cursor) = crate::platform::cursor()
-            && let Some(frame) = ui.ctx().input(|i| i.viewport().inner_rect)
-        {
-            let outside = placement.pointer_outside(cursor, frame, card_scale, rail_scale);
-            let (escape, mouse) = crate::platform::card_buttons_down();
-            let now = ui.ctx().input(|i| i.time);
-            if window.types {
-                dismiss.outside_since = None; // only a click elsewhere closes it, not the pointer leaving
-            }
-            close |= dismiss.update(outside, escape, mouse, now);
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        close |= dismiss.update(outside, escape, mouse, now);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    }
+    let size = ui.max_rect().size();
+    let origin = ui
+        .input(|i| i.viewport().inner_rect.map(|r| r.min))
+        .unwrap_or_else(|| placement.origin(size, rail_scale, card_scale));
+    let anchor = ui.max_rect().min + (placement.anchor_px / card_scale - origin);
+    if let Some(pill) = window.pill {
+        let body = ui.max_rect() - tail;
+        let tip = match placement.edge {
+            Edge::Left => ui.max_rect().left_center(),
+            Edge::Right => ui.max_rect().right_center(),
+            Edge::Top => ui.max_rect().center_top(),
+            Edge::Bottom => ui.max_rect().center_bottom(),
+        };
+        let grown = egui::emath::TSTransform::new(tip.to_vec2() * (1.0 - pill.scale), pill.scale);
+        ui.ctx().set_transform_layer(ui.layer_id(), grown);
+        ui.set_opacity(pill.opacity);
+        Pill::surface(ui, body, placement.edge, palette, &marks.gloss);
+    } else if palette.gloss {
+        crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor)));
+    } else {
+        flat_card_surface(ui, palette, placement.edge, anchor);
+    }
+    egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+        let (dismissed, height) = contents(ui);
+        close |= dismissed;
+        let height = (height + f32::from(tail.bottom)).min(available.y);
+        let desired = vec2(width, height);
+        let origin = placement.origin(desired, rail_scale, card_scale);
+        let frame = ui.ctx().input(|i| i.viewport().inner_rect);
+        if frame.is_some_and(|f| (f.size() - desired).abs().max_elem() > 1.0) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
         }
-        let size = ui.max_rect().size();
-        let origin = ui
-            .input(|i| i.viewport().inner_rect.map(|r| r.min))
-            .unwrap_or_else(|| placement.origin(size, rail_scale, card_scale));
-        let anchor = ui.max_rect().min + (placement.anchor_px / card_scale - origin);
-        match (window.tail, palette.gloss) {
-            (true, true) => crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor))),
-            (true, false) => flat_card_surface(ui, palette, placement.edge, anchor),
-            (false, gloss) => {
-                // The tail's room stays empty, so it keeps a card's distance from the rail.
-                let body = ui.max_rect() - tail;
-                let radius = body.size().min_elem() / 2.0;
-                if gloss {
-                    let mut capsule = ui.new_child(egui::UiBuilder::new().max_rect(body));
-                    crate::classic::panel(&mut capsule, radius, &marks.gloss, true, None);
-                } else {
-                    let stroke = egui::Stroke::new(1.0, palette.border);
-                    ui.painter().rect(body, radius, palette.surface, stroke, egui::StrokeKind::Inside);
-                }
-            }
+        if frame.is_none_or(|f| f.min.distance(origin) > 1.0) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
         }
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            let (dismissed, height) = contents(ui);
-            close |= dismissed;
-            let height = (height + f32::from(tail.bottom)).min(available.y);
-            let desired = vec2(width, height);
-            let origin = placement.origin(desired, rail_scale, card_scale);
-            let frame = ui.ctx().input(|i| i.viewport().inner_rect);
-            if frame.is_some_and(|f| (f.size() - desired).abs().max_elem() > 1.0) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
-            }
-            if frame.is_none_or(|f| f.min.distance(origin) > 1.0) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
-            }
-        });
-        #[cfg(windows)]
-        if opening {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
-        }
-        close
-    })
+    });
+    #[cfg(windows)]
+    if opening {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    }
+    close
 }
 
 fn card_contents(

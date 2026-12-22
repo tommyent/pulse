@@ -1,8 +1,8 @@
 use crate::dock::{self, Dock, monitor_at};
 use crate::palette::Palette;
-use crate::plug::{Caption, CardAsk, Click, Feature, Ink, Plugs, Slot, SlotId, Spot, Tick};
+use crate::plug::{Caption, CardAsk, Click, Feature, Ink, Plugs, Popup, Slot, SlotId, Spot, Tick};
 use crate::ring::{Marks, Reading};
-use crate::usage::{Beside, CardPlacement};
+use crate::usage::{Beside, CardPlacement, Pill};
 use eframe::egui::{
     self, Align2, FontId, Pos2, Rect, Role, Sense, Stroke, Ui, Vec2, ViewportCommand, ViewportId, pos2, vec2,
 };
@@ -178,6 +178,77 @@ impl SelectedCard {
     }
 }
 
+/// A break's countdown: it grows out of the rail, and shrinks back into it once its feature has no pop-up any more.
+struct Countdown {
+    feature: usize,
+    width: f32,
+    shown: bool,
+    /// How far it had grown when `shown` last changed, and when that was.
+    from: f32,
+    since: f64,
+}
+
+impl Countdown {
+    /// SwiftUI's spring of 0.45 s with a bounce of 0.3, from 0 to 1. At 0.8 s it's within a thousandth.
+    fn spring(t: f64) -> f32 {
+        let omega = std::f64::consts::TAU / 0.45;
+        let (damping, turn) = (0.7 * omega, omega * (1.0_f64 - 0.49).sqrt());
+        (1.0 - (-damping * t).exp() * ((turn * t).cos() + damping / turn * (turn * t).sin())) as f32
+    }
+
+    fn grown(&self, now: f64) -> f32 {
+        let to = f32::from(u8::from(self.shown));
+        let t = now - self.since;
+        if t >= 0.8 { to } else { self.from + (to - self.from) * Self::spring(t) }
+    }
+
+    /// Follows the pop-up there is now, and returns how to draw it, or `None` when there's nothing left to draw.
+    fn follow(this: &mut Option<Self>, popup: Option<(usize, f32)>, now: f64, animate: bool) -> Option<Pill> {
+        if let Some((feature, width)) = popup {
+            let start = |from| Self { feature, width, shown: true, from, since: now };
+            match this {
+                Some(c) if c.shown => (c.feature, c.width) = (feature, width),
+                Some(c) => *c = start(c.grown(now)),
+                None => *this = Some(start(0.0)),
+            }
+        } else if let Some(c) = this
+            && c.shown
+        {
+            (c.from, c.since, c.shown) = (c.grown(now), now, false);
+        }
+        let c = this.as_mut()?;
+        if !animate {
+            c.since = f64::NEG_INFINITY;
+        }
+        if !c.shown && now - c.since >= 0.8 {
+            *this = None;
+            return None;
+        }
+        let grown = c.grown(now);
+        Some(Pill { scale: 0.5 + 0.5 * grown, opacity: if c.shown { 1.0 } else { grown.clamp(0.0, 1.0) } })
+    }
+
+    fn moving(&self, now: f64) -> bool {
+        now - self.since < 0.8
+    }
+}
+
+/// The pop-up beside the rail's middle, and its feature's place on the list.
+fn rail_popup(features: &[Box<dyn Feature>]) -> Option<(usize, Popup)> {
+    features.iter().enumerate().find_map(|(i, f)| Some((i, f.popup().filter(|p| p.at == Spot::Rail)?)))
+}
+
+fn countdown_window(marks: &Marks, dock: Dock, width: f32, pill: Pill) -> Beside<'_> {
+    Beside {
+        id: ViewportId::from_hash_of("rail pop-up"),
+        title: "Pulse countdown",
+        width,
+        margin: 0,
+        pill: Some(pill),
+        ..Beside::card(marks, dock)
+    }
+}
+
 /// Everything on the rail, in its order: the features' rings around the usage rings.
 fn slots<'a>(report: &'a UsageReport, features: &'a [Box<dyn Feature>], ink: &Ink) -> Vec<Slot<'a>> {
     let rings = report.providers.iter().flat_map(|provider| {
@@ -267,6 +338,7 @@ pub struct Rail {
     selected: Option<SelectedCard>,
     /// The open card holds the keyboard.
     typing: bool,
+    countdown: Option<Countdown>,
     hover_px: Option<Pos2>,
     hover_since: Option<f64>,
 }
@@ -295,6 +367,7 @@ impl Rail {
             revealed: false,
             selected: None,
             typing: false,
+            countdown: None,
             hover_px: None,
             hover_since: None,
         }
@@ -339,6 +412,28 @@ impl Rail {
         self.glide = None;
         self.last_frame = None;
         self.window_frame = None;
+        self.countdown = None;
+    }
+
+    /// The window for a pop-up beside the rail's middle while the rings are hidden: at the middle of the display's
+    /// right edge, there and gone at once. It has the pop-up's place on the features' list.
+    pub fn detached_popup(&self, plugs: &Plugs, area: Rect, scale: f32) -> Option<(usize, CardPlacement, f32)> {
+        let (i, popup) = rail_popup(&plugs.features)?;
+        let area_px = area * scale;
+        // The tail ends 16 points from the edge of the display, as on the Mac, 4 of them the gap to a rail.
+        let edge_px = Rect::from_center_size(area_px.right_center() - vec2(12.0 * scale, 0.0), Vec2::ZERO);
+        let place = CardPlacement {
+            area_px,
+            rail_px: edge_px,
+            anchor_px: edge_px.center(),
+            edge: dock::Edge::Right,
+            clear_of_px: None,
+        };
+        Some((i, place, popup.width))
+    }
+
+    pub fn detached_window(&self, width: f32) -> Beside<'_> {
+        countdown_window(&self.marks, Dock { topmost: true, ..self.dock }, width, Pill::FULL)
     }
 
     pub fn preview_expanded(&self) -> Option<bool> {
@@ -780,24 +875,13 @@ impl Rail {
         };
         let card = self.selected.as_ref().and_then(|s| Some((s.slot.clone(), anchor_of(&s.slot)?)));
         let mut beside_rail = None;
+        let Plugs { features, host, .. } = &mut *plugs;
+        // Mid-air, on a tucked or peeking rail and with Reduce Motion it comes and goes at once.
+        let animate = duration > 0.0 && !moving && !self.dock.tucked;
+        let popup = rail_popup(features).map(|(i, popup)| (i, popup.width));
+        let pill = Countdown::follow(&mut self.countdown, popup, time, animate);
         if !moving {
-            let Plugs { features, host, .. } = &mut *plugs;
-            for feature in features {
-                let Some(popup) = feature.popup() else { continue };
-                let (id, anchor, tail) = match &popup.at {
-                    Spot::Slot(_) if card.is_some() => continue,
-                    Spot::Slot(slot) => (ViewportId::from_hash_of(("pop-up", slot)), anchor_of(slot), true),
-                    Spot::Rail => (ViewportId::from_hash_of("rail pop-up"), Some(desired.center()), false),
-                };
-                let Some(anchor) = anchor else { continue };
-                let window = Beside {
-                    id,
-                    title: if tail { "Pulse pop-up" } else { "Pulse countdown" },
-                    width: popup.width,
-                    margin: 0,
-                    tail,
-                    ..Beside::card(&self.marks, self.dock)
-                };
+            let mut show = |feature: &mut dyn Feature, window: Beside, anchor| {
                 crate::usage::beside(
                     ui,
                     placement(anchor, None),
@@ -806,8 +890,28 @@ impl Rail {
                     None,
                     &mut |ui| (false, feature.draw_popup(ui, host).ceil()),
                 );
-                if !tail {
-                    beside_rail = ctx.input(|i| Some(i.raw.viewports.get(&id)?.inner_rect? * scale));
+            };
+            if let Some((countdown, pill)) = self.countdown.as_ref().zip(pill) {
+                let window = countdown_window(&self.marks, self.dock, countdown.width, pill);
+                let id = window.id;
+                show(features[countdown.feature].as_mut(), window, desired.center());
+                beside_rail = ctx.input(|i| Some(i.raw.viewports.get(&id)?.inner_rect? * scale));
+                if countdown.moving(time) {
+                    ctx.request_repaint();
+                }
+            }
+            for feature in features.iter_mut().filter(|_| card.is_none()) {
+                if let Some(Popup { at: Spot::Slot(slot), width }) = feature.popup()
+                    && let Some(anchor) = anchor_of(&slot)
+                {
+                    let window = Beside {
+                        id: ViewportId::from_hash_of(("pop-up", &slot)),
+                        title: "Pulse pop-up",
+                        width,
+                        margin: 0,
+                        ..Beside::card(&self.marks, self.dock)
+                    };
+                    show(feature.as_mut(), window, anchor);
                 }
             }
         }
@@ -1256,6 +1360,53 @@ mod tests {
             assert!(widths[0] < widths[6] && widths[6] < widths[19]);
             assert!(widths[39] < widths[26] && widths[26] < widths[19]);
         }
+    }
+
+    #[test]
+    fn the_countdown_springs_out_of_the_rail_and_fades_back_into_it() {
+        let mut state = None;
+        let mut at = |popup: Option<(usize, f32)>, now| Countdown::follow(&mut state, popup, now, true);
+        let there = Some((0, 160.0));
+        assert_eq!(at(None, 0.0), None);
+        assert_eq!(at(there, 1.0), Some(Pill { scale: 0.5, opacity: 1.0 }));
+        // The spring is at its furthest half a turn in, 4.6% past its end: exp(-pi * 0.7 / sqrt(1 - 0.7²)).
+        let peak = 1.0 + 0.45 / 2.0 / (1.0_f64 - 0.49).sqrt();
+        assert!((at(there, peak).unwrap().scale - 1.023).abs() < 0.0005);
+        assert_eq!(at(there, 1.8), Some(Pill::FULL));
+        assert_eq!(at(None, 30.0), Some(Pill::FULL));
+        let leaving = at(None, 30.1).unwrap();
+        assert!((0.5..1.0).contains(&leaving.scale) && (leaving.scale - 0.5 - leaving.opacity / 2.0).abs() < 1e-6);
+        let back = at(there, 30.1).unwrap();
+        assert!((back.scale - leaving.scale).abs() < 1e-6, "one that returns grows from where it was");
+        at(None, 40.0);
+        assert_eq!(at(None, 40.9), None);
+
+        assert_eq!(Countdown::follow(&mut state, there, 50.0, false), Some(Pill::FULL), "at once");
+        assert_eq!(Countdown::follow(&mut state, None, 51.0, false), None);
+    }
+
+    #[test]
+    fn the_countdown_stands_at_the_right_edge_while_the_rings_are_hidden() {
+        use crate::plug::tests::Sample;
+        let ctx = egui::Context::default();
+        let rail = Rail::new(&ctx, None, Dock { edge: dock::Edge::Left, ..Dock::default() });
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0));
+        let quiet = crate::plug::tests::plugs(&ctx, vec![Box::new(Sample::new(SlotId::Cup))]);
+        assert!(rail.detached_popup(&quiet, area, 1.0).is_none());
+        let countdown = Sample { popup: Some(Spot::Rail), ..Sample::new(SlotId::Cup) };
+        let mut plugs = crate::plug::tests::plugs(&ctx, vec![Box::new(countdown)]);
+        let (i, place, width) = rail.detached_popup(&plugs, area, 1.0).unwrap();
+        let mut window = None;
+        ctx.run_ui(Default::default(), |ui| {
+            let mut draw = |ui: &mut Ui| (false, plugs.features[i].draw_popup(ui, &mut plugs.host));
+            window = Some(crate::usage::beside_window(ui, &place, &rail.detached_window(width), &mut draw).0);
+        })
+        .textures_delta
+        .clear();
+        let window = window.unwrap();
+        let frame = Rect::from_min_size(window.position.unwrap(), window.inner_size.unwrap());
+        assert_eq!(frame.right(), 1200.0 - 16.0);
+        assert!((frame.center().y - 450.0).abs() < 0.01);
     }
 
     #[test]

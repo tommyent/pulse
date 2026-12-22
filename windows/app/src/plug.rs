@@ -97,7 +97,8 @@ pub trait Feature: Send {
         None
     }
 
-    /// Draws the pop-up, its margins included, and returns where its contents end.
+    /// Draws the pop-up, its margins included, and returns where its contents end. One at `Spot::Rail` shrinks back
+    /// into the rail when it goes, so for 0.8 s after `popup` says `None` this still draws what it last had.
     fn draw_popup(&mut self, _ui: &mut Ui, _host: &mut Host) -> f32 {
         0.0
     }
@@ -249,7 +250,8 @@ pub struct Popup {
 pub enum Spot {
     /// Its tail points at this ring. It hides while a card is open.
     Slot(SlotId),
-    /// Beside the middle of the rail, without a tail, and there beside an open card too.
+    /// A capsule beside the middle of the rail, there beside an open card too, and with the rings hidden at the right
+    /// edge of the main display. One at a time.
     Rail,
 }
 
@@ -320,6 +322,8 @@ pub struct Host {
     pub shortcuts: Shortcuts,
     /// The colours of the look in use, for cards, pop-ups, panes and alerts.
     pub palette: Palette,
+    /// "Show usage rings on desktop" is on. Every tick runs when it changes.
+    pub rings: bool,
     wake: Wake,
     pub(crate) card: Option<CardAsk>,
     pub(crate) pane: Option<Pane>,
@@ -372,6 +376,7 @@ impl Plugs {
                 sounds: Sounds::default(),
                 shortcuts: Shortcuts::default(),
                 palette: Palette::of(Default::default(), true),
+                rings: true,
                 wake,
                 card: None,
                 pane: None,
@@ -386,6 +391,12 @@ impl Plugs {
     pub fn owner(&mut self, slot: &SlotId, ink: &Ink) -> Option<(&mut dyn Feature, &mut Host)> {
         let feature = self.features.iter_mut().find(|f| f.slots(ink).iter().any(|s| s.id == *slot))?;
         Some((feature.as_mut(), &mut self.host))
+    }
+
+    pub fn rings_shown(&mut self, shown: bool) {
+        if std::mem::replace(&mut self.host.rings, shown) != shown {
+            self.host.wake.now();
+        }
     }
 
     /// Gives every feature its time once one is due or asked for it: a redraw alone doesn't, so a tick that changes
@@ -589,11 +600,18 @@ pub(crate) mod tests {
         plugs.dismiss_alerts();
         assert_eq!(plugs.tick(start + seconds(21)), (Some(seconds(60)), false));
 
+        plugs.rings_shown(true);
+        assert_eq!(plugs.tick(start + seconds(21)).0, Some(seconds(60)));
+        assert_eq!(log.lock().unwrap().len(), 3);
+        plugs.rings_shown(false);
+        plugs.tick(start + seconds(21));
+        assert_eq!(log.lock().unwrap().len(), 4, "hiding the rings brings on a tick");
+
         plugs.sync_shortcuts(|_, _| true);
         plugs.shortcut(0, true);
         plugs.shortcut(0, false);
         plugs.shortcut(9, true);
-        assert_eq!(log.lock().unwrap()[3..], ["sample true", "sample false"]);
+        assert_eq!(log.lock().unwrap()[4..], ["sample true", "sample false"]);
     }
 
     #[test]
