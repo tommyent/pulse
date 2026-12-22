@@ -260,7 +260,8 @@ pub(crate) mod tests {
                     if palette.gloss {
                         crate::classic::panel(ui, 0.0, &marks.gloss, false, None);
                     }
-                    crate::more_menu(ui, &mut dock, &dispatch, true);
+                    let plugs = &mut crate::plug::tests::plugs(&ctx, Vec::new());
+                    crate::more_menu(ui, &mut dock, plugs, &dispatch, true);
                 })
             };
             render(0.0).textures_delta.clear();

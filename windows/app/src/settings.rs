@@ -17,6 +17,7 @@ const MINIMUM: egui::Vec2 = vec2(SIZE.x, 376.0);
 const OWN_PANES: [Pane; 4] = [Pane::Appearance, Pane::Accounts, Pane::Rings, Pane::Agents];
 const PEEK: &str = "Peek when the pointer rests on the minimized rings";
 const DOCKING: &str = "Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.";
+const COPY_VERSION: &str = "Copy version for a bug report";
 const SWITCH_WIDTH: f32 = 76.0;
 const TITLE: &str = "Pulse Settings";
 
@@ -343,7 +344,8 @@ impl Settings {
             ui.label(RichText::new(error).size(12.0).color(ui.visuals().error_fg_color));
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            if let Some(result) = version_row(ui, &mut self.version_copied_until, platform::copy_text) {
+            plugs.updates_button(ui);
+            if let Some(result) = version_row(ui, crate::COMMIT, &mut self.version_copied_until, platform::copy_text) {
                 self.message = result.err().map_or_else(String::new, |e| format!("Copy failed: {e}"));
             }
         });
@@ -650,13 +652,19 @@ fn instructions_box(
 
 fn version_row(
     ui: &mut Ui,
+    commit: Option<&str>,
     copied_until: &mut f64,
     copy: impl FnOnce(&str) -> std::io::Result<()>,
 ) -> Option<std::io::Result<()>> {
-    let version = concat!("Pulse ", env!("CARGO_PKG_VERSION"));
     row(ui, 32.0, |ui| {
+        let version = caption(ui, &crate::version_line(None));
         ui.label(version);
-        copy_button(ui, "Copy version", copied_until, version_icon, || copy(version))
+        if let Some(commit) = commit {
+            ui.label(caption(ui, commit).monospace());
+        }
+        copy_button(ui, COPY_VERSION, copied_until, version_icon, || {
+            copy(&format!("{}, {}", crate::version_line(commit), platform::os_version()))
+        })
     })
 }
 
@@ -681,7 +689,7 @@ fn version_icon(ui: &mut Ui, copied: bool) -> egui::Response {
         ui.painter().rect_stroke(front, 1.5, stroke, egui::StrokeKind::Middle);
     }
     button.on_hover_ui(|ui| {
-        ui.label(if copied { "Copied" } else { "Copy version" });
+        ui.label(if copied { "Copied" } else { COPY_VERSION });
     })
 }
 
@@ -734,7 +742,7 @@ mod tests {
         let mut clipboard = String::new();
         let mut render = |time, events| {
             let mut out = ctx.run_ui(egui::RawInput { time: Some(time), events, ..Default::default() }, |ui| {
-                version_row(ui, &mut until, |text| {
+                version_row(ui, Some("abc1234"), &mut until, |text| {
                     clipboard = text.to_owned();
                     Ok(())
                 });
@@ -744,12 +752,12 @@ mod tests {
         };
         let tree = render(0.0, vec![]);
         let (button, node) =
-            tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Copy version")).unwrap();
+            tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(COPY_VERSION)).unwrap();
         assert_eq!(node.description(), None);
         render(1.0, vec![click(*button)]);
         for (time, copied) in [(1.1, true), (3.1, false)] {
             let tree = render(time, vec![]);
-            assert!(tree.nodes.iter().any(|(id, n)| id == button && n.label() == Some("Copy version")));
+            assert!(tree.nodes.iter().any(|(id, n)| id == button && n.label() == Some(COPY_VERSION)));
             assert_eq!(
                 tree.nodes.iter().any(|(_, n)| n.role() == Role::Status
                     && n.label() == Some("Copied")
@@ -757,7 +765,7 @@ mod tests {
                 copied
             );
         }
-        assert_eq!(clipboard, concat!("Pulse ", env!("CARGO_PKG_VERSION")));
+        assert_eq!(clipboard, concat!("Pulse ", env!("CARGO_PKG_VERSION"), " (abc1234), not on Windows"));
     }
 
     #[test]
@@ -891,7 +899,7 @@ mod tests {
             "App theme",
             "Agent instructions",
             "Copy agent instructions",
-            "Copy version",
+            COPY_VERSION,
         ] {
             assert!(reached.contains(label), "missing {label}: {reached:?}");
         }

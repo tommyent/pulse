@@ -115,6 +115,11 @@ fn clipboard_contains_exactly_the_requested_utf16_text() {
 }
 
 #[cfg(not(windows))]
+pub fn os_version() -> String {
+    "not on Windows".into()
+}
+
+#[cfg(not(windows))]
 pub fn beep() {
     #[cfg(target_os = "macos")]
     {
@@ -392,6 +397,28 @@ mod win {
         unsafe {
             MessageBeep(0x30);
         }
+    }
+
+    /// "Windows 10.0.26100", which is a Windows 11.
+    pub fn os_version() -> String {
+        #[repr(C)]
+        struct Version {
+            size: u32,
+            major: u32,
+            minor: u32,
+            build: u32,
+            platform: u32,
+            service_pack: [u16; 128],
+        }
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn RtlGetVersion(version: *mut Version) -> i32;
+        }
+        let size = size_of::<Version>() as u32;
+        let mut v = Version { size, major: 0, minor: 0, build: 0, platform: 0, service_pack: [0; 128] };
+        // It fills in the struct whose size is in its first field, and always succeeds.
+        unsafe { RtlGetVersion(&mut v) };
+        format!("Windows {}.{}.{}", v.major, v.minor, v.build)
     }
 
     pub fn cursor() -> Option<eframe::egui::Pos2> {

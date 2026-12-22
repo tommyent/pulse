@@ -33,10 +33,7 @@ use palette::Palette;
 use pulse_core::{Event, Scenario, StubService, UsageService};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
-use tray_icon::{
-    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-    menu::{Menu, MenuEvent, MenuItem},
-};
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
 const USAGE_TITLE: &str = "Pulse usage";
@@ -299,16 +296,7 @@ fn run(attempt: u32) -> eframe::Result {
             cc.egui_ctx.add_plugin(accessibility::SecondaryWindows::new(platform::WindowAccessibility));
             let (sender, events) = mpsc::channel();
             let dispatch = Dispatch { sender, ctx: cc.egui_ctx.clone() };
-            let menu = Menu::with_items(&[
-                &MenuItem::with_id("usage", "Show usage", true, None),
-                &MenuItem::with_id("settings", "Settings…", true, None),
-                &MenuItem::with_id("quit", "Quit Pulse", true, None),
-            ])?;
-            let builder = TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
-                .with_menu_on_left_click(false)
-                .with_menu_on_right_click(true)
-                .with_tooltip("Pulse usage");
+            let builder = TrayIconBuilder::new().with_tooltip("Pulse usage");
             #[cfg(windows)]
             let light = platform::taskbar_light();
             #[cfg(windows)]
@@ -326,14 +314,12 @@ fn run(attempt: u32) -> eframe::Result {
             }
             let d = dispatch.clone();
             TrayIconEvent::set_event_handler(Some(move |event| {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    rect,
-                    position,
-                    ..
-                } = event
-                {
+                if let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, rect, position, .. } = event {
+                    match button {
+                        MouseButton::Left => {}
+                        MouseButton::Right => return d.send(Action::Settings(None)),
+                        MouseButton::Middle => return,
+                    }
                     let origin = if rect.size.width == 0 || rect.size.height == 0 { position } else { rect.position };
                     let icon = Rect::from_min_size(
                         pos2(origin.x as f32, origin.y as f32),
@@ -342,13 +328,6 @@ fn run(attempt: u32) -> eframe::Result {
                     d.tray_usage(Some(icon));
                 }
             }));
-            let d = dispatch.clone();
-            MenuEvent::set_event_handler(Some(Arc::new(move |event| match event.id.as_ref() {
-                "usage" => d.tray_usage(None),
-                "settings" => d.send(Action::Settings(None)),
-                "quit" => d.send(Action::Quit),
-                _ => {}
-            })));
             let d = dispatch.clone();
             service.set_listener(Box::new(move |event| d.service_event(event)));
             let dock = if let Some(preview) = preview::Preview::requested() {
@@ -493,6 +472,14 @@ fn command_icon() -> egui::Button<'static> {
     egui::Button::new("").min_size(vec2(32.0, 32.0)).corner_radius(6).frame_when_inactive(false)
 }
 
+/// The commit a test build was made from; a release has none.
+const COMMIT: Option<&str> = option_env!("PULSE_COMMIT");
+
+fn version_line(commit: Option<&str>) -> String {
+    let version = concat!("Pulse ", env!("CARGO_PKG_VERSION"));
+    commit.map_or_else(|| version.to_owned(), |commit| format!("{version} ({commit})"))
+}
+
 fn about_panel(ui: &mut egui::Ui, open: &mut bool, more: &egui::Response, selected: bool) {
     *open |= selected;
     if !*open {
@@ -504,7 +491,7 @@ fn about_panel(ui: &mut egui::Ui, open: &mut bool, more: &egui::Response, select
             ui.set_min_width(ui.available_width());
             semibold(ui, egui::RichText::new("About Pulse"), egui::Sense::hover());
             ui.horizontal(|ui| {
-                ui.label(concat!("Pulse ", env!("CARGO_PKG_VERSION")));
+                ui.label(version_line(COMMIT));
                 let close = ui.button("Close");
                 if selected {
                     close.request_focus();
@@ -546,6 +533,7 @@ fn settings_button(ui: &mut egui::Ui) -> egui::Response {
 fn more_menu(
     ui: &mut egui::Ui,
     dock: &mut dock::Dock,
+    plugs: &mut plug::Plugs,
     dispatch: &Dispatch,
     preview_open: bool,
 ) -> (egui::Response, bool) {
@@ -564,10 +552,13 @@ fn more_menu(
             first.request_focus();
         }
         ui.add_enabled_ui(dock.show, |ui| ui.checkbox(&mut dock.tucked, "Minimize rings to edge"));
+        ui.separator();
         let about = ui.button("About Pulse").clicked();
         if about {
             ui.close();
         }
+        plugs.updates_button(ui);
+        ui.separator();
         if ui.button("Quit Pulse").clicked() {
             dispatch.send(Action::Quit);
         }
@@ -848,10 +839,15 @@ impl eframe::App for Pulse {
                     if settings.clicked() {
                         self.dispatch.send(Action::Settings(None));
                     }
-                    more_menu(ui, &mut rail.dock, &self.dispatch, self.preview_more)
+                    let plugs = &mut self.plugs.lock().unwrap();
+                    more_menu(ui, &mut rail.dock, plugs, &self.dispatch, self.preview_more)
                 })
                 .inner;
             about_panel(ui, &mut self.about, &more, selected_about);
+            for line in self.plugs.lock().unwrap().features.iter().filter_map(|f| f.usage_line()) {
+                ui.label(line);
+                ui.ctx().request_repaint_after(Duration::from_secs(20));
+            }
             if let Some(error) = &rail.save_error {
                 ui.label(error);
             }
@@ -1151,15 +1147,18 @@ mod tests {
     }
 
     #[test]
-    fn open_more_menu_exposes_all_four_commands_outside_the_button_subtree() {
+    fn open_more_menu_exposes_every_command_outside_the_button_subtree() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let (sender, _) = mpsc::channel();
         let dispatch = Dispatch { sender, ctx: ctx.clone() };
         let mut dock = dock::Dock::default();
+        let sample = plug::tests::Sample::new(plug::SlotId::Battery);
+        let log = sample.log.clone();
+        let mut plugs = plug::tests::plugs(&ctx, vec![Box::new(sample)]);
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                more_menu(ui, &mut dock, &dispatch, false);
+                more_menu(ui, &mut dock, &mut plugs, &dispatch, false);
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
@@ -1181,9 +1180,14 @@ mod tests {
             }
             pending.extend_from_slice(node.children());
         }
-        for label in ["Show rings on desktop", "Minimize rings to edge", "About Pulse", "Quit Pulse"] {
+        let all =
+            ["Show rings on desktop", "Minimize rings to edge", "About Pulse", "Check for Updates…", "Quit Pulse"];
+        for label in all {
             assert!(commands.contains(label), "missing {label}: {commands:?}");
         }
+        let updates = open.nodes.iter().find(|(_, n)| n.label() == Some("Check for Updates…")).unwrap().0;
+        render(egui::RawInput { events: vec![click(updates)], ..Default::default() });
+        assert_eq!(*log.lock().unwrap(), ["updates"]);
     }
 
     #[test]
@@ -1196,7 +1200,8 @@ mod tests {
         let mut about = false;
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                let (more, selected) = more_menu(ui, &mut dock, &dispatch, false);
+                let plugs = &mut plug::tests::plugs(&ctx, Vec::new());
+                let (more, selected) = more_menu(ui, &mut dock, plugs, &dispatch, false);
                 about_panel(ui, &mut about, &more, selected);
             });
             out.textures_delta.clear();
@@ -1239,7 +1244,7 @@ mod tests {
         let mut dock = dock::Dock::default();
         let mut render = |input| {
             let mut out = ctx.run_ui(input, |ui| {
-                more_menu(ui, &mut dock, &dispatch, false);
+                more_menu(ui, &mut dock, &mut plug::tests::plugs(&ctx, Vec::new()), &dispatch, false);
             });
             out.textures_delta.clear();
             out.platform_output.accesskit_update.unwrap()
