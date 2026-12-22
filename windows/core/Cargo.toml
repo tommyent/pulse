@@ -11,3 +11,16 @@ license.workspace = true
 # Security.framework on the Mac), so no C build step and no bundled root list; built as an explicit Agent, since ureq's
 # shorthand calls ignore the native-tls feature.
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+
+[target.'cfg(windows)'.dependencies]
+# The battery's structs and calls (core/src/battery/system.rs).
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Power",
+    "Win32_System_SystemServices",
+    "Win32_UI_WindowsAndMessaging",
+] }

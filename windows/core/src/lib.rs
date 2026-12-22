@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod breaks;
+pub mod battery;
 pub mod http;
 pub mod inbox;
 pub mod json;
