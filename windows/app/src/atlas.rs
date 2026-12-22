@@ -219,8 +219,7 @@ mod tests {
             let card = card_output.borrow_mut().take().expect("detached Claude and GPT card");
             let card_texture = uploaded.borrow().clone();
             upload(&mut uploaded.borrow_mut(), &mut pending.0);
-            for (name, ink) in [("Antigravity Usage", palette.primary), ("Claude and GPT · Google", palette.secondary)]
-            {
+            for (name, ink) in [("Antigravity · Claude & GPT", palette.primary), ("Google", palette.secondary)] {
                 check_text(&ctx, &card, &card_texture, name, ink, palette.surface);
                 check_text(&ctx, &card, &uploaded.borrow(), name, ink, palette.surface);
             }

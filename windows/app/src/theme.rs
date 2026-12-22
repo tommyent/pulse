@@ -298,7 +298,12 @@ mod tests {
                 let root =
                     egui::ViewportInfo { minimized: Some(minimized), occluded: Some(occluded), ..Default::default() };
                 let warm = render_rail(input(crate::rail::id(), old, vec2(76.0, 460.0)), root.clone(), settings_open);
-                assert_surface_and_title(&warm, Palette::of(dock.look, old == Theme::Dark), "Antigravity Usage", case);
+                assert_surface_and_title(
+                    &warm,
+                    Palette::of(dock.look, old == Theme::Dark),
+                    "Antigravity · Claude & GPT",
+                    case,
+                );
                 let next = Palette::of(dock.look, new == Theme::Dark);
                 let case = format!("{case}, {old:?} to {new:?}");
                 system_dark.store(new == Theme::Dark, Ordering::Relaxed);
@@ -312,7 +317,7 @@ mod tests {
                     assert_surface_and_title(&settings_out, next, "Appearance", &case);
                 }
                 let out = render_rail(input(crate::rail::id(), new, vec2(76.0, 460.0)), root, settings_open);
-                assert_surface_and_title(&out, next, "Antigravity Usage", &case);
+                assert_surface_and_title(&out, next, "Antigravity · Claude & GPT", &case);
                 let shapes = painted_shapes(&out);
                 assert!(
                     shapes.iter().any(|shape| matches!(shape, Shape::Text(text)

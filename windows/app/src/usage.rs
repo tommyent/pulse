@@ -4,7 +4,7 @@ use crate::{
     ring,
 };
 use eframe::egui::{self, Pos2, Rect, Vec2, pos2, vec2};
-use pulse_core::{Provider, ProviderId, UsageReport, WindowKind};
+use pulse_core::{Provider, ProviderId, UsageReport, Window, WindowKind};
 
 pub fn window_frame(ui: &mut egui::Ui, marks: &ring::Marks, palette: Palette) -> egui::Frame {
     if palette.gloss {
@@ -70,49 +70,66 @@ fn reading_and_reset(ui: &mut egui::Ui, reading: &str, reset: Option<&str>, near
 }
 
 fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool, palette: Palette) {
-    if let Some(message) = &p.health_message {
-        ui.weak(message);
-    }
-    let mut shares = false;
-    let mut first_bar = true;
-    for w in p.windows.iter().filter(|w| pool.is_none_or(|pool| &w.pool == pool)) {
-        if w.kind == WindowKind::Share && !shares {
-            shares = true;
-            crate::semibold(ui, egui::RichText::new("Usage by product"), egui::Sense::hover());
-        }
+    let bar = |ui: &mut egui::Ui, w: &Window, shown: f64, value: &str, fill| {
+        let bar = ui.add(egui::ProgressBar::new((shown / 100.0) as f32).desired_height(6.0).fill(fill));
+        ui.ctx().accesskit_node_builder(bar.id, |n| {
+            n.set_label(format!("{} · {}", p.name, w.label));
+            n.set_value(value);
+            n.set_numeric_value(shown.trunc());
+            n.set_min_numeric_value(0.0);
+            n.set_max_numeric_value(100.0);
+        });
+    };
+    let shown = p.windows.iter().filter(|w| pool.is_none_or(|pool| &w.pool == pool));
+    let (mut products, limits): (Vec<_>, Vec<_>) = shown.partition(|w| w.kind == WindowKind::Share);
+    for (i, w) in limits.iter().enumerate() {
         ui.add_space(4.0);
         ui.label(&w.label);
-        let reading = if w.kind == WindowKind::Share {
-            w.share_label.as_deref().unwrap_or("Unavailable").to_owned()
-        } else if let (Some(shown), Some(whole)) = (w.percent_shown(remaining), w.whole_percent(remaining)) {
+        if let (Some(shown), Some(whole)) = (w.percent_shown(remaining), w.whole_percent(remaining)) {
             // The tray includes windows even when their ring is hidden. Keep their original pool color.
             let index = usize::from(p.windows.first().is_some_and(|first| first.pool != w.pool));
             let accent = palette.accent(p.id, index);
             let fill = if w.near_limit {
                 palette.alert
-            } else if first_bar {
-                accent
-            } else {
+            } else if limits[..i].iter().any(|earlier| earlier.pool == w.pool) {
                 accent.gamma_multiply(0.5)
+            } else {
+                accent
             };
-            first_bar = false;
-            let bar = ui.add(egui::ProgressBar::new((shown / 100.0) as f32).desired_height(6.0).fill(fill));
-            let value = format!("{whole}% {}", if remaining { "left" } else { "used" });
-            ui.ctx().accesskit_node_builder(bar.id, |n| {
-                n.set_label(format!("{} · {}", p.name, w.label));
-                n.set_value(value.clone());
-                n.set_numeric_value(f64::from(whole));
-                n.set_min_numeric_value(0.0);
-                n.set_max_numeric_value(100.0);
-            });
-            value
-        } else {
-            "Unavailable".to_owned()
-        };
-        reading_and_reset(ui, &reading, w.reset_label.as_deref(), w.near_limit);
-        if let Some(forecast) = &w.forecast_label {
-            ui.label(detail_text(ui, forecast));
+            let value = format!("{whole}% {}", if remaining { "Left" } else { "Used" });
+            bar(ui, w, shown, &value, fill);
+            reading_and_reset(ui, &value, w.reset_label.as_deref(), w.near_limit);
+            if let Some(forecast) = &w.forecast_label {
+                ui.label(detail_text(ui, forecast));
+            }
+        } else if let Some(reset) = &w.reset_label {
+            ui.label(detail_text(ui, reset));
         }
+    }
+    if !products.is_empty() {
+        ui.add_space(4.0);
+        crate::semibold(ui, egui::RichText::new("Usage by product"), egui::Sense::hover());
+        let total = limits.iter().find(|w| w.id == "period_all");
+        if total.is_some_and(|w| w.percent_used == Some(0.0)) && products.iter().all(|w| w.percent_used == Some(0.0)) {
+            ui.label(detail_text(ui, "No usage this period"));
+            products.clear();
+        }
+        let used = |w: &Window| w.percent_used.unwrap_or(-1.0);
+        products.sort_by(|a, b| used(b).total_cmp(&used(a)));
+        for w in products {
+            ui.add_space(4.0);
+            ui.label(&w.label);
+            if let (Some(share), Some(label)) = (w.share_percent, &w.share_label) {
+                bar(ui, w, share.clamp(0.0, 100.0), label, palette.accent(p.id, 0).gamma_multiply(0.5));
+                ui.label(detail_text(ui, label));
+            } else {
+                ui.label(detail_text(ui, "Unavailable"));
+            }
+        }
+    }
+    if let Some(message) = &p.health_message {
+        ui.add_space(4.0);
+        ui.label(detail_text(ui, message));
     }
 }
 
@@ -600,10 +617,10 @@ fn card_contents(
             let text_width = (ui.available_width() - 2.0 * (action_size.x + ui.spacing().item_spacing.x)).max(1.0);
             ui.allocate_ui_with_layout(vec2(text_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(text_width);
-                crate::heading(ui, &format!("{} Usage", p.name));
-                let detail = [pool.as_deref(), p.plan.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-                if !detail.is_empty() {
-                    ui.label(detail_text(ui, detail));
+                let title = pool.as_ref().map(|pool| format!("{} · {}", p.name, pool.replace(" and ", " & ")));
+                crate::heading(ui, &title.unwrap_or_else(|| format!("{} Usage", p.name)));
+                if let Some(plan) = &p.plan {
+                    ui.label(detail_text(ui, plan));
                 }
             });
             let button = || egui::Button::new("").min_size(action_size).frame_when_inactive(false);
@@ -691,6 +708,55 @@ mod tests {
     }
 
     #[test]
+    fn products_go_by_their_share_and_a_passed_reset_has_no_bar() {
+        let mut report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
+        let grok = report.providers.iter_mut().find(|p| p.id == ProviderId::Grok).unwrap();
+        let limit = Window { id: "period_all".into(), percent_used: Some(39.0), ..grok.windows[0].clone() };
+        let product = |name: &str, used: f64| Window {
+            id: format!("period_{name}"),
+            label: name.into(),
+            kind: WindowKind::Share,
+            percent_used: Some(used),
+            share_percent: Some(used / 39.0 * 100.0),
+            share_label: Some(format!("{:.0}% of this week’s usage", used / 39.0 * 100.0)),
+            reset_label: None,
+            forecast_label: None,
+            ..limit.clone()
+        };
+        let lines = |provider: &Provider, remaining| {
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                rows(ui, provider, None, remaining, Palette::of(Default::default(), true))
+            });
+            out.textures_delta.clear();
+            let mut lines: Vec<String> = Vec::new();
+            for shape in crate::palette::tests::painted_shapes(&out) {
+                match shape {
+                    egui::Shape::Text(text) => lines.push(text.galley.text().to_owned()),
+                    egui::Shape::Rect(r) if r.rect.height() == 6.0 && r.rect.width() > 100.0 => {
+                        lines.push("bar".into())
+                    }
+                    _ => {}
+                }
+            }
+            lines.dedup(); // a bar is its track and its fill, a heading may be drawn twice
+            lines
+        };
+        grok.windows = vec![limit.clone(), product("Chat", 9.0), product("Build", 30.0)];
+        for remaining in [false, true] {
+            let shown = lines(grok, remaining);
+            let products = shown.iter().position(|l| l == "Usage by product").unwrap();
+            let build = ["Usage by product", "Build", "bar", "77% of this week’s usage", "Chat"];
+            assert_eq!(shown[products..products + 5], build, "a share always reads as used");
+        }
+        grok.windows = vec![Window { percent_used: Some(0.0), ..limit.clone() }, product("Build", 0.0)];
+        assert_eq!(lines(grok, false).last().unwrap(), "No usage this period");
+        let passed = "Reset since the last update";
+        grok.windows = vec![Window { percent_used: None, reset_label: Some(passed.into()), ..limit.clone() }];
+        assert_eq!(lines(grok, false), [limit.label.as_str(), passed]);
+    }
+
+    #[test]
     fn usage_overview_fits_the_minimum_client_width() {
         let report = StubService::new(Scenario::Typical, Duration::ZERO).report(SystemTime::now());
         let frame = Rect::from_min_size(Pos2::ZERO, vec2(crate::USAGE_MINIMUM.x, 2000.0));
@@ -730,7 +796,7 @@ mod tests {
                 let bounds = label.visual_bounding_rect();
                 assert!(bounds.right() <= frame.right() - 13.0, "{}: {bounds:?}", label.galley.text());
             }
-            assert!(text.iter().filter(|label| label.galley.text().contains("% used")).count() >= 4);
+            assert!(text.iter().filter(|label| label.galley.text().contains("% Used")).count() >= 4);
             for provider in &report.providers {
                 let title = format!("{} Usage", provider.name);
                 let plan_name = provider.plan.as_deref().unwrap();
@@ -761,7 +827,7 @@ mod tests {
         window.reset_label = Some(reset.into());
         window.forecast_label = Some(forecast.into());
         for width in [320.0, 100.0] {
-            for (remaining, reading) in [(false, "14% used"), (true, "86% left")] {
+            for (remaining, reading) in [(false, "14% Used"), (true, "86% Left")] {
                 let ctx = egui::Context::default();
                 ctx.enable_accesskit();
                 let frame = Rect::from_min_size(Pos2::ZERO, vec2(width, 300.0));
@@ -950,7 +1016,7 @@ mod tests {
             let named = |s| tree.nodes.iter().find(|(_, n)| n.label() == Some(s)).unwrap();
             let (refresh, r) = named("Refresh");
             let (close, c) = named("Close");
-            let title = named("Antigravity Usage").1.bounds().unwrap();
+            let title = named("Antigravity · Claude & GPT").1.bounds().unwrap();
             let rb = r.bounds().unwrap();
             let cb = c.bounds().unwrap();
             assert_eq!(r.is_disabled(), busy);
@@ -1061,6 +1127,11 @@ mod tests {
                 render(key(egui::Key::Enter, egui::Modifiers::NONE));
                 tree = render(Default::default());
                 assert_eq!(focused(&tree), Some("Close"));
+                let title = match r.pool.as_deref() {
+                    Some("Claude and GPT") => "Antigravity · Claude & GPT".to_owned(),
+                    Some(pool) => format!("{} · {pool}", p.name),
+                    None => title,
+                };
                 assert!(
                     tree.nodes
                         .iter()
