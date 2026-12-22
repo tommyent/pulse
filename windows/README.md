@@ -13,8 +13,9 @@ Windows 10 or later. x64 or ARM64.
     <td width="33%" valign="top"><a href="screenshots/inbox-card.png"><img src="screenshots/inbox-card.png" width="100%" alt="The Plannotator Inbox card beside the Windows rail"></a><br><b>Inbox ring</b> for threads waiting on you. Turn it on in <b>Settings → Agents</b> once the Inbox is running.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><a href="screenshots/windows-look.png"><img src="screenshots/windows-look.png" width="100%" alt="The rings at the right edge of the desktop with Claude's usage card open beside them, in the Windows look"></a><br><b>The rings</b> with a usage card open, in the Windows look</td>
-    <td width="50%" valign="top"><a href="screenshots/settings.png"><img src="screenshots/settings.png" width="100%" alt="The Settings window: accounts, desktop rings, appearance, startup and the usage command"></a><br><b>Settings</b></td>
+    <td valign="top"><a href="screenshots/windows-look.png"><img src="screenshots/windows-look.png" width="100%" alt="The rings at the right edge of the desktop with Claude's usage card open beside them, in the Windows look"></a><br><b>The rings</b> with a usage card open, in the Windows look</td>
+    <td valign="top"><a href="screenshots/settings.png"><img src="screenshots/settings.png" width="100%" alt="Settings open at Appearance: the mode, a preview of the dark look, the theme and the break backgrounds"></a><br><b>Settings</b>, with a pane for each part of Pulse</td>
+    <td valign="top"><a href="screenshots/break-screen.png"><img src="screenshots/break-screen.png" width="100%" alt="The break screen: the time left, an idea for the break, Back to Work, Pause and Snooze"></a><br><b>Breaks</b> cover every display. The cup on the rail pauses them.</td>
   </tr>
 </table>
 
@@ -136,7 +137,6 @@ python3 tools/third-party-notices.py
 ## Known issues
 
 - When Windows resets its graphics, Pulse can close. It then starts again by itself with only the rings on screen; if it stays closed, open it from the Start menu.
-- In the Gloss look, the limit alert can show white square corners.
 
 ## Licence
 

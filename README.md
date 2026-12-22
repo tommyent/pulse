@@ -28,7 +28,7 @@ Click a picture to see it full size.
   </tr>
   <tr>
     <td valign="top"><a href="docs/screenshots/agents-popup.png"><img src="docs/screenshots/thumbs/agents-popup.jpg" width="100%" alt="Pop-up beside the agents ring with sample approvals and a question"></a><br><b>Agent pop-up</b> opens when an agent waits or fails. Click a row to see that pane in Rex.</td>
-    <td valign="top"><a href="docs/screenshots/theme-glacier.webp"><img src="docs/screenshots/thumbs/theme-glacier.jpg" width="100%" alt="Glacier theme with an ice-blue usage card and rail"></a><br><b>Themes</b> include Glass, Gloss, Flat, Groove and ten more. Browse them in <b>Settings → Appearance</b>.</td>
+    <td valign="top"><a href="docs/screenshots/theme-glacier.webp"><img src="docs/screenshots/thumbs/theme-glacier.jpg" width="100%" alt="Glacier theme with an ice-blue usage card and rail"></a><br><b>Sixteen themes</b>, with Glass, Gloss, Flat and Groove among them. Browse them in <b>Settings → Appearance</b>.</td>
     <td valign="top"><a href="docs/screenshots/break-screen.png"><img src="docs/screenshots/break-screen.png" width="100%" alt="The break screen in violet"></a><br><b>Breaks</b> cover every display. The cup pauses them, including <b>Indefinitely</b> until you resume.</td>
   </tr>
 </table>
