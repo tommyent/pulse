@@ -146,6 +146,31 @@ fn the_ring_shows_who_needs_you_and_only_while_it_is_wanted() {
 }
 
 #[test]
+fn new_waits_do_not_restart_the_pulse_while_the_card_is_open() {
+    let mut scene = Scene::new("claude-code working");
+    scene.agents.card_moved(&SlotId::Agents, true, &mut scene.plugs.host);
+    scene.plugs.host.prefs.set("agents", "simulatedAgents", "claude-code blocked");
+    scene.tick();
+    assert_eq!(scene.agents.view.arrived, None);
+    scene.agents.card_moved(&SlotId::Agents, false, &mut scene.plugs.host);
+    scene.tick();
+    assert_eq!(scene.agents.view.arrived, None);
+    scene.plugs.host.prefs.set("inbox", "showOnRail", true);
+    scene.tick();
+    scene.agents.card_moved(&SlotId::Inbox, true, &mut scene.plugs.host);
+    scene.plugs.host.prefs.set("agents", "simulatedAgents", "claude-code blocked, grok error");
+    scene.tick();
+    assert!(scene.agents.view.arrived.is_some());
+    scene.agents.card_moved(&SlotId::Inbox, false, &mut scene.plugs.host);
+    scene.agents.card_moved(&SlotId::Agents, true, &mut scene.plugs.host);
+    scene.plugs.host.rings = false;
+    scene.tick();
+    scene.plugs.host.rings = true;
+    scene.tick();
+    assert!(scene.agents.view.arrived.is_some(), "the card went away with the ring");
+}
+
+#[test]
 fn a_tick_that_changes_nothing_redraws_nothing() {
     let ctx = egui::Context::default();
     let agents = Agents::new(&Wake::new(&ctx), true, None, Signals::new(), Shared::default());
@@ -273,20 +298,42 @@ fn a_call_keeps_the_alert_silent_and_the_card_says_what_waits() {
 }
 
 #[test]
+fn idle_context_belongs_to_the_same_local_process_even_during_another_read() {
+    let mut scene = Scene::new("codex idle 9");
+    let agents = &mut scene.agents;
+    let agent = &mut agents.view.board.rows[0].agent;
+    agent.pid = Some(41);
+    agents.context_reads.read(agent);
+    agents.view.contexts.insert(agent.id.clone(), AgentContext { tokens: 42, window: None });
+    agents.read_contexts();
+    assert_eq!(agents.view.contexts.len(), 1);
+    agents.reading_contexts = true;
+    agents.view.board.rows[0].agent.pid = Some(42);
+    agents.read_contexts();
+    assert!(agents.view.contexts.is_empty());
+    agents.reading_contexts = false;
+    agents.read_contexts();
+    assert!(!agents.context_reads.covers("simulated-0"));
+}
+
+#[test]
 fn what_an_agent_says_stays_plain_and_on_its_line() {
     let mut scene = Scene::new("claude-code working");
     let long = "**bold** [link](https://example.com)\nsecond line ".repeat(20);
     let mut agent = Agent::new("a", App::Claude);
-    (agent.label, agent.msg) = (long.clone(), long.clone());
+    (agent.label, agent.msg) = (long.clone(), long);
     (agent.blocked, agent.kind) = (true, Some(Kind::Question));
     agent.since = Some(SystemTime::now());
     scene.agents.agents = vec![agent];
-    scene.update(SystemTime::now());
-    for (part, drawn) in [("card", scene.draw(card)), ("pop-up", scene.draw(popup))] {
+    scene.update(add_secs(SystemTime::now(), 360.0));
+    for (part, drawn) in [("card", scene.draw(card)), ("pop-up", scene.draw(popup)), ("alert", scene.draw(alert))] {
         let said: Vec<_> = drawn.texts.iter().filter(|(text, _)| text.starts_with("**bold** [link](")).collect();
         assert_eq!(said.len(), 2, "the label and the line in the {part}: {:?}", drawn.texts);
         assert!(said.iter().all(|(_, rows)| *rows == 1), "the {part} broke a line");
+        assert!(drawn.has("**bold** [link](https://example.com)"), "the {part} kept the notes");
     }
+    scene.agents.agents[0].msg = "x".repeat(201);
+    assert!(scene.draw(card).has(&("x".repeat(199) + "…")));
 }
 
 #[test]

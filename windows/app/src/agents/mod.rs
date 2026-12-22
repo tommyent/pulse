@@ -108,7 +108,7 @@ pub struct Agents {
     reading_contexts: bool,
     reading_asks: bool,
     results: (mpsc::Sender<Read>, mpsc::Receiver<Read>),
-    card_open: bool,
+    card_open: Option<SlotId>,
     /// The shortcut opened the card: the keyboard goes through its rows.
     by_keyboard: bool,
     selection: CardSelection,
@@ -133,6 +133,7 @@ impl Agents {
         let woken = wake.clone();
         signals.subscribe(move |_, _| woken.now()); // what was held may go now
         if let Some(inbox) = &inbox {
+            inbox.refresh_on_wake(&signals);
             let woken = wake.clone();
             inbox.on_change(move || woken.now());
         }
@@ -154,7 +155,7 @@ impl Agents {
             reading_contexts: false,
             reading_asks: false,
             results: mpsc::channel(),
-            card_open: false,
+            card_open: None,
             by_keyboard: false,
             selection: CardSelection::default(),
             followed: None,
@@ -185,7 +186,7 @@ impl Agents {
         let board = AgentBoard::new(agents, &self.dismissed, now);
         let needing = board.needing();
         if self.arrivals.update(Some(needing.iter().map(|a| (a.id.clone(), a.wait())).collect())) {
-            self.view.arrived = Some(Instant::now());
+            self.view.arrived = (self.card_open != Some(SlotId::Agents)).then(Instant::now);
         } else if needing.is_empty() {
             self.view.arrived = None;
         }
@@ -226,13 +227,10 @@ impl Agents {
 
     /// While the card is open: each idle agent's context, once for its idle spell.
     fn read_contexts(&mut self) {
-        if self.reading_contexts {
-            return;
-        }
         let idle = self.view.board.rows.iter().filter(|r| r.state == RowState::Idle);
         let wanted = self.context_reads.wanted(&idle.map(|r| r.agent.clone()).collect::<Vec<_>>());
         self.view.contexts.retain(|id, _| self.context_reads.covers(id));
-        if !wanted.is_empty() {
+        if !self.reading_contexts && !wanted.is_empty() {
             self.reading_contexts = self.read(|homes, processes| {
                 let read = |agent: Agent| {
                     let context = AgentContext::read(&agent, homes, processes);
@@ -433,8 +431,8 @@ impl Feature for Agents {
     }
 
     fn card_moved(&mut self, slot: &SlotId, open: bool, host: &mut Host) {
+        self.card_open = open.then(|| slot.clone());
         if *slot == SlotId::Agents {
-            self.card_open = open;
             self.followed = None;
             if open {
                 self.view.arrived = None;
@@ -508,7 +506,7 @@ impl Feature for Agents {
         if !down {
             return;
         }
-        if self.card_open {
+        if self.card_open == Some(SlotId::Agents) {
             host.close_card();
         } else {
             self.by_keyboard = true;
@@ -542,10 +540,19 @@ impl Feature for Agents {
             self.view.inbox_found = inbox.found();
             inbox.want(host.rings && self.view.inbox_on);
             self.view.inbox = inbox.board();
+            if self.card_open == Some(SlotId::Inbox) {
+                inbox.seen();
+            }
             self.view.inbox_arrived = inbox.arrived();
         } else if self.preview {
             self.view.inbox_found = true;
             self.view.inbox.get_or_insert_with(|| InboxBoard::sample(SystemTime::now(), true));
+        }
+        // Once a slot disappears the shell can no longer route its close to us.
+        if self.card_open == Some(SlotId::Agents) && !self.view.on_rail {
+            self.card_moved(&SlotId::Agents, false, host);
+        } else if self.card_open == Some(SlotId::Inbox) && !(self.view.inbox_on && self.view.inbox_found) {
+            self.card_moved(&SlotId::Inbox, false, host);
         }
         self.take_results();
         // never from a test, which would sound on the machine that runs it

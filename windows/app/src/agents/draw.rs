@@ -328,7 +328,7 @@ impl Rows<'_> {
                 host: if hosts.is_empty() { &agent.host } else { "" },
                 state: row.state_text(self.now),
                 state_color: state_color(row.state, palette),
-                detail: &agent.msg,
+                detail: &popup::line(&agent.msg),
                 end: &context.map(AgentContext::text).unwrap_or_default(),
                 clears,
                 opacity: if matches!(row.state, RowState::Working | RowState::Idle) { 0.78 } else { 1.0 },

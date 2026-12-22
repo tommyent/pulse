@@ -7,6 +7,7 @@
 use super::{InboxBoard, is_thread_id, port, refreshes, turned_on};
 use crate::agents::Arrivals;
 use crate::agents::rex::allowed_env;
+use crate::signals::{Change, Signals};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
@@ -179,6 +180,17 @@ impl InboxMonitor {
     /// Reads the list now, as when the PC wakes.
     pub fn read(&self) {
         self.shared.read_by(Instant::now());
+    }
+
+    pub fn refresh_on_wake(&self, signals: &Signals) {
+        let inbox = Arc::downgrade(&self.shared);
+        signals.subscribe(move |change, _| {
+            if change == Change::Awake
+                && let Some(shared) = inbox.upgrade()
+            {
+                shared.read_by(Instant::now());
+            }
+        });
     }
 
     /// The card's "Open the Inbox" (`None`), or a click on one of its threads. Never the run that turns the Inbox on,
@@ -493,6 +505,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         done()
+    }
+
+    #[test]
+    fn waking_reads_the_inbox_without_waiting_for_a_feed_event() {
+        let server = Server::new("inbox-wake");
+        server.waiting(&[]);
+        let monitor = server.monitor();
+        let signals = Signals::new();
+        monitor.refresh_on_wake(&signals);
+        monitor.want(true);
+        assert!(wait(|| monitor.board().is_some()));
+        signals.set_asleep(true);
+        server.waiting(&["a"]);
+        signals.set_asleep(false);
+        assert!(wait(|| monitor.board().is_some_and(|b| b.number() == 1)));
     }
 
     #[test]

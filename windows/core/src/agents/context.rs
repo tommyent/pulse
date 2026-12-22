@@ -76,17 +76,20 @@ impl AgentContext {
 /// its context nor the reason nothing was found changes, and a miss costs megabytes of transcript.
 #[derive(Clone, Debug, Default)]
 pub struct ContextReads {
-    /// Block → when the idle spell already read for began.
-    spells: HashMap<String, SystemTime>,
+    /// Block → local process and the idle spell already read.
+    spells: HashMap<String, (App, u32, SystemTime)>,
 }
 
 impl ContextReads {
+    fn spell(a: &Agent) -> Option<(App, u32, SystemTime)> {
+        (a.host.is_empty() && a.since_known).then_some((a.app, a.pid?, a.since?))
+    }
+
     /// Forgets the agents that are no longer idle, or went idle anew, and returns the ones still to read: on this PC,
     /// with a process and a time to check it by.
     pub fn wanted(&mut self, idle: &[Agent]) -> Vec<Agent> {
-        self.spells.retain(|id, began| idle.iter().any(|a| a.id == *id && a.since == Some(*began)));
-        let readable = |a: &&Agent| a.host.is_empty() && a.pid.is_some() && a.since.is_some() && a.since_known;
-        idle.iter().filter(readable).filter(|a| !self.covers(&a.id)).cloned().collect()
+        self.spells.retain(|id, spell| idle.iter().any(|a| a.id == *id && Self::spell(a) == Some(*spell)));
+        idle.iter().filter(|a| Self::spell(a).is_some() && !self.covers(&a.id)).cloned().collect()
     }
 
     /// Whether a number read earlier still belongs to the agent's idle spell.
@@ -95,8 +98,8 @@ impl ContextReads {
     }
 
     pub fn read(&mut self, agent: &Agent) {
-        if let Some(since) = agent.since {
-            self.spells.insert(agent.id.clone(), since);
+        if let Some(spell) = Self::spell(agent) {
+            self.spells.insert(agent.id.clone(), spell);
         }
     }
 }
