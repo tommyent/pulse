@@ -427,6 +427,43 @@ fn poses_between_the_marks() {
     let p = slot_pose(&a, 0.75, 914.0, false, GROUND, Some(Trick::Flip), None);
     near(p.turn, PI);
     near(p.feet, GROUND - 2.4 * 108.0);
+    // a helicopter half way up, and a quarter of the way down at its widest sway
+    let p = helicopter_pose(&a, 1.5, GROUND, lift);
+    near(p.x, 957.0);
+    near(p.feet, GROUND - 0.75 * lift);
+    let p = helicopter_pose(&a, 3.95, GROUND, lift);
+    near(p.x, 914.0 - 12.0);
+    near(p.feet, GROUND - 0.75 * lift);
+}
+
+/// The two seconds at the far end, 43 points either way for a walk of 86, by the Mac's formulas.
+#[test]
+fn tricks_on_the_spot() {
+    let a = actor(ActorKind::Codex, 1000.0);
+    let at = |trick, j| slot_pose(&a, j, 914.0, false, GROUND, Some(trick), None);
+    let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-3, "{got} is not {want}");
+    near(at(Trick::Hop, 0.9).feet, GROUND - 1.4 * 108.0);
+    // sin 36° out, going right, and back at the same place 0.3 s later
+    for (j, right) in [(0.1, true), (0.4, false)] {
+        let p = at(Trick::Scuttle, j);
+        near(p.x, 914.0 + 43.0 * 0.587_785);
+        assert_eq!(p.action, Move::Walk { right, fast: true });
+    }
+    // half of the 43 points further out, facing home: slowly there, quickly back
+    for (j, fast) in [(0.7, false), (1.6, true)] {
+        let p = at(Trick::Moonwalk, j);
+        near(p.x, 914.0 - 21.5);
+        assert_eq!(p.action, Move::Walk { right: true, fast });
+    }
+    let Move::Spin(turned) = at(Trick::Spin, 0.86).action else { panic!("it doesn't spin") };
+    near(turned, 0.5);
+    let doing = |trick, times: [f64; 4]| times.map(|j| at(trick, j).action);
+    use Move::{Dance, Dizzy, Stand, Type, Wave};
+    assert_eq!(doing(Trick::Spin, [0.29, 1.43, 1.9, 0.0]), [Stand; 4]);
+    assert_eq!(doing(Trick::Dance, [0.0, 0.5, 1.0, 1.99]), [Dance; 4]);
+    assert_eq!(doing(Trick::Type, [0.09, 0.11, 1.89, 1.91]), [Stand, Type, Type, Stand]);
+    assert_eq!(doing(Trick::Wave, [0.19, 0.21, 1.79, 1.81]), [Stand, Wave, Wave, Stand]);
+    assert_eq!(doing(Trick::Oops, [0.1, 1.31, 1.6, 1.99]), [Stand, Dizzy, Dizzy, Dizzy]);
 }
 
 #[test]
