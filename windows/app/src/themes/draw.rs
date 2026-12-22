@@ -10,12 +10,19 @@ use pulse_core::ProviderId;
 use pulse_core::themes::paint::{self, Canvas, Mask, RingBox};
 use pulse_core::themes::skin::{Groove, SkinShadow};
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// The Glass theme's black over the live desktop. Windows gives a window like Pulse's no blur, so much lighter than this
 /// and a bright window behind it takes the words; the Mac's is 0.65 over its blur.
 pub const VEIL: f32 = 0.65;
+
+/// `VEIL`, or what `PULSE_VEIL` says while `PULSE_STUB` shows sample numbers, so one build can show several.
+fn veil_strength(stub: Option<&OsStr>, asked: Option<&OsStr>) -> f32 {
+    let asked = stub.and(asked).and_then(|v| v.to_str()?.parse().ok());
+    asked.filter(|v| (0.0..=1.0).contains(v)).unwrap_or(VEIL)
+}
 
 // MARK: textures
 
@@ -106,7 +113,10 @@ pub fn surface(ui: &Ui, rect: Rect, radius: f32, tail: Option<(Edge, Pos2)>, dre
     } else if let Some(groove) = &dress.skin.groove {
         put(painter, &slab(ui, &panel, groove), rect);
     } else if dress.skin.glass == Some(true) {
-        panel.fill(painter, radius, None, veil(VEIL));
+        static STRENGTH: LazyLock<f32> = LazyLock::new(|| {
+            veil_strength(std::env::var_os("PULSE_STUB").as_deref(), std::env::var_os("PULSE_VEIL").as_deref())
+        });
+        panel.fill(painter, radius, None, veil(*STRENGTH));
     } else {
         panel.fill(painter, radius, None, fill);
     }
@@ -314,6 +324,15 @@ mod tests {
     use super::*;
     use crate::palette::tests::painted_shapes;
     use pulse_core::themes::built_ins;
+
+    #[test]
+    fn only_sample_numbers_can_have_another_veil() {
+        let asked = |stub: Option<&str>, veil: &str| veil_strength(stub.map(OsStr::new), Some(OsStr::new(veil)));
+        assert_eq!(asked(Some("typical"), "0.8"), 0.8);
+        assert_eq!(asked(None, "0.8"), VEIL, "real use");
+        assert_eq!(asked(Some("typical"), "dark"), VEIL);
+        assert_eq!(asked(Some("typical"), "7"), VEIL);
+    }
 
     #[test]
     fn each_built_in_has_its_own_kind_of_surface() {
