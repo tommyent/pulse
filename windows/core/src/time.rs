@@ -432,6 +432,12 @@ pub fn forecast_label(date: Option<SystemTime>, now: SystemTime, clock: &dyn Loc
     Some(format!("At this rate you hit the limit {when}"))
 }
 
+/// "Nov 9".
+pub fn month_day(date: SystemTime, clock: &dyn LocalClock) -> String {
+    let c = clock.civil(date);
+    format!("{} {}", MONTHS[c.month as usize - 1], c.day)
+}
+
 /// "2:14 PM" for today; from any other day "Nov 9, 2026 at 2:14 PM", so a days-old reading can't pass for this morning's.
 pub fn last_updated(fetched: SystemTime, now: SystemTime, clock: &dyn LocalClock) -> String {
     let (c, today) = (clock.civil(fetched), clock.civil(now));

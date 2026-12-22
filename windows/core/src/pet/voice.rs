@@ -2,7 +2,7 @@
 //! audio never crosses this pipe. Its private, same-build protocol is JSON behind a four-byte length, one question at a
 //! time. Bytes and the clock go in; `Say` comes out.
 
-use super::{quoted, wire};
+use super::wire;
 use crate::json::{Json, obj};
 use std::time::Duration;
 
@@ -279,10 +279,10 @@ pub fn framed(text: &str) -> Vec<u8> {
     frame
 }
 
-/// `quoted`, for a value inside a hand-written message.
+/// A message with only its type.
 #[cfg(test)]
 pub fn typed(kind: &str) -> String {
-    format!("{{\"type\":{}}}", quoted(kind))
+    format!("{{\"type\":{}}}", super::quoted(kind))
 }
 
 #[cfg(test)]

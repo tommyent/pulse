@@ -7,6 +7,7 @@ pub mod gesture;
 pub mod host;
 pub mod install;
 pub mod links;
+pub mod markdown;
 mod paths;
 pub mod session;
 mod sha256;

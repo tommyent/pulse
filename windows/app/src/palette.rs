@@ -180,8 +180,12 @@ impl Palette {
         if self.light() { Color32::from_rgb(52, 199, 89) } else { Color32::from_rgb(48, 209, 88) }
     }
 
-    /// The battery ring at a low charge.
-    #[allow(dead_code)] // until the battery ring lands
+    /// What Codex says in the pet's card.
+    pub fn bubble(self) -> Color32 {
+        if self.light() { Color32::from_gray(230) } else { Color32::from_gray(41) }
+    }
+
+    /// The battery ring at a low charge, and the pet's while a call connects.
     pub fn low(self) -> Color32 {
         if self.light() { Color32::from_rgb(255, 204, 0) } else { Color32::from_rgb(255, 214, 10) }
     }
