@@ -146,7 +146,7 @@ fn switch(ui: &mut Ui, look: Look, label: &str, value: &mut bool, label_clicked:
     ui.painter().circle_filled(
         pos2(x, track.center().y),
         if response.hovered() { 7.0 } else { 6.0 },
-        if *value || look == Look::Classic { knob } else { ink },
+        if *value || palette.gloss { knob } else { ink },
     );
     if response.has_focus() {
         ui.painter().rect_stroke(track.expand(3.0), 12, Stroke::new(2.0, palette.primary), egui::StrokeKind::Outside);

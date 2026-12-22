@@ -1,6 +1,8 @@
 use crate::palette::{self, Palette, TEXTURE_TINT};
 use crate::plug::{Caption, Slot, SlotId, Tick};
+use crate::themes::{self, Dial};
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, Vec2};
+use pulse_core::themes::paint::Mark;
 use pulse_core::{Provider, ProviderId, Ring};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -26,6 +28,19 @@ pub fn arc(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke, percent
 
 /// A ring's track with one arc on it, as the usage rings': `percent` of the way round.
 pub fn gauge(painter: &Painter, center: Pos2, size: f32, percent: f32, color: Color32, palette: Palette) {
+    around(painter, center, size, percent, color, palette, true);
+}
+
+/// `gauge` for a ring that holds something of its own: a sculpted theme leaves its middle open where a hub would stand.
+pub fn open_gauge(painter: &Painter, center: Pos2, size: f32, percent: f32, color: Color32, palette: Palette) {
+    around(painter, center, size, percent, color, palette, false);
+}
+
+fn around(painter: &Painter, center: Pos2, size: f32, percent: f32, color: Color32, palette: Palette, hub: bool) {
+    if let Some(groove) = palette.groove() {
+        let dial = Dial { outer: percent, hub, ..Default::default() };
+        return themes::dial(painter, center, size, dial, color, groove);
+    }
     if percent < 100.0 {
         arc(painter, center, size * 0.5, Stroke::new(size * 0.12, palette.track), 100.0);
     }
@@ -41,12 +56,21 @@ pub struct Marks {
     openai: TextureHandle,
     cap_level: TextureHandle,
     cap_glint: [TextureHandle; 2],
+    /// Claude, Codex, Grok, Antigravity, OpenAI: a sculpted ring draws its logo into its own picture.
+    icons: [egui::IconData; 5],
 }
 
 impl Marks {
     pub fn load(ctx: &egui::Context) -> Self {
-        let load = |name, png: &[u8]| {
-            let icon = eframe::icon_data::from_png_bytes(png).expect("bundled provider mark");
+        let icons = [
+            &include_bytes!("../assets/claude.png")[..],
+            include_bytes!("../assets/codex.png"),
+            include_bytes!("../assets/grok.png"),
+            include_bytes!("../assets/antigravity.png"),
+            include_bytes!("../assets/openai.png"),
+        ]
+        .map(|png| eframe::icon_data::from_png_bytes(png).expect("bundled provider mark"));
+        let load = |name, icon: &egui::IconData| {
             let image =
                 egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
             ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
@@ -69,11 +93,30 @@ impl Marks {
                 egui::TextureOptions::LINEAR,
             ),
             cap_glint,
-            claude: load("Claude", include_bytes!("../assets/claude.png")),
-            codex: load("Codex", include_bytes!("../assets/codex.png")),
-            grok: load("Grok", include_bytes!("../assets/grok.png")),
-            antigravity: load("Antigravity", include_bytes!("../assets/antigravity.png")),
-            openai: load("OpenAI", include_bytes!("../assets/openai.png")),
+            claude: load("Claude", &icons[0]),
+            codex: load("Codex", &icons[1]),
+            grok: load("Grok", &icons[2]),
+            antigravity: load("Antigravity", &icons[3]),
+            openai: load("OpenAI", &icons[4]),
+            icons,
+        }
+    }
+
+    /// The account's logo, or its pool's pair, `size` pixels: for `pulse_core::themes::paint`.
+    pub fn pictures(&self, id: ProviderId, pool: Option<&str>, size: f64, ink: [u8; 4]) -> Vec<(Mark<'_>, f64, f64)> {
+        let mark = |i: usize| {
+            let icon = &self.icons[i];
+            let ink = matches!(i, 2 | 4).then_some(ink);
+            Mark { width: icon.width as usize, height: icon.height as usize, rgba: &icon.rgba, ink }
+        };
+        match id {
+            ProviderId::Antigravity if paired(pool) => {
+                vec![(mark(0), -size * 0.23, size * 0.82), (mark(4), size * 0.23, size * 0.72)]
+            }
+            ProviderId::Claude => vec![(mark(0), 0.0, size)],
+            ProviderId::Codex => vec![(mark(1), 0.0, size)],
+            ProviderId::Grok => vec![(mark(2), 0.0, size)],
+            ProviderId::Antigravity => vec![(mark(3), 0.0, size)],
         }
     }
 
@@ -85,9 +128,7 @@ impl Marks {
                 if texture.id() == self.grok.id() || texture.id() == self.openai.id() { ink } else { TEXTURE_TINT };
             painter.image(texture.id(), bounds, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), tint);
         };
-        let paired =
-            pool.is_some_and(|p| p.eq_ignore_ascii_case("Claude and GPT") || p.eq_ignore_ascii_case("Claude & GPT"));
-        if id == ProviderId::Antigravity && paired {
+        if id == ProviderId::Antigravity && paired(pool) {
             draw(&self.claude, center - Vec2::splat(size * 0.23), size * 0.82);
             draw(&self.openai, center + Vec2::splat(size * 0.23), size * 0.72);
         } else {
@@ -100,6 +141,10 @@ impl Marks {
             draw(mark, center, size);
         }
     }
+}
+
+fn paired(pool: Option<&str>) -> bool {
+    pool.is_some_and(|p| p.eq_ignore_ascii_case("Claude and GPT") || p.eq_ignore_ascii_case("Claude & GPT"))
 }
 
 pub struct Reading<'a> {
@@ -178,6 +223,23 @@ impl<'a> Reading<'a> {
         let mut face = painter.clone();
         if self.provider.stale {
             face.multiply_opacity(palette.stale);
+        }
+        if let Some(groove) = palette.groove() {
+            let dial = Dial {
+                outer: self.percent(self.ring.outer).unwrap_or_default(),
+                inner: self.ring.inner.map(|i| self.percent(Some(i)).unwrap_or_default()),
+                hub: true,
+                disc: self.ring.disc.map(|i| self.percent(Some(i)).unwrap_or_default()),
+                mark: Some((marks, self.provider.id, self.ring.pool.as_deref())),
+            };
+            themes::dial(&face, center, size, dial, self.color(palette), groove);
+            if self.near_limit() {
+                let badge = center + Vec2::splat(size * 0.34);
+                let radius = (size * 0.14).max(5.0);
+                themes::bubble(painter, badge, radius * 2.0, Some(palette.alert), groove);
+                painter.text(badge, Align2::CENTER_CENTER, "!", FontId::proportional(radius * 1.7), TEXTURE_TINT);
+            }
+            return;
         }
         if self.ring.disc.is_some() {
             let radius = size * 0.305;

@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 
 /// Settings › Appearance › Finish, from clear glass to regular glass with a frosted veil. No level: the theme's own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GlassLevel {
     Liquid,
     Glass,
@@ -129,6 +129,30 @@ impl Picture {
     pub fn new(width: usize, height: usize, rgba: Vec<u8>) -> Option<Self> {
         let bytes = width.checked_mul(height)?.checked_mul(4)?;
         (bytes > 0 && rgba.len() == bytes).then_some(Self { width, height, rgba })
+    }
+
+    /// Upright, from how its camera held it: Exif's orientation, 1 to 8.
+    pub fn upright(self, orientation: u16) -> Self {
+        let (w, h) = (self.width, self.height);
+        let (width, height) = if orientation >= 5 { (h, w) } else { (w, h) };
+        let from = |x: usize, y: usize| match orientation {
+            2 => (w - 1 - x, y),
+            3 => (w - 1 - x, h - 1 - y),
+            4 => (x, h - 1 - y),
+            5 => (y, x),
+            6 => (y, h - 1 - x),
+            7 => (w - 1 - y, h - 1 - x),
+            _ => (w - 1 - y, x),
+        };
+        if !(2..=8).contains(&orientation) {
+            return self;
+        }
+        let pixels = (0..width * height).flat_map(|i| {
+            let (x, y) = from(i % width, i / width);
+            let at = (y * w + x) * 4;
+            self.rgba[at..at + 4].iter().copied()
+        });
+        Self { width, height, rgba: pixels.collect() }
     }
 
     /// A part of the picture as `cols` by `rows` colours, 0 to 255, each the average of the pixels it covers, at least one.
@@ -327,6 +351,28 @@ pub fn copy_in(picture: &Path, light: bool, folder: &Path) -> io::Result<String>
 mod tests {
     use super::*;
     use crate::storage::tests::TempDir;
+
+    #[test]
+    fn photos_are_turned_upright() {
+        // What a camera stores for an upright "ab / cd / ef" at each orientation.
+        let stored = [
+            (1, 2, "abcdef"),
+            (2, 2, "badcfe"),
+            (3, 2, "fedcba"),
+            (4, 2, "efcdab"),
+            (5, 3, "acebdf"),
+            (6, 3, "bdface"),
+            (7, 3, "fdbeca"),
+            (8, 3, "ecafdb"),
+            (9, 2, "abcdef"),
+        ];
+        for (orientation, width, letters) in stored {
+            let rgba = letters.bytes().flat_map(|b| [b, 0, 0, 255]).collect();
+            let upright = Picture::new(width, 6 / width, rgba).unwrap().upright(orientation);
+            let read: String = upright.rgba.chunks(4).map(|p| p[0] as char).collect();
+            assert_eq!((upright.width, read.as_str()), (2, "abcdef"), "orientation {orientation}");
+        }
+    }
 
     #[test]
     fn a_crop_fills_the_panel_and_stays_in_the_picture() {

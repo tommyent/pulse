@@ -1,6 +1,8 @@
 use crate::dock::Look;
+use crate::themes::Dress;
 use eframe::egui::{self, Color32};
 use pulse_core::ProviderId;
+use pulse_core::themes::{ColorScheme, skin::Groove};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -22,6 +24,9 @@ pub struct Palette {
     pub toggle_knob: Color32,
     pub gloss: bool,
     pub stale: f32,
+    /// The theme these colours are from.
+    pub dress: Option<&'static Dress>,
+    battery: Option<Color32>,
 }
 
 pub const CLEAR: Color32 = Color32::TRANSPARENT;
@@ -40,9 +45,18 @@ pub fn rgb(hex: u32) -> Color32 {
 /// The disc under an agent's icon, the same in every look, its rim, and what is written on it.
 pub const DISC: Color32 = Color32::from_gray(31);
 pub const DISC_RIM: Color32 = Color32::from_rgba_premultiplied(77, 77, 77, 77);
-pub const DISC_INK: Color32 = Color32::from_gray(222);
+const DISC_INK: Color32 = Color32::from_gray(222);
 /// A ring's small badge, with a white mark on it.
 pub const BADGE: Color32 = Color32::from_gray(77);
+
+pub fn rgba([r, g, b, a]: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
+/// Black over the live desktop, from 0 to 1.
+pub fn veil(strength: f32) -> Color32 {
+    Color32::from_black_alpha((255.0 * strength).round() as u8)
+}
 
 pub fn tray_ink(light: bool) -> u8 {
     if light { 24 } else { TEXTURE_TINT.r() }
@@ -71,6 +85,8 @@ const WINDOWS_DARK: Palette = Palette {
     toggle_knob: Color32::from_gray(26),
     gloss: false,
     stale: 0.5,
+    dress: None,
+    battery: None,
 };
 
 const WINDOWS_LIGHT: Palette = Palette {
@@ -90,6 +106,8 @@ const WINDOWS_LIGHT: Palette = Palette {
     toggle_knob: Color32::WHITE,
     gloss: false,
     stale: 0.65,
+    dress: None,
+    battery: None,
 };
 
 const CLASSIC: Palette = Palette {
@@ -111,10 +129,72 @@ impl Palette {
             (Look::Classic, _) => CLASSIC,
             (Look::Windows, true) => WINDOWS_DARK,
             (Look::Windows, false) => WINDOWS_LIGHT,
+            (Look::Themes(worn), true) => worn.dark,
+            (Look::Themes(worn), false) => worn.light,
         }
     }
 
+    /// A theme's colours. The controls between its surface and its ink are Pulse's.
+    pub fn dressed(dress: &'static Dress) -> Self {
+        let color = rgba;
+        let skin = &dress.skin;
+        let ground = color(skin.ground().srgb8()).to_opaque();
+        let primary = skin.ink.primary.as_ref().map_or_else(
+            || if skin.ground_scheme() == ColorScheme::Light { Color32::BLACK } else { Color32::WHITE },
+            |ink| color(ink.srgb8()),
+        );
+        let toward_ink = |part| ground.lerp_to_gamma(primary.to_opaque(), part);
+        let accents = &skin.accents;
+        // macOS' orange and teal, which no theme changes.
+        let (waiting, holding) = if skin.ground_scheme() == ColorScheme::Light {
+            (Color32::from_rgb(255, 141, 40), Color32::from_rgb(0, 195, 208))
+        } else {
+            (CLASSIC.waiting, CLASSIC.holding)
+        };
+        Self {
+            waiting,
+            holding,
+            surface: ground,
+            group: toward_ink(0.07),
+            border: skin.border.as_ref().map_or_else(|| toward_ink(0.17), |b| color(b.srgb8())),
+            primary,
+            secondary: color(skin.ink.secondary.srgb8()),
+            // A sculpted theme's rings and bars have floors of their own; this is for everything flat on its slab.
+            track: if skin.groove.is_some() { toward_ink(0.16) } else { color(skin.track.srgb8()) },
+            alert: skin.ink.alert.as_ref().map_or(CLASSIC.alert, |a| color(a.srgb8())),
+            accents: [&accents.claude, &accents.codex, &accents.grok, &accents.antigravity, &accents.antigravity2]
+                .map(|a| color(a.srgb8())),
+            control: toward_ink(0.14),
+            control_hover: toward_ink(0.2),
+            stale: skin.stale as f32,
+            dress: Some(dress),
+            battery: accents.battery.as_ref().map(|b| color(b.srgb8())),
+            ..CLASSIC
+        }
+    }
+
+    pub fn groove(self) -> Option<&'static Groove> {
+        self.dress.and_then(|dress| dress.skin.groove.as_deref())
+    }
+
+    /// The ink of a mark in the middle of a ring.
+    pub fn on_ring(self) -> Color32 {
+        self.groove().map_or(self.primary, |groove| rgba(groove.on_face.srgb8()))
+    }
+
+    /// The ink of words on an agent's disc.
+    pub fn on_bubble(self) -> Color32 {
+        self.groove().and_then(|groove| groove.bubble_ink.as_ref()).map_or(DISC_INK, |ink| rgba(ink.srgb8()))
+    }
+
+    /// The palette of the look in use, for a surface drawn without one at hand.
+    pub fn worn(ui: &egui::Ui) -> Self {
+        let look = ui.ctx().data(|d| d.get_temp(egui::Id::unique("look"))).unwrap_or_default();
+        Self::of(look, ui.visuals().dark_mode)
+    }
+
     pub fn install(ctx: &egui::Context, look: Look) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("look"), look));
         ctx.all_styles_mut(|style| Self::of(look, style.visuals.dark_mode).apply(&mut style.visuals));
     }
 
@@ -171,12 +251,20 @@ impl Palette {
     }
 
     pub fn light(self) -> bool {
-        self.surface == WINDOWS_LIGHT.surface
+        // Dark words.
+        u16::from(self.primary.r()) + u16::from(self.primary.g()) + u16::from(self.primary.b()) < 384
     }
 
     /// The battery ring at a normal charge.
     pub fn battery(self) -> Color32 {
-        if self.light() { Color32::from_rgb(52, 199, 89) } else { Color32::from_rgb(48, 209, 88) }
+        let system = if self.light() { Color32::from_rgb(52, 199, 89) } else { Color32::from_rgb(48, 209, 88) };
+        self.battery.unwrap_or(system)
+    }
+
+    /// A break's countdown while its colour is the default one; `None`: the colour the break settings give.
+    #[allow(dead_code)] // until the breaks land
+    pub fn break_bar(self) -> Option<Color32> {
+        self.dress.and_then(|dress| dress.skin.accents.break_bar.as_ref()).map(|c| rgba(c.srgb8()))
     }
 
     /// What Codex says in the pet's card.
@@ -187,6 +275,11 @@ impl Palette {
     /// The battery ring at a low charge, and the pet's while a call connects.
     pub fn low(self) -> Color32 {
         if self.light() { Color32::from_rgb(255, 204, 0) } else { Color32::from_rgb(255, 214, 10) }
+    }
+
+    /// What lies behind words on a wallpaper.
+    pub fn backing(self) -> Color32 {
+        if self.light() { Color32::from_white_alpha(34) } else { Color32::from_black_alpha(40) }
     }
 
     pub fn cap_well(self) -> Color32 {

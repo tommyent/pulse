@@ -32,6 +32,7 @@ mod sound;
 mod system_font;
 #[cfg(any(windows, test))]
 mod theme;
+mod themes;
 mod updates;
 mod usage;
 

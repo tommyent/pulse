@@ -30,7 +30,11 @@ impl SystemFont {
     }
 
     pub fn apply(&mut self, ctx: &Context, look: Look) {
-        let active = look == Look::Windows;
+        let active = match look {
+            Look::Windows => true,
+            Look::Classic => false,
+            Look::Themes(worn) => worn.side(ctx.theme() == eframe::egui::Theme::Dark) == crate::themes::Side::Windows,
+        };
         if self.active == active {
             return;
         }

@@ -25,6 +25,7 @@ features = [
     "Media_Playback",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
     "Win32_Security",

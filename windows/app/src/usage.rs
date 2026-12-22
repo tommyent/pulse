@@ -2,9 +2,9 @@ use crate::{
     dock::Edge,
     palette::{CLEAR, Palette},
     plug::{Plugs, SignIn},
-    ring,
+    ring, themes,
 };
-use eframe::egui::{self, Pos2, Rect, Vec2, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Vec2, pos2, vec2};
 use pulse_core::{Health, Provider, ProviderId, UsageReport, Window, WindowKind};
 
 pub fn window_frame(ui: &mut egui::Ui, marks: &ring::Marks, palette: Palette) -> egui::Frame {
@@ -79,9 +79,25 @@ fn connect_button(ui: &mut egui::Ui, p: &Provider, plugs: &mut Plugs) {
     }
 }
 
+/// A window's bar: a colour in a track, or raised in a sculpted theme's slot.
+fn track(ui: &mut egui::Ui, percent: f32, fill: Color32, palette: Palette) -> egui::Response {
+    let bar = egui::ProgressBar::new(percent / 100.0);
+    let Some(groove) = palette.groove() else { return ui.add(bar.desired_height(6.0).fill(fill)) };
+    let response = ui
+        .scope(|ui| {
+            ui.visuals_mut().extreme_bg_color = CLEAR;
+            ui.add(bar.desired_height(groove.bar_slot as f32).fill(CLEAR))
+        })
+        .inner;
+    if ui.is_visible() {
+        themes::bar(ui.painter(), response.rect, percent, fill, groove);
+    }
+    response
+}
+
 fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remaining: bool, palette: Palette) {
     let bar = |ui: &mut egui::Ui, w: &Window, shown: f64, value: &str, fill| {
-        let bar = ui.add(egui::ProgressBar::new((shown / 100.0) as f32).desired_height(6.0).fill(fill));
+        let bar = track(ui, shown as f32, fill, palette);
         ui.ctx().accesskit_node_builder(bar.id, |n| {
             n.set_label(format!("{} · {}", p.name, w.label));
             n.set_value(value);
@@ -89,6 +105,10 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
             n.set_min_numeric_value(0.0);
             n.set_max_numeric_value(100.0);
         });
+    };
+    let second = |accent: Color32| match palette.groove() {
+        Some(groove) => themes::second_bar(accent, groove),
+        None => accent.gamma_multiply(0.5),
     };
     let shown = p.windows.iter().filter(|w| pool.is_none_or(|pool| &w.pool == pool));
     let (mut products, limits): (Vec<_>, Vec<_>) = shown.partition(|w| w.kind == WindowKind::Share);
@@ -102,7 +122,7 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
             let fill = if w.near_limit {
                 palette.alert
             } else if limits[..i].iter().any(|earlier| earlier.pool == w.pool) {
-                accent.gamma_multiply(0.5)
+                second(accent)
             } else {
                 accent
             };
@@ -130,7 +150,7 @@ fn rows(ui: &mut egui::Ui, p: &Provider, pool: Option<&Option<String>>, remainin
             ui.add_space(4.0);
             ui.label(&w.label);
             if let (Some(share), Some(label)) = (w.share_percent, &w.share_label) {
-                bar(ui, w, share.clamp(0.0, 100.0), label, palette.accent(p.id, 0).gamma_multiply(0.5));
+                bar(ui, w, share.clamp(0.0, 100.0), label, second(palette.accent(p.id, 0)));
                 ui.label(detail_text(ui, label));
             } else {
                 ui.label(detail_text(ui, "Unavailable"));
@@ -236,7 +256,7 @@ impl Browser {
                 };
                 ui.horizontal_wrapped(|ui| {
                     let (icon, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
-                    marks.paint(ui.painter(), p.id, None, icon.center(), 16.0, ui.visuals().text_color());
+                    themes::logo(ui.painter(), marks, p.id, None, icon.center(), 16.0, palette);
                     let target = p.rings.iter().find(|r| r.pool.is_none());
                     let sense = if target.is_some() { egui::Sense::click() } else { egui::Sense::hover() };
                     let text = egui::RichText::new(&title).size(16.0);
@@ -599,6 +619,7 @@ pub fn beside_contents(
     } else {
         flat_card_surface(ui, palette, placement.edge, anchor);
     }
+    let letters = themes::before_letters(ui);
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         let (dismissed, height) = contents(ui);
         close |= dismissed;
@@ -613,6 +634,7 @@ pub fn beside_contents(
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
         }
     });
+    themes::letters(ui, letters, palette);
     #[cfg(windows)]
     if opening {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -634,7 +656,7 @@ fn card_contents(
     let (close, refresh) = ui
         .horizontal_top(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(20.0, 26.0), egui::Sense::hover());
-            marks.paint(ui.painter(), p.id, pool.as_deref(), rect.center(), 17.0, ui.visuals().text_color());
+            themes::logo(ui.painter(), marks, p.id, pool.as_deref(), rect.center(), 17.0, palette);
             let action_size = vec2(28.0, 26.0);
             ui.spacing_mut().item_spacing.x = 4.0;
             let text_width = (ui.available_width() - 2.0 * (action_size.x + ui.spacing().item_spacing.x)).max(1.0);

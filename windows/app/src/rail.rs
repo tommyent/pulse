@@ -785,7 +785,12 @@ impl Rail {
         }
         self.last_frame = Some(desired);
         let radius = surface.size().min_elem() / 2.0;
-        ui.painter().rect_filled(surface, radius, palette.surface);
+        if let Some(dress) = palette.dress {
+            crate::themes::surface(ui, surface, radius, None, dress);
+        } else {
+            ui.painter().rect_filled(surface, radius, palette.surface);
+        }
+        let letters = crate::themes::before_letters(ui);
         let mut anchors = Vec::with_capacity(slots.len());
         let mut open_card = None;
         let mut clicked = None;
@@ -947,6 +952,7 @@ impl Rail {
             answer(host.card.take(), &mut self.selected);
             ctx.request_repaint();
         }
+        crate::themes::letters(ui, letters, palette);
         if palette.gloss {
             classic::finish(ui, surface, radius, &self.marks.gloss, true, None);
         } else {

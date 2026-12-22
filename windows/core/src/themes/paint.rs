@@ -60,18 +60,6 @@ impl Mask {
         })
     }
 
-    /// Another picture's alpha, `side` wide at its longer side, in the middle of a square.
-    fn placed(size: usize, mark: &Mark, side: f64) -> Mask {
-        let scale = side / mark.width.max(mark.height) as f64;
-        let (w, h) = (mark.width as f64 * scale, mark.height as f64 * scale);
-        let (left, top) = ((size as f64 - w) / 2.0, (size as f64 - h) / 2.0);
-        let mut mask = Mask { width: size, height: size, a: Vec::with_capacity(size * size) };
-        for i in 0..size * size {
-            mask.a.push(mark.sample((i % size) as f64 - left, (i / size) as f64 - top, scale)[3]);
-        }
-        mask
-    }
-
     /// The mask moved and blurred; outside it there's nothing.
     fn blurred(&self, dx: f64, dy: f64, sigma: f64) -> Mask {
         let (w, h) = (self.width, self.height);
@@ -313,6 +301,11 @@ impl RingBox {
         RingBox { side: (size * RING_ROOM).ceil().max(1.0) as usize, u: size / 100.0, two_tracks }
     }
 
+    /// The picture's side.
+    pub fn side(&self) -> usize {
+        self.side
+    }
+
     fn centre(&self) -> f64 {
         self.side as f64 / 2.0
     }
@@ -395,9 +388,9 @@ pub fn ring_colour(g: &Groove, place: RingBox, colour: [u8; 4], outer: f64, inne
     canvas
 }
 
-/// What never moves over the colour: the wall's shadow, the hub, the cap disc at its level (0 to 1), and the mark, its
-/// longer side `mark.1` pixels.
-pub fn ring_over(g: &Groove, place: RingBox, hub: bool, disc: Option<f64>, mark: Option<(Mark, f64)>) -> Canvas {
+/// What never moves over the colour: the wall's shadow, the hub, the cap disc at its level (0 to 1), and the marks
+/// (a logo, how far down and right of the middle it lies, and its longer side), in pixels.
+pub fn ring_over(g: &Groove, place: RingBox, hub: bool, disc: Option<f64>, marks: &[(Mark, f64, f64)]) -> Canvas {
     let (mut canvas, c, u) = (Canvas::new(place.side, place.side), place.centre(), place.u);
     if let Some(wall) = &g.wall {
         for track in place.tracks(g) {
@@ -426,24 +419,43 @@ pub fn ring_over(g: &Groove, place: RingBox, hub: bool, disc: Option<f64>, mark:
             canvas.inner(&well, s, u, None);
         }
     }
-    if let Some((mark, side)) = mark {
-        let shape = Mask::placed(place.side, &mark, side);
-        for s in &g.logo_drop {
-            canvas.drop(&shape, s, u, [0.0; 4], None);
-        }
-        let scale = side / mark.width.max(mark.height) as f64;
-        let (left, top) = (c - mark.width as f64 * scale / 2.0, c - mark.height as f64 * scale / 2.0);
-        for (i, cover) in shape.a.iter().enumerate() {
-            if *cover > 0.0 {
-                let (x, y) = ((i % place.side) as f64, (i / place.side) as f64);
-                canvas.over(i, mark.sample(x - left, y - top, scale));
+    logo(&mut canvas, marks, &g.logo_drop, &g.logo_inner, u);
+    canvas
+}
+
+/// A logo standing off a slab, `side` pixels, with room for its shadows around.
+pub fn raised(g: &Groove, marks: &[(Mark, f64, f64)], side: f64, pixels_per_point: f64) -> Canvas {
+    let room = (side + 2.0 * BUBBLE_MARGIN * pixels_per_point).ceil() as usize;
+    let mut canvas = Canvas::new(room, room);
+    logo(&mut canvas, marks, &g.glyph, &[], pixels_per_point);
+    canvas
+}
+
+/// Logos in the middle of a square, as one shape with its shadows.
+fn logo(canvas: &mut Canvas, marks: &[(Mark, f64, f64)], drop: &[SkinShadow], inner: &[SkinShadow], u: f64) {
+    let (side, c) = (canvas.width, canvas.width as f64 / 2.0);
+    if !marks.is_empty() {
+        let mut logo = Canvas::new(side, side);
+        for (mark, offset, longer) in marks {
+            let scale = longer / mark.width.max(mark.height) as f64;
+            let left = c + offset - mark.width as f64 * scale / 2.0;
+            let top = c + offset - mark.height as f64 * scale / 2.0;
+            for i in 0..logo.px.len() {
+                let (x, y) = ((i % side) as f64, (i / side) as f64);
+                logo.over(i, mark.sample(x - left, y - top, scale));
             }
         }
-        for s in &g.logo_inner {
+        let shape = Mask { width: side, height: side, a: logo.px.iter().map(|p| p[3]).collect() };
+        for s in drop.iter().rev() {
+            canvas.drop(&shape, s, u, [0.0; 4], None);
+        }
+        for (i, colour) in logo.px.iter().enumerate() {
+            canvas.over(i, *colour);
+        }
+        for s in inner {
             canvas.inner(&shape, s, u, None);
         }
     }
-    canvas
 }
 
 /// The cap disc's well: the theme's, or the floor lifted 16% toward white.
@@ -583,17 +595,17 @@ mod tests {
     #[test]
     fn the_hub_holds_the_disc_and_the_mark() {
         let (g, place) = (look("groove"), RingBox::new(200.0, false));
-        let half = ring_over(g, place, true, Some(0.5), None);
+        let half = ring_over(g, place, true, Some(0.5), &[]);
         let r = (g.hub_single - 2.5) * 2.0;
         let at = |down: f64| grey(pixel(&half, 120, (120.0 + down) as usize));
         assert!(at(r * 0.3) > at(-r * 0.3) + 20, "full below, empty above: {} {}", at(r * 0.3), at(-r * 0.3));
 
         let white = [255u8; 4 * 4 * 4];
         let mark = Mark { width: 4, height: 4, rgba: &white, ink: Some([0, 200, 0, 255]) };
-        let marked = ring_over(g, place, true, None, Some((mark, 40.0)));
+        let marked = ring_over(g, place, true, None, &[(mark, 0.0, 40.0)]);
         let [red, green, _, alpha] = pixel(&marked, 120, 120);
         assert!(green > 150 && red < 60 && alpha == 255, "{red} {green}");
-        assert_eq!(pixel(&marked, 120, 170), pixel(&ring_over(g, place, true, None, None), 120, 170));
+        assert_eq!(pixel(&marked, 120, 170), pixel(&ring_over(g, place, true, None, &[]), 120, 170));
     }
 
     #[test]
@@ -638,7 +650,7 @@ mod tests {
                 let (x, y) = (40 + i * 145, 36);
                 put(&ring_under(g, place), x, y);
                 put(&ring_colour(g, place, colour.srgb8(), outer, inner.unwrap_or(0.0)), x, y);
-                put(&ring_over(g, place, true, disc, None), x, y);
+                put(&ring_over(g, place, true, disc, &[]), x, y);
             }
             put(&bar(g, 150.0, scale, 45.0, accents.claude.srgb8()), 40, 178);
             put(&bubble(g, 32.0, scale, bubble_fill(g)), 400, 178);
@@ -658,7 +670,7 @@ mod tests {
                 let under = ring_under(g, place);
                 assert_eq!((under.width, under.width), (under.height, (size * 1.2f64).ceil() as usize));
                 assert!(under.px.iter().flatten().all(|v| v.is_finite()));
-                assert!(ring_over(g, place, true, Some(1.0), None).px.iter().flatten().all(|v| v.is_finite()));
+                assert!(ring_over(g, place, true, Some(1.0), &[]).px.iter().flatten().all(|v| v.is_finite()));
             }
             assert_eq!(bubble(g, 20.0, 2.0, bubble_fill(g)).width, 32);
             count += 1;

@@ -67,6 +67,10 @@ unsafe extern "system" fn title_bar(hwnd: Hwnd, msg: u32, w: usize, l: isize, id
 pub fn sync_title_bar(ctx: &Context, title: &str, dock: Dock) {
     let Some(hwnd) = window_named(title) else { return };
     watch_reentry(hwnd);
+    let mut dock = dock;
+    if matches!(dock.look, crate::dock::Look::Themes(_)) {
+        dock.theme = ctx.theme().into(); // a theme names its colours in Auto too
+    }
     let appearance = dock.into();
     let mut data = 0;
     if unsafe { GetWindowSubclass(hwnd, title_bar, 1, &mut data) } != 0 {

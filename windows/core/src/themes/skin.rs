@@ -254,7 +254,7 @@ impl Skin {
     }
 
     /// Whether the panels read as light: the scheme of a theme for either mode.
-    pub(crate) fn ground_scheme(&self) -> ColorScheme {
+    pub fn ground_scheme(&self) -> ColorScheme {
         if self.ground().luminance() > 0.18 { ColorScheme::Light } else { ColorScheme::Dark }
     }
 
