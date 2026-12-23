@@ -134,7 +134,7 @@ impl Updates {
     }
 
     fn hear(&mut self, news: News, host: &mut Host) {
-        let failed = |why: String| Some(Stage::Failed(format!("Pulse couldn't update: {why}.")));
+        let failed = |what: &str, why: String| Some(Stage::Failed(format!("Pulse couldn't {what}: {why}.")));
         let stage = self.stage.clone();
         match (news, stage.as_deref()) {
             // An answer counts only while what asked for it is still there: closing the window cancels.
@@ -142,7 +142,7 @@ impl Updates {
                 let next = match result {
                     Ok(Some(update)) => Some(Stage::Offer(update)),
                     Ok(None) => Some(Stage::Current),
-                    Err(why) => failed(why),
+                    Err(why) => failed("check for updates", why),
                 };
                 self.show(next, host);
             }
@@ -160,7 +160,7 @@ impl Updates {
                     })
                 });
             }
-            (News::Downloaded(Err(why)), Some(Stage::Downloading(_))) => self.show(failed(why), host),
+            (News::Downloaded(Err(why)), Some(Stage::Downloading(_))) => self.show(failed("update", why), host),
             (News::Downloaded(_), _) => {}
             (News::Ended(why), _) => self.show(Some(Stage::Failed(why)), host),
             (News::Chosen(Choice::Automatic(on)), Some(Stage::Question)) => {
@@ -230,7 +230,11 @@ impl Feature for Updates {
             .with_title(TITLE)
             .with_inner_size(vec2(440.0, height))
             .with_resizable(false)
-            .with_active(self.focus);
+            .with_maximize_button(false)
+            // Started in the background, Pulse would otherwise have Usage as its active window: Windows brings that
+            // forward on the first click here, over the button that was clicked. The same in every frame, because a
+            // change makes egui close the window and open another.
+            .with_active(true);
         let (news, wake, palette) = (self.news.0.clone(), self.wake.clone(), host.palette);
         ctx.show_viewport_deferred(id, builder, move |ui, _| {
             #[cfg(windows)]
@@ -392,6 +396,23 @@ mod tests {
     }
 
     #[test]
+    fn the_window_is_the_active_one_from_its_first_frame_on() {
+        let asked = Prefs { launched_before: true, ..Prefs::default() };
+        for focus in [false, true] {
+            let (mut updates, mut plugs) = run(Some(TEST), &asked);
+            updates.focus = focus;
+            let ctx = Context::default();
+            ctx.set_embed_viewports(false);
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(Default::default(), |ui| updates.windows(ui.ctx(), &[], &mut plugs.host));
+                out.textures_delta.clear();
+                let window = &out.viewport_output[&window_id()].builder;
+                assert_eq!((window.active, window.maximize_button), (Some(true), Some(false)), "asked for: {focus}");
+            }
+        }
+    }
+
+    #[test]
     fn a_check_by_itself_is_silent_until_there_is_something_new() {
         let daily = Prefs { automatic: Some(true), launched_before: true, ..Prefs::default() };
         let (mut updates, mut plugs) = run(Some(TEST), &daily);
@@ -415,7 +436,7 @@ mod tests {
         updates.check_for_updates(&mut plugs.host);
         assert_eq!(updates.stage.as_deref(), Some(&Stage::Checking));
         settle(&mut updates, &mut plugs.host);
-        assert_eq!(updates.stage.as_deref(), Some(&Stage::Failed("Pulse couldn't update: offline.".into())));
+        assert_eq!(updates.stage.as_deref(), Some(&Stage::Failed("Pulse couldn't check for updates: offline.".into())));
 
         for (result, shown) in [(Ok(None), Stage::Current), (Ok(Some(update("9.0.0"))), Stage::Offer(update("9.0.0")))]
         {

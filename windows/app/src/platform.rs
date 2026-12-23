@@ -3,8 +3,9 @@ use std::{io, process::Command};
 #[cfg(any(windows, test))]
 mod reentry;
 
-/// What a message to the notification icon's hidden window asks of Pulse. Nobody can click that window closed, so a
-/// close there is a program asking politely: Setup, or `taskkill` without `/F`. (Usage's own close hides it.)
+/// What a message to the rings or the notification icon's hidden window asks of Pulse. Nobody can click those closed,
+/// so a close there is a program asking politely: Setup, or `taskkill` without `/F`, which reaches only windows that
+/// show. (Usage's own close hides it.)
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq)]
 enum Parting {
@@ -499,19 +500,25 @@ mod win {
         (ok != 0 && end > 0).then(|| String::from_utf16_lossy(&path[..end]))
     }
 
+    thread_local! { static CONTEXT: std::cell::RefCell<Option<eframe::egui::Context>> = const { std::cell::RefCell::new(None) }; }
+
+    /// A clone, so the caller doesn't hold the borrow while Windows calls back in here.
+    fn context() -> Option<eframe::egui::Context> {
+        CONTEXT.with_borrow(Clone::clone)
+    }
+
+    /// Answers a close. The default would destroy the window: the notification icon with it, or only the rings.
+    fn close_politely() -> isize {
+        if let Some(ctx) = context() {
+            super::request_quit(&ctx);
+        }
+        0
+    }
+
     pub fn watch_theme_changes(hwnd: Hwnd, ctx: &eframe::egui::Context) {
-        thread_local! { static CONTEXT: std::cell::RefCell<Option<eframe::egui::Context>> = const { std::cell::RefCell::new(None) }; }
         unsafe extern "system" fn changed(hwnd: Hwnd, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
-            // A clone, so nothing below holds the borrow while Windows calls back in here.
-            let ctx = || CONTEXT.with_borrow(Clone::clone);
             match super::parting(msg, w) {
-                Some(Parting::Close) => {
-                    // The default would destroy this window, and the notification icon with it.
-                    if let Some(ctx) = ctx() {
-                        super::request_quit(&ctx);
-                    }
-                    return 0;
-                }
+                Some(Parting::Close) => return close_politely(),
                 Some(Parting::SessionEnd) => {
                     crate::relaunch::quit(); // graphics going away now is no crash
                     // Windows gives a program about five seconds here.
@@ -521,7 +528,7 @@ mod win {
             }
             if matches!(msg, WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED) {
                 rescale_overlays();
-                if let Some(ctx) = ctx() {
+                if let Some(ctx) = context() {
                     crate::wake_root(&ctx);
                     ctx.request_repaint_of(crate::rail::id());
                 }
@@ -620,6 +627,7 @@ mod win {
                     _ => {}
                 }
             }
+            _ if kind == RAIL && super::parting(msg, w) == Some(Parting::Close) => return close_politely(),
             0x0014 if clear_background(hwnd, w as *mut c_void) => return 1, // WM_ERASEBKGND
             0x0083 if w != 0 => return 0, // WM_NCCALCSIZE: the whole borderless window is client area.
             0x0082 => unsafe {
