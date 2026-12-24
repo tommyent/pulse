@@ -1,4 +1,4 @@
-// Run: swiftc Sources/Pulse/Inbox.swift Sources/Pulse/Arrivals.swift Checks/InboxChecks.swift -o /tmp/pulse-inbox-check && /tmp/pulse-inbox-check
+// Run: swiftc Sources/Pulse/Inbox.swift Sources/Pulse/Arrivals.swift Sources/Pulse/InboxLaunch.swift Checks/InboxChecks.swift -o /tmp/pulse-inbox-check && /tmp/pulse-inbox-check
 import Foundation
 
 @main
@@ -131,6 +131,28 @@ enum InboxChecks {
         assert(Arrivals.swell(at: Arrivals.length - 0.001) < 0.001)   // no jump as it stops
         assert(Arrivals.length / Arrivals.period == (Arrivals.length / Arrivals.period).rounded())
 
-        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app, the card's rows, the live feed, thread ids, arrivals and the pulse")
+        // Plannotator, and the Inbox server it leaves running, count as their own, not as Pulse's (Vitals, Activity
+        // Monitor): macOS's own answer to who is responsible for the child
+        typealias Responsible = @convention(c) (pid_t) -> pid_t
+        guard let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
+        else { fatalError("this macOS has no responsibility_get_pid_responsible_for_pid to check with") }
+        let responsible = unsafeBitCast(found, to: Responsible.self)
+        guard let child = InboxLaunch.spawn(URL(fileURLWithPath: "/bin/sleep"), ["30"], environment: [:])
+        else { fatalError("couldn't start /bin/sleep") }
+        let owner = responsible(child)
+        kill(child, SIGTERM)
+        var raw: Int32 = 0
+        waitpid(child, &raw, 0)
+        assert(owner == child, "the child counts as \(owner)'s (this check is \(getpid())), not its own")
+        assert(InboxLaunch.status(raw) == SIGTERM)
+        // run: the exit code reaches `done`, as Process's terminationStatus did; a missing program doesn't start
+        final class Box: @unchecked Sendable { var code: Int32 = -1 }
+        let box = Box(), exited = DispatchSemaphore(value: 0)
+        let started = InboxLaunch.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "exit 3"], environment: [:]) { box.code = $0; exited.signal() }
+        assert(started && exited.wait(timeout: .now() + 10) == .success && box.code == 3, "exit status \(box.code)")
+        let missing = InboxLaunch.run(URL(fileURLWithPath: "/nonexistent/plannotator"), [], environment: [:])
+        assert(!missing)
+
+        print("Inbox checks passed: waiting count from the stopped, holding and waiting sections, colour, tick, unreadable formats, list URL, turned on, the Inbox app, the card's rows, the live feed, thread ids, arrivals and the pulse, Plannotator started as its own process")
     }
 }

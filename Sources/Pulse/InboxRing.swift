@@ -219,18 +219,14 @@ final class InboxMonitor: ObservableObject {
         NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    /// Runs Plannotator with only the environment it needs; `then`, on the main actor, once it has exited.
+    /// Runs Plannotator with only the environment it needs, as a process of its own (`InboxLaunch`), so the Inbox server
+    /// it may leave running isn't counted as Pulse's; `then`, on the main actor, once it has exited.
     private static func plannotator(_ arguments: [String], then: (@MainActor @Sendable (Int32) -> Void)? = nil) {
         guard let executable = executable() else { return }
-        let p = Process()
-        p.executableURL = executable
-        p.arguments = arguments
         let allowed: Set = ["HOME", "PATH", "TMPDIR", "LANG", "USER", "LOGNAME"]
-        p.environment = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) || $0.key.hasPrefix("LC_") }
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        if let then { p.terminationHandler = { p in let status = p.terminationStatus; Task { @MainActor in then(status) } } }
-        do { try p.run() } catch { log.error("inbox: couldn't run plannotator: \(error.localizedDescription, privacy: .public)") }
+        let environment = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) || $0.key.hasPrefix("LC_") }
+        let done: (@Sendable (Int32) -> Void)? = then.map { then in { @Sendable status in Task { @MainActor in then(status) } } }
+        if !InboxLaunch.run(executable, arguments, environment: environment, done: done) { log.error("inbox: couldn't run plannotator") }
     }
 
     /// The Inbox's web app for the port in its record, if one is installed.
