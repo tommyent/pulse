@@ -985,7 +985,7 @@ struct OverlayView: View {
     /// The cup is on the rail: after the rings, only while grown (pausing breaks is a choice, never something that pops up
     /// on hover), and on a rail of only what needs you while a break counts down.
     private var cupShown: Bool {
-        breaks.settings.enabled && !state.tuckedAway && (shownItems.map { $0.contains("breaks") } ?? expanded)
+        breaks.settings.enabled && !state.tuckedAway && (shownItems(voiceOn: voiceOn).map { $0.contains("breaks") } ?? expanded)
     }
     @State private var itemFrames: [String: CGRect] = [:]   // the pet, each ring and the cup, so a tail points at its own
     /// "battery", "agents" or "inbox": the open card is that ring's. In AppState, where the agents shortcut can open it too.
@@ -1028,12 +1028,12 @@ struct OverlayView: View {
     }
 
     /// What the rail shows; nil when that's everything. An open card's own item is always there for it to point at.
-    private var shownItems: Set<String>? {
+    func shownItems(voiceOn: Bool) -> Set<String>? {
         guard state.persisted.railView == .needsYou else { return nil }
         var shown = state.railItems.isEmpty ? RailItem.shown(railItems, before: []) : state.railItems
         // with the countdown, not just after it (`updateRailItems`): the panel has made room for both by then
         if breaks.phase.isCountdown, !inUse, !awaitingRail { shown.insert("breaks") }
-        if state.petVisible { shown.insert("pet") }
+        if state.petVisible || voiceOn { shown.insert("pet") }
         if state.cardVisible { shown.insert(sideCard ?? ringKey(state.selected, pool: state.selectedPool)) }
         return shown
     }
@@ -1272,7 +1272,7 @@ struct OverlayView: View {
         let layout = vertical
             ? AnyLayout(VStackLayout(spacing: expanded ? 12 : 10))
             : AnyLayout(HStackLayout(spacing: expanded ? 16 : 10))
-        let shownItems = shownItems
+        let shownItems = shownItems(voiceOn: voiceOn)
         func shows(_ item: String) -> Bool { shownItems?.contains(item) ?? true }
         // always expanded, the wallpaper is read at the rail's own size: it never rests at the small one
         let resting = state.persisted.railView == .expanded ? nil : compactRailSize.flatMap { ($0.height >= $0.width) == vertical ? $0 : nil }
