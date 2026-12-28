@@ -170,6 +170,8 @@ final class OverlayHostingView: NSHostingView<AnyView> {
         item.representedObject = action
         return item
     }
+
+    static var quit: NSMenuItem { item("Quit \(PulseStorage.appName)") { NSApp.terminate(nil) } }
 }
 
 /// CADisplayLink calls an Objective-C selector; this hands each frame to a closure.
@@ -357,19 +359,30 @@ final class OverlayController {
         }
     }
 
-    /// A right-click or Control-click on the menu bar icon opens a menu with Settings: SwiftUI's MenuBarExtra has no
-    /// such click of its own. True when it took the click.
+    /// A right-click or Control-click on the menu bar icon opens Pulse's own menu, with Quit: SwiftUI's MenuBarExtra has
+    /// no such click of its own. True when it took the click.
     private func iconMenu(_ event: NSEvent) -> Bool {
         guard event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
               let window = event.window, window.className.contains("StatusBar"), let openSettings else { return false }
         let menu = NSMenu()
-        menu.addItem(MenuAction.item("Settings…", openSettings))
+        menu.autoenablesItems = false   // or AppKit enables every item that has a target
+        let show = MenuAction.item("Show rings on desktop") { [state] in state.persisted.showOverlay.toggle() }
+        show.state = state.persisted.showOverlay ? .on : .off
+        let tucked = state.tuckedBinding
+        let minimize = MenuAction.item("Minimize rings to edge") { tucked.wrappedValue.toggle() }
+        minimize.state = tucked.wrappedValue ? .on : .off
+        minimize.isEnabled = state.persisted.showOverlay
+        let updates = MenuAction.item("Check for Updates…") { Updates.shared.checkForUpdates() }
+        updates.isEnabled = Updates.shared.canCheckForUpdates
+        menu.items = [show, minimize, .separator(), MenuAction.item("Settings…", openSettings),
+                      MenuAction.item("About \(PulseStorage.appName)") { AboutPulse.show() }, updates,
+                      .separator(), MenuAction.quit]
         menu.popUp(positioning: nil, at: CGPoint(x: window.frame.minX, y: window.frame.minY - 4), in: nil)
         return true
     }
 
-    /// A right-click or Control-click on the rail opens a menu with how much of it shows, and pausing or resuming breaks,
-    /// for when the cup isn't on it. True when it took the click.
+    /// A right-click or Control-click on the rail opens a menu with how much of it shows, pausing or resuming breaks, for
+    /// when the cup isn't on it, and Quit. True when it took the click.
     private func railMenu(_ event: NSEvent) -> Bool {
         guard event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
               event.window === panel, NSApp.modalWindow == nil, !state.tuckedAway, !state.dragging else { return false }
@@ -394,6 +407,8 @@ final class OverlayController {
                 menu.addItem(pause)
             }
         }
+        menu.addItem(.separator())
+        menu.addItem(MenuAction.quit)
         open(menu, beside: CGRect(origin: point, size: .zero))
         return true
     }
