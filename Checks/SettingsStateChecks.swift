@@ -280,13 +280,13 @@ enum SettingsStateChecks {
     /// A row has about 133 points for the name, the folder and the Mac. Whichever is too long for that, the others still
     /// show.
     @MainActor private static func checkAgentTitle() {
-        func drawn(_ name: String, _ folder: String, on host: String = "") -> Data {
+        func drawn(_ name: String, _ folder: String, on host: String = "", width: CGFloat = 133) -> Data {
             var a = BreakAgent(id: "a", app: .claude, blocked: false)
             a.label = name
             a.folder = folder
             a.host = host
             let renderer = ImageRenderer(content: AgentTitle(row: .init(agent: a, state: .working))
-                .frame(width: 133, alignment: .leading).background(Color.white))
+                .frame(width: width, alignment: .leading).background(Color.white))
             renderer.scale = 2
             return NSBitmapImageRep(cgImage: renderer.cgImage!).representation(using: .png, properties: [:])!
         }
@@ -299,6 +299,10 @@ enum SettingsStateChecks {
         assert(drawn(long, deep) != drawn("Water the plants before the weekend", deep), "a long folder leaves the name in sight")
         assert(drawn("Search", "garden", on: "studio-macbook") != drawn("Upload", "garden", on: "studio-macbook"), "so does a long Mac")
         assert(drawn("Search", "garden", on: "studio-macbook") != drawn("Search", "orchard", on: "studio-macbook"), "and the folder too")
+        let narrow = drawn(long, deep, on: "studio-macbook", width: 100)
+        assert(narrow != drawn(long, deep, on: "cellar-macbook", width: 100), "a long wait still leaves room for the Mac after ‘on’")
+        assert(narrow != drawn("Water the plants before the weekend", deep, on: "studio-macbook", width: 100))
+        assert(narrow != drawn(long, "watering-the-plants", on: "studio-macbook", width: 100))
     }
 
     @MainActor private static func checkAgentsCard() {

@@ -393,7 +393,10 @@ struct AgentTitle: View {
             Text(verbatim: row.pane).fontWeight(.medium)
             Group {
                 Text(verbatim: row.folder)
-                if onHost, !host.isEmpty { Text(verbatim: " on \(host)") }
+                if onHost, !host.isEmpty {
+                    Text(verbatim: " on \(host)")
+                        .frame(minWidth: 39, alignment: .leading)   // room for “ on ”, a letter and the ellipsis
+                }
             }
             .foregroundStyle(.pulseSecondary.opacity(grey))
         }
