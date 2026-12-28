@@ -639,7 +639,7 @@ fn rings(ui: &mut Ui, dock: &mut Dock) {
             divider(ui);
             choice(ui, "Rail view", "rail view", &mut dock.view, &crate::dock::RailView::CHOICES);
             ui.label(caption(ui, "Or right-click the rail.")).on_hover_text(
-                "Only what needs me keeps the agents ring on the rail and adds each other ring while it needs you.",
+                "Only what needs me keeps the agents ring on the rail and adds each other ring while it needs you. Point at the rail for all of them.",
             );
             ui.add_space(8.0);
         });

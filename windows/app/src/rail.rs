@@ -852,8 +852,8 @@ impl Rail {
             self.drop_pending |= self.dock != before;
             return None;
         }
-        // Rings join and leave once the pointer and any card are off the rail: one doing so meanwhile would move the
-        // ring about to be clicked. On a pop-up or the countdown it would move that, so they wait there too.
+        // What a rail of only what needs the user shows at rest is read again once the pointer and any card are off the
+        // rail and its pop-ups: a ring that joined or left while the pointer is on a pop-up would move it.
         let needs: Vec<_> = slots.iter().map(|slot| (slot.id.clone(), slot.needs_you)).collect();
         let now = needing(&needs, &self.shown);
         let waits = self.dock.view == RailView::NeedsMe && now != self.shown;
@@ -864,17 +864,15 @@ impl Rail {
             // The pointer can leave where no window hears it, and a pop-up can get shorter under a still one.
             ctx.request_repaint_after(Duration::from_millis(33));
         }
-        for (id, needs) in needs {
-            // The open card's ring is there for it to point at, and an open microphone is never hidden.
-            let joins =
-                self.selected.as_ref().is_some_and(|s| s.slot == id) || (id == SlotId::Pet && needs == Some(true));
-            if joins && !self.shown.contains(&id) {
-                self.shown.push(id);
-            }
+        // An open microphone is never hidden.
+        if needs.contains(&(SlotId::Pet, Some(true))) && !self.shown.contains(&SlotId::Pet) {
+            self.shown.push(SlotId::Pet);
         }
         let needs_me = self.dock.view == RailView::NeedsMe;
         let numbered = needs_me && !tucked;
-        let shown: Vec<_> = slots.iter().map(|slot| !needs_me || self.shown.contains(&slot.id)).collect();
+        let at_rest: Vec<_> = slots.iter().map(|slot| !needs_me || self.shown.contains(&slot.id)).collect();
+        // Grown, it has every ring in every view.
+        let shown: Vec<_> = at_rest.iter().map(|&at_rest| at_rest || expanded).collect();
         let mut places = std::mem::take(&mut self.places);
         for (slot, &shown) in slots.iter().zip(&shown) {
             let known = places.iter().position(|(id, _)| *id == slot.id);
@@ -923,11 +921,13 @@ impl Rail {
             rail_metrics(area, vertical, &rings, if cup { presence(count) } else { 0.0 }, shape)
         };
         let presence = |i: usize| self.places[i].1.value;
-        let full_stride = metrics(Shape::GROWN, &presence).stride;
+        // Both by what the rail ends up with, not by what is on it just now: neither changes halfway through growing.
+        let full_stride = metrics(Shape::GROWN, &|_| 1.0).stride;
         // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
         let stacked = vertical || full_stride < 111.0;
-        // A flat rail that full has no room for numbers beside its small rings either.
-        let room = f32::from(u8::from(vertical || !stacked));
+        // A flat rail that full at rest has no room for numbers beside its small rings either.
+        let rest_stride = metrics(Shape::GROWN, &|i| u8::from(at_rest[i]) as f32).stride;
+        let room = f32::from(u8::from(vertical || rest_stride >= 111.0));
         let shape = Shape { expansion, faces, numbers: self.numbers.value * room };
         let Metrics { size, cross, end, strides, cup: cup_length, .. } = metrics(shape, &presence);
         let docked = |size| {
@@ -1165,13 +1165,15 @@ impl Rail {
                     && (caption_fits || number_at_rest > 0.0)
                     && caption_opacity > 0.0
                 {
-                    let offset = caption_offset + (small_caption - caption_offset) * number_at_rest;
                     let color = if slot.stale { color.gamma_multiply(palette.stale) } else { *color };
                     // 10 points at rest, 15 grown; whole points between, so growing adds only a few sizes to the atlas.
                     let size = (self.caption_font.size - 5.0 * number_at_rest).round();
                     let font = FontId::new(size, self.caption_font.family.clone());
                     let label = painter.layout_no_wrap(text.clone(), font, color);
-                    let pos = align.anchor_size(center + offset, label.size()).min;
+                    // On a full flat rail it goes from beside its small ring to below its large one.
+                    let small_align = if vertical { Align2::CENTER_CENTER } else { Align2::LEFT_CENTER };
+                    let at = |align: Align2, offset| align.anchor_size(center + offset, label.size()).min;
+                    let pos = at(align, caption_offset).lerp(at(small_align, small_caption), number_at_rest);
                     let ink = label.mesh_bounds.translate(pos.to_vec2());
                     let next = ring_center + if vertical { vec2(0.0, stride) } else { vec2(stride, 0.0) };
                     let clearance = ink.distance_to_pos(ring_center).min(ink.distance_to_pos(next)) - diameter * 0.56;
@@ -1973,6 +1975,7 @@ mod tests {
         plugs: Plugs,
         report: UsageReport,
         time: f64,
+        screen: Rect,
         cursor: Option<Pos2>,
         /// Where the windows last heard it was: they hear of moves only.
         heard: Option<Pos2>,
@@ -2044,7 +2047,8 @@ mod tests {
             ctx.enable_accesskit();
             let windows = run_windows(&ctx);
             let (cursor, heard) = (None, None);
-            Self { ctx, rail, plugs, report, time: 0.0, cursor, heard, out: Default::default(), windows }
+            let out = Default::default();
+            Self { ctx, rail, plugs, report, time: 0.0, screen: SCREEN, cursor, heard, out, windows }
         }
 
         fn at(edge: dock::Edge, fraction: f32, view: RailView) -> Self {
@@ -2053,6 +2057,12 @@ mod tests {
 
         fn plug(&mut self, samples: Vec<Sample>) -> &mut Self {
             self.plugs.features = samples.into_iter().map(|s| Box::new(s) as Box<dyn Feature>).collect();
+            self
+        }
+
+        /// A rail of the samples alone, which stays short when it's grown.
+        fn no_accounts(&mut self) -> &mut Self {
+            self.report.providers.clear();
             self
         }
 
@@ -2101,9 +2111,9 @@ mod tests {
                 let info = egui::ViewportInfo { inner_rect: Some(window.frame), ..Default::default() };
                 input.viewports.insert(*id, info);
             }
-            let (rail, plugs, report) = (&mut self.rail, &mut self.plugs, &self.report);
+            let (rail, plugs, report, screen) = (&mut self.rail, &mut self.plugs, &self.report, self.screen);
             self.out = self.ctx.run_ui(input, |ui| {
-                rail.draw(ui, report, plugs, &[SCREEN]);
+                rail.draw(ui, report, plugs, &[screen]);
                 rail.settle(plugs, true);
             });
             self.out.textures_delta.clear();
@@ -2214,43 +2224,128 @@ mod tests {
     }
 
     #[test]
-    fn nothing_joins_or_leaves_under_the_pointer_or_beside_an_open_card() {
+    fn a_grown_rail_of_only_what_needs_the_user_has_every_ring_and_goes_back_at_rest() {
         use SlotId::*;
-        let mut bench = Bench::new(only_what_needs_me(), Scenario::Typical);
         let rail = |inbox, battery| [(Pet, NO), (Agents, NO), (Inbox, inbox), (Battery, battery), (Cup, NO)];
-        bench.needs(&rail(YES, NO)).settle();
-        let rest = bench.length();
-        bench.on_rail();
-        assert_eq!(bench.shown(), [Agents, Inbox], "the pointer brings in none of the rest");
-        assert_eq!(bench.rail.last_frame.unwrap().size(), vec2(76.0, 2.0 * 77.0 + 12.0 + 32.0), "it makes them bigger");
-        assert_eq!(bench.needs(&rail(NO, YES)).settle().shown(), [Agents, Inbox], "answered under the pointer");
-        assert_eq!(bench.point(None).shown(), [Agents, Battery], "what came and went shows once it's gone");
-        assert_eq!(bench.length(), rest);
+        for edge in EDGES {
+            let mut hovered = Bench::at(edge, 0.5, RailView::Hover);
+            hovered.needs(&rail(YES, NO)).settle().on_rail();
+            let mut bench = Bench::at(edge, 0.5, RailView::NeedsMe);
+            bench.needs(&rail(YES, NO)).settle();
+            let rest = bench.rail.last_frame;
+            bench.on_rail();
+            assert_eq!(bench.shown(), hovered.shown(), "{edge:?}");
+            assert_eq!(bench.shown().len(), 10);
+            assert_eq!(bench.rail.last_frame, hovered.rail.last_frame, "as Grow on hover");
+            assert_eq!((bench.numbers(), bench.samples()), (hovered.numbers(), hovered.samples()));
+            assert_eq!(bench.needs(&rail(NO, YES)).settle().shown(), hovered.shown(), "answered under the pointer");
+            assert_eq!(bench.rail.last_frame, hovered.rail.last_frame);
+            assert_eq!(bench.point(None).shown(), [Agents, Battery], "what came and went shows once it's gone");
+            assert_eq!(bench.rail.last_frame, rest);
 
-        bench.on_rail().click(PointerButton::Primary).point(None);
-        assert!(bench.rail.open_card().is_some());
-        assert_eq!(bench.needs(&rail(YES, NO)).settle().shown(), [Agents, Battery], "a card is open");
-        bench.plugs.host.close_card();
-        assert_eq!(bench.settle().shown(), [Agents, Inbox], "and closes with the pointer elsewhere");
+            bench.on_rail().click(PointerButton::Primary).point(None);
+            assert!(bench.rail.open_card().is_some());
+            assert_eq!(bench.needs(&rail(YES, NO)).settle().shown(), hovered.shown(), "a card is open");
+            bench.plugs.host.close_card();
+            assert_eq!(bench.settle().shown(), [Agents, Inbox], "and closes with the pointer elsewhere");
+
+            bench.on_rail().click(PointerButton::Secondary).point(None);
+            assert!(bench.menu().is_some());
+            assert_eq!(bench.shown(), hovered.shown(), "its menu is open");
+        }
     }
 
     #[test]
-    fn an_open_cards_ring_is_there_and_a_call_keeps_the_pet() {
+    fn a_minimized_rail_of_only_what_needs_the_user_has_every_ring_once_it_peeks_out() {
+        use SlotId::*;
+        for edge in EDGES {
+            let mut bench = Bench::at(edge, 0.5, RailView::NeedsMe);
+            bench.rail.dock.tucked = true;
+            bench.needs(&[(Agents, NO), (Inbox, YES), (Battery, NO), (Cup, NO)]).settle();
+            let sliver = bench.rail.last_frame;
+            for (peek, count) in [(false, 2), (true, 9)] {
+                bench.rail.dock.peek = peek;
+                bench.on_rail();
+                (0..40).for_each(|_| bench.frame(vec![]));
+                assert_eq!(bench.shown().len(), count, "{edge:?}, peeks: {peek}");
+                assert_eq!(bench.point(None).shown(), [Agents, Inbox]);
+                assert_eq!(bench.rail.last_frame, sliver);
+            }
+        }
+    }
+
+    #[test]
+    fn the_rings_come_and_go_as_the_rail_grows_and_shrinks_with_no_jump_on_a_full_one() {
+        use SlotId::*;
+        for (edge, width) in [(dock::Edge::Right, 1600.0), (dock::Edge::Top, 1600.0), (dock::Edge::Top, 900.0)] {
+            let mut bench = Bench::at(edge, 0.5, RailView::NeedsMe);
+            bench.screen.max.x = width;
+            bench.needs(&[(Agents, NO), (Inbox, YES), (Battery, NO), (Cup, NO)]).settle();
+            crate::set_reduced_motion(&bench.ctx, false);
+            // Where the first ring's number is, from that ring: none while there's no room for it.
+            let axis = usize::from(edge.vertical());
+            let number = |bench: &Bench| {
+                let (numbers, rings) = (bench.numbers(), bench.samples());
+                let its = numbers.iter().map(|(_, n)| n.center()).find(|n| n[axis] < rings[1].center()[axis]);
+                its.map(|n| n - rings[0].center())
+            };
+            let (window, rest) = (bench.rail.window_frame, bench.settle().length());
+            assert_eq!(bench.numbers().len(), 2, "{edge:?} {width}: the few at rest have their numbers beside them");
+            let beside = number(&bench).unwrap();
+            assert!(beside[axis] > 20.0 && beside[1 - axis].abs() < 3.0, "{edge:?} {width}: {beside:?}");
+            for grows in [true, false] {
+                bench.cursor = grows.then(|| bench.rail.last_frame.unwrap().center());
+                let mut lengths = vec![bench.length()];
+                let mut at = number(&bench);
+                for _ in 0..60 {
+                    bench.frame(vec![]);
+                    lengths.push(bench.length());
+                    let before = std::mem::replace(&mut at, number(&bench));
+                    if let Some((before, at)) = before.zip(at) {
+                        assert!((at - before).length() < 8.0, "{edge:?} {width}: from {before:?} to {at:?}");
+                    }
+                    assert_eq!(bench.rail.window_frame, window);
+                    let comes = &bench.rail.places.iter().find(|(id, _)| *id == Battery).unwrap().1;
+                    assert_eq!(comes.value, bench.rail.growth.value, "{edge:?} {width}: one movement");
+                }
+                assert!(lengths.is_sorted_by(|a, b| if grows { a <= b } else { a >= b }), "{edge:?}: {lengths:?}");
+                let way = (lengths[60] - lengths[0]).abs();
+                let step = lengths.windows(2).map(|l| (l[1] - l[0]).abs()).fold(0.0, f32::max);
+                assert!(way > 100.0 && step < way / 5.0, "{edge:?} {width}: {step} of {way} at once");
+                if grows {
+                    // Below the rings on the full flat rail, and beside them on one with room.
+                    let ring = bench.samples()[0].center().y;
+                    let below = bench.numbers().iter().all(|(_, number)| number.center().y > ring + 15.0);
+                    assert_eq!(below, width == 900.0 || edge.vertical(), "{edge:?} {width}");
+                }
+            }
+            assert_eq!(bench.length(), rest);
+        }
+    }
+
+    #[test]
+    fn a_call_keeps_the_pet_and_a_card_leaves_no_ring_behind() {
         use SlotId::*;
         let mut bench = Bench::new(only_what_needs_me(), Scenario::Typical);
-        let rail = |pet| [(Pet, pet), (Agents, NO), (Inbox, NO), (Battery, NO)];
+        let rail = |pet| [(Pet, pet), (Agents, NO), (Inbox, None), (Battery, NO)];
         bench.needs(&rail(NO)).settle();
-        bench.plugs.host.open_card(Pet); // its shortcut
-        assert_eq!(bench.settle().shown(), [Pet, Agents]);
-        assert_eq!(bench.rail.open_card(), Some(&Pet));
-        bench.needs(&rail(YES)).settle();
-        bench.plugs.host.open_card(Agents);
-        assert_eq!(bench.settle().shown(), [Pet, Agents], "another card hides no open microphone");
-        bench.plugs.host.close_card();
-        assert_eq!(bench.settle().shown(), [Pet, Agents]);
+        for card in [Pet, Inbox] {
+            bench.plugs.host.open_card(card.clone()); // its shortcut
+            assert!(bench.settle().shown().contains(&card));
+            assert_eq!(bench.rail.open_card(), Some(&card));
+            bench.plugs.host.close_card();
+            assert_eq!(bench.settle().shown(), [Agents], "{card:?}");
+        }
+        assert_eq!(bench.needs(&rail(YES)).settle().shown(), [Pet, Agents]);
         assert_eq!(bench.needs(&rail(NO)).settle().shown(), [Agents], "the call ended");
-        bench.on_rail();
-        assert_eq!(bench.needs(&rail(YES)).settle().shown(), [Pet, Agents], "a call that starts under the pointer");
+
+        let calls = |needs_you| {
+            let agents = Sample { popup: Some(Spot::Slot(Agents)), ..Sample::new(Agents) };
+            vec![agents, Sample { needs_you, ..Sample::new(Pet) }]
+        };
+        let popup = bench.plug(calls(NO)).settle().window(popup_id(&Agents)).unwrap().frame;
+        assert_eq!(bench.point(Some(popup.center())).shown(), [Agents]);
+        assert_eq!(bench.plug(calls(YES)).settle().shown(), [Pet, Agents], "a call that starts beside the pop-up");
     }
 
     #[test]
@@ -2258,7 +2353,7 @@ mod tests {
         use dock::Edge::*;
         for edge in [Left, Right, Top, Bottom] {
             let mut bench = Bench::new(Dock { edge, ..only_what_needs_me() }, Scenario::Typical);
-            bench.needs(&[(SlotId::Agents, NO), (SlotId::Inbox, YES)]).settle();
+            bench.no_accounts().needs(&[(SlotId::Agents, NO), (SlotId::Inbox, YES)]).settle();
             for (hover, font, ring) in [(false, 10.0, 28.0), (true, 15.0, 52.0)] {
                 if hover {
                     bench.on_rail();
@@ -2404,7 +2499,7 @@ mod tests {
         assert!(bench.menu().is_none(), "a press on the rail");
         bench.button(PointerButton::Primary, false);
         bench.settle();
-        assert_eq!(bench.rail.open_card(), Some(&SlotId::Agents));
+        assert!(bench.rail.open_card().is_some());
         open(&mut bench);
         assert_eq!(bench.rail.open_card(), None, "the menu takes the card's place");
         bench.plugs.host.open_card(SlotId::Inbox);
@@ -2652,7 +2747,7 @@ mod tests {
             let mut bench = Bench::at(dock::Edge::Bottom, 1.0, RailView::NeedsMe);
             bench.rail.dock.look = look;
             let agents = Sample { popup: Some(Spot::Slot(SlotId::Agents)), ..Sample::new(SlotId::Agents) };
-            bench.plug(vec![agents, counting_down()]).settle().on_rail();
+            bench.no_accounts().plug(vec![agents, counting_down()]).settle().on_rail();
             let rail = bench.rail.last_frame.unwrap();
             bench.point(Some(rail.right_center() - vec2(3.0, 0.0))).click(PointerButton::Secondary).settle();
             let menu = bench.menu().unwrap();
@@ -2695,7 +2790,7 @@ mod tests {
                 for card in [false, true] {
                     let agents = Sample { popup: Some(Spot::Slot(SlotId::Agents)), ..Sample::new(SlotId::Agents) };
                     let mut bench = Bench::at(edge, position, RailView::NeedsMe);
-                    bench.plug(vec![agents, counting_down()]).settle();
+                    bench.no_accounts().plug(vec![agents, counting_down()]).settle();
                     let mut id = ViewportId::from_hash_of(("pop-up", &SlotId::Agents));
                     if card {
                         bench.plugs.host.open_card(SlotId::Agents);
@@ -2772,7 +2867,7 @@ mod tests {
                     }
                     (0..60).for_each(|_| bench.frame(vec![]));
                     assert_eq!(place(&bench), still, "{what}: however long it stays");
-                    assert_eq!(bench.shown().contains(&Inbox), view == RailView::Hover, "{what}");
+                    assert_eq!(bench.shown().len(), 8, "{what}: every ring");
                     let again = bench.out.viewport_output[&ViewportId::ROOT].repaint_delay;
                     assert!(again <= Duration::from_millis(33), "{what}: no window may hear it leave");
                     bench
