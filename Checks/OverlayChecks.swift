@@ -469,6 +469,23 @@ enum OverlayChecks {
         assert(!following, "new text never pulls back a reader who scrolled up")
         following = transcriptFollows(following, oldOffset: 600, offset: 1040, visible: 260, content: 1300)
         assert(following, "back at the bottom, it follows again")
-        print("Overlay checks passed: docking, throws, tucks, glides, expansion, displays, persistence, pop-out dismissal, reset labels and transcript following")
+        // Beside the rail: a card's middle and the break countdown's land on their own items (measured from the rail's
+        // middle), within the rail's length, the countdown always past the card.
+        let short: CGFloat = 238, cup: CGFloat = 91   // three small rings and the cup, 28 pt from the rail's end
+        assert(besideRail(short, card: nil, countdown: (52, cup)) == (0, 91), "the countdown lines up with the cup")
+        assert(besideRail(short, card: nil, countdown: (52, nil)) == (0, 0), "no cup on the rail: its middle")
+        assert(besideRail(short, card: nil, countdown: (165, cup)) == (0, 36.5), "a wide one stops at the rail's end")
+        assert(besideRail(117, card: nil, countdown: (165, 30)) == (0, 0), "wider than the rail: centred on it")
+        assert(besideRail(340, card: (110, -132), countdown: nil) == (-115, 0), "a card alone, as before")
+        assert(besideRail(340, card: (110, 40), countdown: nil) == (40, 0))
+        assert(besideRail(340, card: (400, -132), countdown: nil) == (0, 0))
+        // both: stacked, card first; each moves only away from the other
+        let both = besideRail(short, card: (52, -91), countdown: (52, cup))
+        assert(both == (-60, 60) && -31 + both.card == -91 && 31 + both.countdown == cup, "each at its own item")
+        let tall = besideRail(short, card: (300, -91), countdown: (52, cup))
+        assert(tall == (0, 0), "no room to move: the stack as it is")
+        let low = besideRail(340, card: (110, 90), countdown: (52, 132))
+        assert(low.card == 0 && low.countdown == 72, "a card low on the rail stays clear of the countdown")
+        print("Overlay checks passed: docking, throws, tucks, glides, expansion, displays, persistence, pop-out dismissal, what's beside the rail, reset labels and transcript following")
     }
 }

@@ -8,6 +8,26 @@ func overlayClickIsOutside(_ point: CGPoint, in bounds: CGRect, rail: CGRect, ca
     bounds.contains(point) && !rail.contains(point) && card?.contains(point) != true
 }
 
+/// How far along the rail an open card and a break's countdown move from their stack (the card first, both centred on the
+/// rail) so each one's middle is at its own `item`, given from the rail's middle; nil = no item to line up with. Both stay
+/// within the rail's length, or their stack's if that's longer, so inside the panel; with both, each moves only away from
+/// the other, so they never overlap.
+func besideRail(_ rail: CGFloat, card: (length: CGFloat, item: CGFloat?)?, countdown: (length: CGFloat, item: CGFloat?)?,
+                gap: CGFloat = 10) -> (card: CGFloat, countdown: CGFloat) {
+    let stack = (card?.length ?? 0) + (countdown?.length ?? 0) + (card != nil && countdown != nil ? gap : 0)
+    let half = max(rail, stack) / 2
+    var moves: (card: CGFloat, countdown: CGFloat) = (0, 0)
+    if let card, let item = card.item {
+        let rest = (card.length - stack) / 2
+        moves.card = min(max(item - rest, card.length / 2 - half - rest), countdown == nil ? half - card.length / 2 - rest : 0)
+    }
+    if let countdown, let item = countdown.item {
+        let rest = (stack - countdown.length) / 2
+        moves.countdown = min(max(item - rest, card == nil ? countdown.length / 2 - half - rest : 0), half - countdown.length / 2 - rest)
+    }
+    return moves
+}
+
 /// The pet's transcript follows new text while its reader is at the bottom. Only the reader's own scroll (the
 /// offset moving) changes that: content growing, even several times in a row, or the card resizing keeps it.
 func transcriptFollows(_ following: Bool, oldOffset: CGFloat, offset: CGFloat, visible: CGFloat, content: CGFloat) -> Bool {

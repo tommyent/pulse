@@ -14,8 +14,11 @@ struct PillShape: Shape {
     static let tailWidth: CGFloat = 7
     var edge: Edge = .trailing
     var maxRadius: CGFloat = .infinity   // a taller pill keeps round corners instead of turning into a stadium
+    var at: CGFloat? = nil   // where a tail on the long, flat side sits along it; nil = the middle
     func path(in rect: CGRect) -> Path {
         let t = Self.tailWidth
+        let round = (rect.height - t) / 2
+        let x = rect.minX + min(max(at ?? rect.width / 2, round), rect.width - round)
         let body: CGRect
         var tail = Path()
         switch edge {
@@ -27,10 +30,10 @@ struct PillShape: Shape {
             tail.move(to: CGPoint(x: body.minX + 4, y: rect.midY - 8)); tail.addLine(to: CGPoint(x: 0, y: rect.midY)); tail.addLine(to: CGPoint(x: body.minX + 4, y: rect.midY + 8))
         case .top:
             body = CGRect(x: 0, y: t, width: rect.width, height: rect.height - t)
-            tail.move(to: CGPoint(x: rect.midX - 8, y: body.minY + 4)); tail.addLine(to: CGPoint(x: rect.midX, y: 0)); tail.addLine(to: CGPoint(x: rect.midX + 8, y: body.minY + 4))
+            tail.move(to: CGPoint(x: x - 8, y: body.minY + 4)); tail.addLine(to: CGPoint(x: x, y: 0)); tail.addLine(to: CGPoint(x: x + 8, y: body.minY + 4))
         case .bottom:
             body = CGRect(x: 0, y: 0, width: rect.width, height: rect.height - t)
-            tail.move(to: CGPoint(x: rect.midX - 8, y: body.maxY - 4)); tail.addLine(to: CGPoint(x: rect.midX, y: rect.maxY)); tail.addLine(to: CGPoint(x: rect.midX + 8, y: body.maxY - 4))
+            tail.move(to: CGPoint(x: x - 8, y: body.maxY - 4)); tail.addLine(to: CGPoint(x: x, y: rect.maxY)); tail.addLine(to: CGPoint(x: x + 8, y: body.maxY - 4))
         }
         tail.closeSubpath()
         return Path(roundedRect: body, cornerRadius: min(body.height / 2, maxRadius)).union(tail)
@@ -43,6 +46,7 @@ struct BreakPill: View {
     @Environment(\.pulseSkin) private var skin
     @ObservedObject var controller: BreakController
     var tail: Edge = .trailing
+    var tailAt: CGFloat? = nil
     var onFrame: ((CGRect) -> Void)? = nil   // beside the rail, so the rail can tell a click here from a click away
 
     var body: some View {
@@ -97,7 +101,8 @@ struct BreakPill: View {
             .padding(.leading, 7).padding(.trailing, 12)
             .frame(height: 52)
             .padding(Edge.Set(tail), PillShape.tailWidth)
-            .pulseSurface(in: PillShape(edge: tail), followsWallpaperCrop: false)
+            .pulseSurface(in: PillShape(edge: tail, at: tailAt), followsWallpaperCrop: false)
+            .geometryGroup()   // it moves as one: the ring's own one-second animation would trail behind
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame?($0) }
             .transition(.asymmetric(insertion: shrink, removal: shrink.combined(with: .opacity)))   // fades as it shrinks back into the rail
         }

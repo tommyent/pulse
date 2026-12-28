@@ -970,7 +970,6 @@ struct OverlayView: View {
     @State private var exitWatch: Task<Void, Never>?
     @State private var awaitingRail = false   // came in beside the agents pop-up: the rail grows once reached
     @State private var sliverRest = SliverRest()   // tucked: a rest on the sliver under way
-    @State private var cupFrame = CGRect.zero
 
     /// The pointer is on the rail, or a card is open beside it.
     private var inUse: Bool { state.hoveringOverlay || state.cardVisible || state.petVisible }
@@ -981,7 +980,14 @@ struct OverlayView: View {
     private var showsInbox: Bool { state.persisted.showInbox == true && inbox.found }
     /// The agents pop-up beside the ring: someone needs you, and no card is open (one would list the same agents).
     private var popupShown: Bool { showsAgents && !agents.popup.isEmpty && !state.cardVisible && !state.petVisible }
-    @State private var itemFrames: [String: CGRect] = [:]   // the pet and each ring, so a card's tail points at its own
+    /// The agents pop-up or a break's countdown is beside the rail: a rail growing as the pointer heads for one would move it.
+    private var waitsForRail: Bool { popupShown || breaks.phase.isCountdown }
+    /// The cup is on the rail: after the rings, only while grown (pausing breaks is a choice, never something that pops up
+    /// on hover), and on a rail of only what needs you while a break counts down.
+    private var cupShown: Bool {
+        breaks.settings.enabled && !state.tuckedAway && (shownItems.map { $0.contains("breaks") } ?? expanded)
+    }
+    @State private var itemFrames: [String: CGRect] = [:]   // the pet, each ring and the cup, so a tail points at its own
     /// "battery", "agents" or "inbox": the open card is that ring's. In AppState, where the agents shortcut can open it too.
     private var sideCard: String? {
         get { state.sideCard }
@@ -990,6 +996,9 @@ struct OverlayView: View {
     @State private var cardFrame = CGRect.zero
     @State private var compactRailSize: CGSize?
     @State private var railFrame = CGRect.zero
+    @State private var railSpan = CGRect.zero   // the rail with Preview's mark: what a card and the countdown are centred on
+    @State private var pillFrame = CGRect.zero   // a break's countdown
+    @State private var pillMove: CGFloat = 0   // its last move to the cup: one leaving shrinks there, not at the middle
 
     private func ringKey(_ id: AccountID, pool: Int) -> String { pool == 0 ? id.rawValue : "\(id.rawValue).\(pool)" }
 
@@ -1022,6 +1031,8 @@ struct OverlayView: View {
     private var shownItems: Set<String>? {
         guard state.persisted.railView == .needsYou else { return nil }
         var shown = state.railItems.isEmpty ? RailItem.shown(railItems, before: []) : state.railItems
+        // with the countdown, not just after it (`updateRailItems`): the panel has made room for both by then
+        if breaks.phase.isCountdown, !inUse, !awaitingRail { shown.insert("breaks") }
         if state.petVisible { shown.insert("pet") }
         if state.cardVisible { shown.insert(sideCard ?? ringKey(state.selected, pool: state.selectedPool)) }
         return shown
@@ -1031,16 +1042,18 @@ struct OverlayView: View {
     /// about to be clicked. After this update, so the panel can make room before SwiftUI lays the change out.
     private func updateRailItems() {
         DispatchQueue.main.async {
-            guard !inUse else { return }
+            guard !inUse, !awaitingRail else { return }
             let now = RailItem.shown(railItems, before: state.railItems)
             if now != state.railItems { state.railItems = now }
         }
     }
 
     /// The tail's position along the card's edge: at the rail item that opened the card.
-    private func tailAt(_ item: String) -> CGFloat? {
-        guard let target = itemFrames[item], cardFrame != .zero else { return nil }
-        return ringCentre(target) - (state.dock.isVertical ? cardFrame.minY : cardFrame.minX)
+    private func tailAt(_ item: String) -> CGFloat? { tailAt(item, on: cardFrame) }
+
+    private func tailAt(_ item: String, on frame: CGRect) -> CGFloat? {
+        guard let target = itemFrames[item], frame != .zero else { return nil }
+        return ringCentre(target) - (state.dock.isVertical ? frame.minY : frame.minX)
     }
 
     /// An item is its ring with the percentage under it (vertical rail) or to its right (horizontal): the tail points at the ring.
@@ -1048,15 +1061,23 @@ struct OverlayView: View {
         (state.dock.isVertical ? item.minY : item.minX) + min(item.width, item.height) / 2
     }
 
-    /// How far along the rail an open card moves so its tail lands on the item that opened it. A card centred on a
-    /// long rail couldn't reach the items near its ends. It stays within the rail's length, so inside the panel, and
-    /// doesn't move while a break's countdown shares its column.
-    private func cardShift(_ item: String) -> CGFloat {
-        guard let target = itemFrames[item], cardFrame != .zero, railFrame != .zero, !breaks.phase.isCountdown else { return 0 }
+    /// The rail item an open card, or the agents pop-up, belongs to.
+    private var openItem: String? {
+        state.petVisible ? "pet" : popupShown ? "agents"
+            : state.cardVisible ? sideCard ?? ringKey(state.selected, pool: state.selectedPool) : nil
+    }
+
+    /// How far along the rail an open card moves so its tail lands on the item that opened it, and a break's countdown so
+    /// its tail lands on the cup (`besideRail`). Centred on a long rail, neither could reach the items near its ends.
+    private var besideMoves: (card: CGFloat, countdown: CGFloat) {
         let vertical = state.dock.isVertical
-        let room = (vertical ? railFrame.height - cardFrame.height : railFrame.width - cardFrame.width) / 2
-        guard room > 0 else { return 0 }
-        return min(max(ringCentre(target) - (vertical ? railFrame.midY : railFrame.midX), -room), room)
+        func part(_ item: String?, _ frame: CGRect) -> (length: CGFloat, item: CGFloat?) {
+            let target = item.flatMap { frame == .zero || railSpan == .zero ? nil : itemFrames[$0] }
+            return (vertical ? frame.height : frame.width,
+                    target.map { ringCentre($0) - (vertical ? railSpan.midY : railSpan.midX) })
+        }
+        return besideRail(vertical ? railSpan.height : railSpan.width, card: openItem.map { part($0, cardFrame) },
+                          countdown: breaks.phase.isCountdown ? part(cupShown ? "breaks" : nil, pillFrame) : nil)
     }
 
     var body: some View {
@@ -1065,8 +1086,9 @@ struct OverlayView: View {
             .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: state.hoveringOverlay)
             .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: state.persisted.railView)
             .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: state.railItems)
+            .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: cupShown)
             .onChange(of: railItems, initial: true) { updateRailItems() }
-            .onChange(of: inUse) { updateRailItems() }   // let go: what came or went meanwhile shows
+            .onChange(of: inUse || awaitingRail) { updateRailItems() }   // let go: what came or went meanwhile shows
             .onReceive(CodexPetSession.shared.$voiceState.map { $0 != .off }.removeDuplicates()) { voiceOn = $0 }
     }
 
@@ -1084,7 +1106,11 @@ struct OverlayView: View {
             // The card sits on the far side of the rail from the docked edge, its tail pointing at the rail. A ForEach keeps
             // the rail one view on every edge, so a drop's animation moves its rings into the new layout.
             ForEach(state.dock == .top || state.dock == .left ? ["rail", "card"] : ["card", "rail"], id: \.self) { part in
-                if part == "rail" { railWithMark } else { card(tail: tail) }
+                if part == "rail" {
+                    railWithMark.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { railSpan = $0 }
+                } else {
+                    card(tail: tail)
+                }
             }
         }
         // A drop animates layout inside its glide's box, a hover inside its morph's box (see body).
@@ -1095,9 +1121,9 @@ struct OverlayView: View {
             exitWatch?.cancel(); exitWatch = nil
             awaitingRail = false
             if over {
-                // beside the agents pop-up the rail grows only once the pointer is on it (below): on the way to the
-                // pop-up the pointer crosses the panel's margin first, and a rail growing then would move its rows
-                if popupShown, !expanded { awaitingRail = true; return }
+                // beside the agents pop-up or a countdown the rail grows only once the pointer is on it (below): on the way
+                // there the pointer crosses the panel's margin first, and a rail growing then would move its rows or its ×
+                if waitsForRail, !expanded { awaitingRail = true; return }
                 state.hoveringOverlay = true
                 return
             }
@@ -1108,7 +1134,7 @@ struct OverlayView: View {
             // pointer is watched until it really leaves.
             guard pointerInside?() == true else { return state.collapseOverlay() }
             // the agents pop-up shrinking under the pointer is such an exit: the rail still grows once it's reached
-            if popupShown, !expanded { awaitingRail = true }
+            if waitsForRail, !expanded { awaitingRail = true }
             // shortcut: a 250 ms check, only after an exit the pointer didn't make
             exitWatch = Task { @MainActor in
                 while !Task.isCancelled, pointerInside?() == true { try? await Task.sleep(for: .milliseconds(250)) }
@@ -1150,17 +1176,26 @@ struct OverlayView: View {
         }
     }
 
-    /// A break's countdown grows out of the rail's middle; an open card moves along beside it.
+    /// An open card at its item, then a break's countdown: it grows out of the cup, or the rail's middle with no cup there.
+    /// The cup is the rail's last item, so the countdown comes after the card.
     @ViewBuilder
     private func card(tail: Edge) -> some View {
-        let beside = state.dock.isVertical
-            ? AnyLayout(VStackLayout(alignment: tail == .leading ? .leading : .trailing, spacing: 10))
-            : AnyLayout(HStackLayout(alignment: tail == .top ? .top : .bottom, spacing: 10))
+        let vertical = state.dock.isVertical, counting = breaks.phase.isCountdown
+        let moves = besideMoves, pill = counting ? moves.countdown : pillMove
+        let beside = vertical
+            ? AnyLayout(VStackLayout(alignment: tail == .leading ? .leading : .trailing, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: tail == .top ? .top : .bottom, spacing: 0))
         beside {
-            BreakPill(controller: breaks, tail: tail, onFrame: onPillFrame)
-            let shift = cardShift(state.petVisible ? "pet" : popupShown ? "agents" : sideCard ?? ringKey(state.selected, pool: state.selectedPool))
             usageOrPetCard(tail: tail)
-                .offset(x: state.dock.isVertical ? 0 : shift, y: state.dock.isVertical ? shift : 0)
+                .offset(x: vertical ? 0 : moves.card, y: vertical ? moves.card : 0)
+            // In a box of its own, with the gap inside it: a view leaving the stack itself is dragged along as the stack
+            // closes up, and an empty box takes no room.
+            ZStack {
+                BreakPill(controller: breaks, tail: tail, tailAt: cupShown ? tailAt("breaks", on: pillFrame) : nil,
+                          onFrame: { pillFrame = $0; pillMove = pill; onPillFrame?($0) })
+                    .padding(vertical ? .top : .leading, openItem == nil ? 0 : 10)
+            }
+            .offset(x: vertical ? 0 : pill, y: vertical ? pill : 0)
         }
         // Animated only inside a morph's box, as the hover is: without one (Reduce Motion, a tucked or peeking rail, mid-glide)
         // the panel resizes at once, and a leaving pill would jump with it, so the countdown comes and goes at once.
@@ -1358,12 +1393,10 @@ struct OverlayView: View {
                 .accessibilityValue(reading.summary)
                 .help(reading.summary)
             }
-            // after the rings, only while grown: pausing breaks is a choice, never something that pops up on hover. On a rail
-            // of only what needs you, while a break counts down
-            if shownItems == nil ? expanded : shows("breaks") && !state.tuckedAway, breaks.settings.enabled {
+            if cupShown {
                 let paused = breaks.pausedUntil.flatMap { $0 > .now ? "Paused until \(pauseEnd($0))" : nil }
                 Button {
-                    onBreakMenu?(cupFrame) {
+                    onBreakMenu?(itemFrames["breaks"] ?? .zero) {
                         state.settingsTab = .breaks
                         showSettings(openSettings)
                     }
@@ -1373,7 +1406,7 @@ struct OverlayView: View {
                         .frame(width: expanded ? 44 : compactRing, height: expanded ? 44 : compactRing)
                 }
                 .buttonStyle(.plain)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cupFrame = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames["breaks"] = $0 }
                 .transition(.railExtra)
                 .accessibilityLabel("Breaks")
                 .accessibilityValue(paused ?? "On")
