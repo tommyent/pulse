@@ -619,6 +619,12 @@ fn rings(ui: &mut Ui, dock: &mut Dock) {
                 "The rings slide out while the pointer stays on the sliver, and back when it leaves. Off, only a click brings them back.",
                 &mut dock.peek,
             );
+            divider(ui);
+            choice(ui, "Rail view", "rail view", &mut dock.view, &crate::dock::RailView::CHOICES);
+            ui.label(caption(ui, "Or right-click the rail.")).on_hover_text(
+                "Only what needs me keeps the agents ring on the rail and adds each other ring while it needs you.",
+            );
+            ui.add_space(8.0);
         });
         divider(ui);
         // The usage window reads it too, so it stays on without the rings.
@@ -977,6 +983,7 @@ mod tests {
             "Always on top",
             "Show what’s left",
             PEEK,
+            "Rail view",
             "Agent instructions",
             "Copy agent instructions",
             COPY_VERSION,
@@ -1173,6 +1180,47 @@ mod tests {
         assert!(f64::from(bounds.right()) <= control.x0, "it overlaps its switch");
         assert!(bounds.bottom() < text("Show what’s left").visual_bounding_rect().top());
         assert!(control.x1 <= f64::from(MINIMUM.x));
+    }
+
+    #[test]
+    fn the_rails_view_is_chosen_in_the_rings_pane_and_dimmed_with_the_rings_off() {
+        use crate::dock::RailView;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let marks = Marks::load(&ctx);
+        let service = StubService::new(Scenario::Typical, Duration::ZERO);
+        let mut settings = Settings::new(Pane::Rings);
+        let mut plugs = crate::plug::tests::plugs(&ctx, Vec::new());
+        let mut dock = Dock::default();
+        // The menu's node, the choices it lists, and how many rows its caption takes.
+        let mut render = |dock: &mut Dock, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(MINIMUM.x, 1600.0)));
+            let input = egui::RawInput { screen_rect, events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| settings.draw(ui, &service, dock, &marks, &mut plugs));
+            out.textures_delta.clear();
+            let rows = crate::palette::tests::painted_shapes(&out).iter().find_map(|s| match s {
+                egui::Shape::Text(t) if t.galley.text() == "Or right-click the rail." => Some(t.galley.rows.len()),
+                _ => None,
+            });
+            (out.platform_output.accesskit_update.unwrap().nodes, rows)
+        };
+        type Nodes = Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>;
+        let named = |nodes: &Nodes, name: &str| nodes.iter().find(|(_, n)| n.label() == Some(name)).unwrap().clone();
+        for (view, title) in RailView::CHOICES {
+            let (menu, _) = named(&render(&mut dock, vec![]).0, "Rail view");
+            render(&mut dock, vec![click(menu)]);
+            let (open, _) = render(&mut dock, vec![]);
+            let y = |(_, title): (_, &str)| named(&open, title).1.bounds().unwrap().y0;
+            assert!(RailView::CHOICES.map(y).is_sorted(), "in the Mac's order");
+            // The menu's own text can be the same words: the choice is the last of them.
+            let choice = open.iter().rfind(|(_, n)| n.role() == Role::Button && n.label() == Some(title)).unwrap().0;
+            render(&mut dock, vec![click(choice)]);
+            let (nodes, rows) = render(&mut dock, vec![]);
+            assert_eq!((dock.view, rows), (view, Some(1)));
+            assert_eq!(named(&nodes, "Rail view").1.value(), Some(title));
+        }
+        dock.show = false;
+        assert!(named(&render(&mut dock, vec![]).0, "Rail view").1.is_disabled());
     }
 
     #[test]

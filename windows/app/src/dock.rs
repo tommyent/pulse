@@ -44,6 +44,22 @@ pub enum Look {
     Themes(&'static crate::themes::Worn),
 }
 
+/// How much of the rail shows. Where it's chosen it's in this order, as on the Mac.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RailView {
+    /// The agents ring, and each other one while it needs the user.
+    NeedsMe,
+    /// Every ring, small until the pointer is over the rail.
+    #[default]
+    Hover,
+    Expanded,
+}
+
+impl RailView {
+    pub const CHOICES: [(Self, &'static str); 3] =
+        [(Self::NeedsMe, "Only what needs me"), (Self::Hover, "Grow on hover"), (Self::Expanded, "Always expanded")];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dock {
     pub edge: Edge,
@@ -53,6 +69,7 @@ pub struct Dock {
     pub show: bool,
     pub topmost: bool,
     pub peek: bool,
+    pub view: RailView,
     pub look: Look,
     pub theme: eframe::egui::ThemePreference,
     pub monitor: Option<Pos2>,
@@ -68,6 +85,7 @@ impl Default for Dock {
             show: true,
             topmost: true,
             peek: false,
+            view: RailView::Hover,
             look: Look::Windows,
             theme: Default::default(),
             monitor: None,
@@ -153,14 +171,21 @@ impl Dock {
         let monitor = self.monitor.map_or_else(String::new, |p| format!(" {} {}", p.x, p.y));
         // The saved token predates the Gloss label.
         let look = if self.look == Look::Classic { " Classic" } else { "" };
+        // Named and last: a version that doesn't know it stops reading before it.
+        let view = match self.view {
+            RailView::NeedsMe => " view=needsMe",
+            RailView::Hover => "",
+            RailView::Expanded => " view=expanded",
+        };
         format!(
-            "{:?} {} {} {} {} {} {} {:?}{monitor}{look}\n",
+            "{:?} {} {} {} {} {} {} {:?}{monitor}{look}{view}\n",
             self.edge, self.fraction, self.tucked, self.remaining, self.show, self.topmost, self.peek, self.theme
         )
     }
 
     pub fn decode(text: &str) -> Option<Self> {
-        let mut fields = text.split_whitespace().peekable();
+        let (views, fields): (Vec<_>, Vec<_>) = text.split_whitespace().partition(|s| s.starts_with("view="));
+        let mut fields = fields.into_iter().peekable();
         let edge = match fields.next()? {
             "Left" => Edge::Left,
             "Right" => Edge::Right,
@@ -177,6 +202,11 @@ impl Dock {
             fraction,
             tucked: fields.next()?.parse().ok()?,
             remaining: fields.next()?.parse().ok()?,
+            view: match views.first() {
+                Some(&"view=needsMe") => RailView::NeedsMe,
+                Some(&"view=expanded") => RailView::Expanded,
+                _ => RailView::Hover,
+            },
             ..Default::default()
         };
         if let Some(show) = fields.next() {
@@ -301,6 +331,16 @@ mod tests {
         assert_eq!(changed.encode(), saved_gloss);
         let no_monitor = Dock { monitor: None, ..changed };
         assert_eq!(Dock::decode(&no_monitor.encode()), Some(no_monitor));
+        // The rail's view comes after all that. One this version doesn't know costs only itself.
+        for (view, _) in RailView::CHOICES {
+            for look in [Look::Windows, Look::Classic] {
+                for monitor in [None, changed.monitor] {
+                    let dock = Dock { view, look, monitor, ..changed };
+                    assert_eq!(Dock::decode(&dock.encode()), Some(dock));
+                }
+            }
+        }
+        assert_eq!(Dock::decode(&saved_gloss.replace('\n', " view=sideways\n")), Some(changed));
         save(&path, changed).unwrap();
         assert_eq!(Dock::decode(&std::fs::read_to_string(&path).unwrap()), Some(changed));
         std::fs::remove_file(path).unwrap();
