@@ -294,8 +294,7 @@ struct AgentsPopup: View {
                     BrandIcon(account: agent.app.account, size: 15).padding(.top, 1)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("\(Text(row.pane).fontWeight(.medium))\(Text(row.folder + (agent.host.isEmpty ? "" : " on \(agent.host)")).foregroundStyle(.pulseSecondary))")
-                                .font(.system(size: 11)).lineLimit(1)
+                            AgentTitle(row: row)
                             Spacer(minLength: 0)
                             Text(row.shortState(now)).font(.caption).lineLimit(1).fixedSize()
                                 .foregroundStyle(row.state == .failed ? Color.red : Color.orange)
@@ -381,6 +380,27 @@ struct AgentRows: View {
     }
 }
 
+/// A row's first line: the agent's name and, in grey, its folder and Mac. One text would be cut at its end, where those
+/// two are; side by side, the Mac stays whole and the longer of the name and the folder gives way first.
+struct AgentTitle: View {
+    let row: AgentBoard.Row
+    var onHost = true
+    var grey = 1.0
+
+    var body: some View {
+        let host = row.agent.host
+        HStack(spacing: 0) {
+            Text(verbatim: row.pane).fontWeight(.medium)
+            Group {
+                Text(verbatim: row.folder)
+                if onHost, !host.isEmpty { Text(verbatim: " on \(host)").layoutPriority(1) }
+            }
+            .foregroundStyle(.pulseSecondary.opacity(grey))
+        }
+        .font(.system(size: 11)).lineLimit(1)
+    }
+}
+
 private struct AgentRow: View {
     let row: AgentBoard.Row
     let now: Date
@@ -399,8 +419,7 @@ private struct AgentRow: View {
                 BrandIcon(account: agent.app.account, size: 17).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 8) {
-                        Text("\(Text(row.pane).fontWeight(.medium))\(Text(row.folder + (agent.host.isEmpty || !onHost ? "" : " on \(agent.host)")).foregroundStyle(.pulseSecondary.opacity(0.8)))")
-                            .font(.system(size: 11)).lineLimit(1)
+                        AgentTitle(row: row, onHost: onHost, grey: 0.8)
                         Spacer(minLength: 0)
                         Text(state).font(.caption).lineLimit(1).fixedSize()
                             .foregroundStyle(row.state == .waiting ? AnyShapeStyle(Color.orange) : row.state == .failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(.pulseSecondary))

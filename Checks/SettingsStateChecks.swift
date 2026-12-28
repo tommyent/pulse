@@ -223,6 +223,7 @@ enum SettingsStateChecks {
         checkSettingsPanes()
         checkBreakPet()
         checkBreakOverlayEscape()
+        checkAgentTitle()
         checkAgentsCard()
         checkArrivalPulse()
         print("Settings state checks passed: saved values preserved, Tint migrated, unreadable values cost only themselves and are kept in a copy, plain track grey without keylines in both looks, the agents card by Mac with its keyboard row in view, ring arrival pulses clear and never glow while empty")
@@ -276,6 +277,28 @@ enum SettingsStateChecks {
     /// The agents card as the app hosts it, with agents on two Macs and the other Mac's waiter far below the first 400
     /// points: each Mac under its heading, in order; the shortcut opens the card scrolled to that waiter; ↓ keeps the
     /// next row in view, and Return shows it. Read through the card's accessibility tree, as VoiceOver would.
+    /// A row has about 133 points for the name, the folder and the Mac. A name too long for that is what gets cut:
+    /// the folder and the Mac still show, and beside a folder just as long, some of the name does too.
+    @MainActor private static func checkAgentTitle() {
+        func drawn(_ name: String, _ folder: String, on host: String = "") -> Data {
+            var a = BreakAgent(id: "a", app: .claude, blocked: false)
+            a.label = name
+            a.folder = folder
+            a.host = host
+            let renderer = ImageRenderer(content: AgentTitle(row: .init(agent: a, state: .working))
+                .frame(width: 133, alignment: .leading).background(Color.white))
+            renderer.scale = 2
+            return NSBitmapImageRep(cgImage: renderer.cgImage!).representation(using: .png, properties: [:])!
+        }
+        let long = "Fix search results after switching tabs", deep = "search-results-after-switching-tabs"
+        assert(drawn(long, "") == drawn(long, ""), "the same title is drawn the same")
+        assert(drawn(long, "garden") != drawn(long, ""), "a long name leaves its folder in sight")
+        assert(drawn(long, "garden") != drawn(long, "orchard"), "and says which folder it is")
+        assert(drawn(long, "garden", on: "studio") != drawn(long, "garden", on: "cellar"), "and which Mac")
+        assert(drawn(long, "garden", on: "studio") != drawn(long, "orchard", on: "studio"), "with the folder still there")
+        assert(drawn(long, deep) != drawn("Water the plants before the weekend", deep), "a long folder leaves the name in sight")
+    }
+
     @MainActor private static func checkAgentsCard() {
         guard AXIsProcessTrusted() else {
             // SwiftUI builds the tree only once an accessibility client asks, and asking needs the permission
