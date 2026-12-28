@@ -100,9 +100,23 @@ impl Rig {
         (wants, texts.collect())
     }
 
+    /// Whether the pet needs the user, and how soon it wants to be drawn again on a grown rail.
+    fn on_rail(&self, in_use: bool) -> (Option<bool>, Duration) {
+        let marks = Marks::load(&self.ctx);
+        let ink = Ink { marks: &marks, palette: self.host.palette, remaining: false, in_use };
+        let slots = self.pet.slots(&ink);
+        let paint = |ui: &mut Ui| (slots[0].paint)(ui.painter(), pos2(30.0, 30.0), 52.0, &ink);
+        let input = || RawInput { max_texture_side: Some(8192), ..Default::default() };
+        self.ctx.run_ui(input(), paint).textures_delta.clear(); // the pet's pictures load
+        self.ctx.run_ui(input(), paint).textures_delta.clear();
+        let mut out = self.ctx.run_ui(input(), paint);
+        out.textures_delta.clear();
+        (slots[0].needs_you, out.viewport_output[&egui::ViewportId::ROOT].repaint_delay)
+    }
+
     fn slot(&self) -> Option<(String, bool)> {
         let marks = Marks::load(&self.ctx);
-        let ink = Ink { marks: &marks, palette: self.host.palette, remaining: false };
+        let ink = Ink { marks: &marks, palette: self.host.palette, remaining: false, in_use: false };
         let slots = self.pet.slots(&ink);
         slots.first().map(|slot| (slot.value.clone(), matches!(slot.caption, Caption::Button("Start live voice", _))))
     }
@@ -255,7 +269,12 @@ fn the_shortcut_starts_a_call_that_breaks_hear_of() {
     let mut rig = Rig::new("shortcut");
     rig.pet.tick(&mut rig.host);
     assert!(!rig.signals.now().voice_call);
+    let tenth = Duration::from_millis(100);
+    let idle = [false, true].map(|in_use| rig.on_rail(in_use));
+    assert!(idle[0].1 > tenth, "an always expanded rail nobody points at doesn't redraw all day: {idle:?}");
+    assert!(idle[1].1 <= tenth && idle[1].0 == Some(false));
     rig.pet.shortcut("pet", true, &mut rig.host);
+    assert_eq!(rig.on_rail(false).0, Some(true), "on a call");
     assert!(matches!(rig.host.card.take(), Some(crate::plug::CardAsk::Open(SlotId::Pet))));
     assert_eq!(rig.session().voice(), VoiceState::Connecting);
     assert_eq!(rig.slot(), Some(("Connecting".into(), false)));

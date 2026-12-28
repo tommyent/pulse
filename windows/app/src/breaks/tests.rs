@@ -82,10 +82,14 @@ impl App {
     }
 
     fn cup(&self) -> Option<String> {
+        self.slot(|slot| slot.value.clone())
+    }
+
+    fn slot<T>(&self, of: impl Fn(&Slot) -> T) -> Option<T> {
         let marks = ring::Marks::load(&self.ctx);
         let palette = Palette::of(crate::dock::Look::Windows, true);
-        let ink = Ink { marks: &marks, palette, remaining: false };
-        self.plugs.features[0].slots(&ink).first().map(|slot| slot.value.clone())
+        let ink = Ink { marks: &marks, palette, remaining: false, in_use: false };
+        self.plugs.features[0].slots(&ink).first().map(of)
     }
 }
 
@@ -99,7 +103,9 @@ fn a_test_break_counts_down_starts_with_a_click_and_is_asked_for_once() {
     assert!(app.saved("simulatedBreak").is_null());
     assert_eq!(app.plugs.features[0].popup().unwrap().at, Spot::Rail);
     assert_eq!(app.texts(POPUP), ["30", "5-min break"]);
+    assert_eq!(app.slot(|slot| slot.needs_you), Some(Some(true)), "the cup is there while a break counts down");
     app.click(POPUP, "5-min break");
+    assert_eq!(app.slot(|slot| slot.needs_you), Some(Some(false)));
     assert!(app.plugs.features[0].popup().is_none());
     assert!(app.signals.now().break_on_screen);
     app.signals.set_locked(true);

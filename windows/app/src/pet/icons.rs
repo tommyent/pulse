@@ -32,8 +32,8 @@ pub fn ring(session: &Session, painter: &Painter, center: Pos2, size: f32, ink: 
     ring::arc(painter, center, size * 0.5, Stroke::new(size * 0.12, color), 100.0);
     let ctx = painter.ctx();
     let state = mood(session);
-    // Idle on the resting rail it stands still, and always with animations off.
-    let moves = ctx.global_style().animation_time > 0.0 && (size > 30.0 || state != State::Idle);
+    // Idle on a rail nobody is using it stands still, and always with animations off.
+    let moves = ctx.global_style().animation_time > 0.0 && (ink.in_use && size > 30.0 || state != State::Idle);
     let elapsed = if moves { ctx.input(|i| i.time) } else { 0.0 };
     if moves {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));

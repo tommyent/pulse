@@ -194,7 +194,8 @@ pub enum SlotId {
     Inbox,
     Usage(ProviderId, Option<String>),
     Battery,
-    /// The breaks cup: at the end, only while the rail is grown, without a number.
+    /// The breaks cup: at the end, without a number. There while the rail is grown, or, on a rail of only what needs the
+    /// user, while a break counts down.
     Cup,
 }
 
@@ -217,6 +218,9 @@ pub struct Ink<'a> {
     pub palette: Palette,
     /// "Show what's left" is on.
     pub remaining: bool,
+    /// The pointer is on the rail, or a card is open. Otherwise nothing idles in motion: an always expanded rail would
+    /// redraw all day.
+    pub in_use: bool,
 }
 
 type Paint<'a> = Box<dyn Fn(&Painter, Pos2, f32, &Ink) + 'a>;
@@ -236,6 +240,8 @@ pub struct Slot<'a> {
     pub tick: Option<Tick>,
     /// The ring swells and glows in this colour for 15 seconds from then: something new needs the user.
     pub pulse: Option<(Instant, Color32)>,
+    /// Whether it needs the user, for a rail of only what does. `None` while that can't be read.
+    pub needs_you: Option<bool>,
     /// Draws the ring around a centre at a diameter: 28 points at rest, 52 grown.
     pub paint: Paint<'a>,
 }
@@ -251,6 +257,7 @@ impl<'a> Slot<'a> {
             stale: false,
             tick: None,
             pulse: None,
+            needs_you: Some(false),
             paint: Box::new(paint),
         }
     }
@@ -558,12 +565,13 @@ pub(crate) mod tests {
         pub popup: Option<Spot>,
         pub alert: bool,
         pub types: bool,
+        pub needs_you: Option<bool>,
         pub log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl Sample {
         pub fn new(id: SlotId) -> Self {
-            Self { id, popup: None, alert: false, types: false, log: Default::default() }
+            Self { id, popup: None, alert: false, types: false, needs_you: Some(false), log: Default::default() }
         }
 
         fn note(&self, what: String) {
@@ -579,6 +587,7 @@ pub(crate) mod tests {
                 value: "Sample value".into(),
                 caption,
                 tick: Some(Tick { length: 8.0, color: ink.palette.alert, dot: false }),
+                needs_you: self.needs_you,
                 ..Slot::new(self.id.clone(), "Sample", |painter, center, size, ink| {
                     painter.circle_filled(center, size / 2.0, ink.palette.alert);
                 })

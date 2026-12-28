@@ -258,6 +258,7 @@ impl Feature for CodexPet {
         vec![Slot {
             value: value.into(),
             action: "Open chat",
+            needs_you: Some(on_call), // an open microphone is never hidden
             caption: Caption::Button(
                 voice,
                 Box::new(move |painter, center, size, ink| {

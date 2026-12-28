@@ -384,6 +384,7 @@ impl Feature for Agents {
                 caption: Caption::Number(view.board.number().to_string(), ink.palette.primary),
                 tick: tone.map(|color| Tick { length: view.board.tick(), color, dot: false }),
                 pulse: pulse(view.arrived, tone),
+                needs_you: Some(view.board.needs_you() > 0),
                 ..Slot::new(SlotId::Agents, "Agents", |painter, center, size, ink| {
                     let held = view.hold.is_some();
                     draw::agents_ring(painter, center, size, &view.board, held, &self.icons, ink.palette);
@@ -401,6 +402,7 @@ impl Feature for Agents {
                 ),
                 tick: board.zip(tone).map(|(board, color)| Tick { length: board.tick(), color, dot: false }),
                 pulse: pulse(view.inbox_arrived, tone),
+                needs_you: board.map(|b| b.number() > 0),
                 ..Slot::new(SlotId::Inbox, "Plannotator Inbox", move |painter, center, size, ink| {
                     draw::inbox_ring(painter, center, size, board, &self.icons, ink.palette);
                 })

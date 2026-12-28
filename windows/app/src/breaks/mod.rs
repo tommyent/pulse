@@ -222,6 +222,7 @@ impl Feature for Breaks {
         vec![Slot {
             action: "Pause or resume breaks",
             value: paused.unwrap_or_else(|| "On".into()),
+            needs_you: Some(self.engine.countdown(now()).is_some()),
             ..Slot::new(SlotId::Cup, "Breaks", move |painter, center, size, ink| {
                 cup(painter, center, size, ink.palette, badge);
             })

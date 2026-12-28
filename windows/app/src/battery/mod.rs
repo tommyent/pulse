@@ -265,6 +265,7 @@ impl Feature for Battery {
         vec![Slot {
             value: reading.summary(),
             caption: Caption::Number(format!("{}%", reading.percent), ink),
+            needs_you: Some(!reading.on_ac && level != Level::Ok),
             ..Slot::new(SlotId::Battery, "Battery", move |painter, center, size, ink| {
                 let palette = ink.palette;
                 ring::gauge(painter, center, size, f32::from(reading.percent.max(1)), color(level, palette), palette);
@@ -509,7 +510,7 @@ mod tests {
 
     fn slots(ctx: &egui::Context, battery: &Battery) -> Vec<(String, String)> {
         let palette = Palette::of(crate::dock::Look::Windows, true);
-        let ink = Ink { marks: &ring::Marks::load(ctx), palette, remaining: true };
+        let ink = Ink { marks: &ring::Marks::load(ctx), palette, remaining: true, in_use: false };
         let caption = |slot: &Slot| match &slot.caption {
             Caption::Number(text, color) => format!("{text}{}", if *color == palette.alert { " red" } else { "" }),
             _ => panic!("no number"),
@@ -531,6 +532,16 @@ mod tests {
         assert_eq!(battery.tick(&mut plugs.host), None, "nothing to wake for");
         let pane = texts(&ctx, |ui| battery.pane(Pane::Battery, ui, &mut Dock::default(), &mut plugs.host));
         assert_eq!(pane, ["This PC has no battery."]);
+    }
+
+    #[test]
+    fn it_needs_the_user_while_low_and_not_charging() {
+        for (spec, needs) in [("64", false), ("21", false), ("20", true), ("8", true), ("8 ac", false)] {
+            let (ctx, battery, _) = on(spec, &[]);
+            let palette = Palette::of(crate::dock::Look::Windows, true);
+            let ink = Ink { marks: &ring::Marks::load(&ctx), palette, remaining: false, in_use: false };
+            assert_eq!(battery.slots(&ink)[0].needs_you, Some(needs), "{spec}");
+        }
     }
 
     #[test]

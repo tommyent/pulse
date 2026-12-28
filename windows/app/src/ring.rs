@@ -211,6 +211,7 @@ impl<'a> Reading<'a> {
             caption: Caption::Number(self.caption(), palette.primary),
             stale: self.provider.stale,
             tick,
+            needs_you: Some(self.near_limit()),
             ..Slot::new(
                 SlotId::Usage(self.provider.id, self.ring.pool.clone()),
                 self.name(),

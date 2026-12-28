@@ -1,4 +1,4 @@
-use crate::dock::{self, Dock, monitor_at};
+use crate::dock::{self, Dock, RailView, monitor_at};
 use crate::palette::Palette;
 use crate::plug::{Caption, CardAsk, Click, Feature, Ink, Plugs, Popup, Slot, SlotId, Spot, Tick};
 use crate::ring::{Marks, Reading};
@@ -45,28 +45,89 @@ pub enum Action {
     OpenCard(ProviderId, Option<String>),
 }
 
-// The breaks cup: no number, and there only while the rail is grown.
+// The breaks cup: no number, and there while the rail is grown. On a rail of only what needs the user it can be there at
+// rest too, smaller.
 const CUP: f32 = 44.0;
+const SMALL_CUP: f32 = 44.0 * 0.7;
 
-fn cup_length(vertical: bool, cup: bool, expansion: f32) -> f32 {
-    if cup { (CUP + if vertical { 12.0 } else { 16.0 }) * expansion } else { 0.0 }
+/// How the rail stands between its shapes, each from 0 to 1.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// Grown, as under the pointer.
+    expansion: f32,
+    /// Out of its edge, not minimized.
+    faces: f32,
+    /// Its numbers show at rest too: a rail of only what needs the user.
+    numbers: f32,
 }
 
-fn rail_metrics(area: Rect, vertical: bool, count: usize, cup: bool, expansion: f32, faces: f32) -> (Vec2, f32, f32) {
-    let cup = cup_length(vertical, cup, expansion);
+impl Shape {
+    const GROWN: Self = Self { expansion: 1.0, faces: 1.0, numbers: 0.0 };
+
+    /// A measure that has one value on a small rail without numbers, another with them, and a third once grown.
+    fn mix(&self, small: f32, numbered: f32, grown: f32) -> f32 {
+        egui::lerp(egui::lerp(small..=numbered, self.numbers)..=grown, self.expansion)
+    }
+}
+
+/// A ring's place on the rail.
+#[derive(Clone, Copy)]
+struct Place {
+    /// From 0 to 1 as it joins, and back as it leaves.
+    presence: f32,
+    /// It has a number, which takes room beside the small ring too.
+    number: bool,
+}
+
+struct Metrics {
+    size: Vec2,
+    cross: f32,
+    /// Before the first ring's share, and after the last thing's.
+    end: f32,
+    /// What a ring with a number takes along the rail once it's there, gap included.
+    stride: f32,
+    /// What each ring takes now.
+    strides: Vec<f32>,
+    cup: f32,
+}
+
+fn rail_metrics(area: Rect, vertical: bool, rings: &[Place], cup: f32, shape: Shape) -> Metrics {
+    let grown_gap = if vertical { 12.0 } else { 16.0 };
+    let cup = (shape.mix(CUP, 28.0, CUP) + shape.mix(grown_gap, 10.0, grown_gap)) * shape.mix(0.0, 1.0, 1.0) * cup;
     let along = if vertical { area.height() } else { area.width() } - cup;
     // Each stride includes a full gap. At the two ends replace its two half-gaps with the Mac rail's insets.
-    let end = egui::lerp(14.0..=if vertical { 16.0 } else { 20.0 }, expansion);
-    let gap = egui::lerp(10.0..=if vertical { 12.0 } else { 16.0 }, expansion);
+    let end = egui::lerp(14.0..=if vertical { 16.0 } else { 20.0 }, shape.expansion);
+    let gap = egui::lerp(10.0..=grown_gap, shape.expansion);
     let extra = (2.0 * end - gap).min(along);
-    let max_stride = (along - extra) / count as f32;
-    // A 52-point ring plus its caption: 6 + 19 below or 9 + 34 beside.
-    let item = egui::lerp(28.0..=if vertical { 77.0 } else { 95.0 }, expansion);
-    let stride = (item + gap).min(max_stride);
+    let count: f32 = rings.iter().map(|ring| ring.presence).sum();
+    let max_stride = (along - extra) / count.max(1.0);
+    // A 52-point ring plus its caption: 6 + 19 below or 9 + 34 beside. At 28 points the gap and the 10-point number
+    // shrink along: 3.2 + 12.7 or 4.8 + 22.7.
+    let (numbered, grown) = if vertical { (43.9, 77.0) } else { (55.5, 95.0) };
+    let stride = |number| (shape.mix(28.0, if number { numbered } else { 28.0 }, grown) + gap).min(max_stride);
+    let strides: Vec<_> = rings.iter().map(|ring| stride(ring.number) * ring.presence).collect();
     // Minimized, 7 points of it stay on screen, as long as the resting rail.
-    let cross = egui::lerp(7.0..=egui::lerp(44.0..=76.0, expansion), faces);
-    let length = count as f32 * stride + extra + cup;
-    (if vertical { vec2(cross, length) } else { vec2(length, cross) }, stride, cross)
+    let cross = egui::lerp(7.0..=egui::lerp(44.0..=76.0, shape.expansion), shape.faces);
+    let length = strides.iter().sum::<f32>() + extra + cup;
+    let size = if vertical { vec2(cross, length) } else { vec2(length, cross) };
+    Metrics { size, cross, end: extra / 2.0, stride: stride(true), strides, cup }
+}
+
+/// The grown rail with everything on it, which is the most it ever takes: its window has that size in every view, so a
+/// ring that joins or leaves doesn't resize it.
+fn whole_rail(area: Rect, vertical: bool, count: usize, cup: bool) -> Vec2 {
+    let rings = vec![Place { presence: 1.0, number: true }; count];
+    rail_metrics(area, vertical, &rings, f32::from(u8::from(cup)), Shape::GROWN).size
+}
+
+/// What a rail of only what needs the user shows: its first ring always, and each other one while it needs them. One
+/// that can't be read just now stays as it was. The first is the agents ring, else the Inbox, the usage rings, the
+/// battery: the pet leads the rail, but it's the one that stays only when no other ring is there.
+fn needing(rail: &[(SlotId, Option<bool>)], before: &[SlotId]) -> Vec<SlotId> {
+    let rank = |id: &SlotId| if *id == SlotId::Pet { (SlotId::Battery.place(), 1) } else { (id.place(), 0) };
+    let first = rail.iter().map(|(id, _)| id).min_by_key(|id| rank(id));
+    let shows = |(id, needs): &&(SlotId, Option<bool>)| Some(id) == first || needs.unwrap_or(before.contains(id));
+    rail.iter().filter(shows).map(|(id, _)| id.clone()).collect()
 }
 
 pub fn builder() -> egui::ViewportBuilder {
@@ -391,6 +452,11 @@ pub struct Rail {
     glide: Option<Glide>,
     growth: Motion,
     faces: Motion,
+    numbers: Motion,
+    /// What a rail of only what needs the user shows. It changes while nobody is using the rail.
+    shown: Vec<SlotId>,
+    /// Everything that can be on the rail, each coming or going.
+    places: Vec<(SlotId, Motion)>,
     /// How far the numbers and the minimized rail's ticks have faded in.
     captions: f32,
     ticks: f32,
@@ -426,6 +492,9 @@ impl Rail {
             glide: None,
             growth: Motion::at(false),
             faces: Motion::at(!dock.tucked),
+            numbers: Motion::at(false),
+            shown: Vec::new(),
+            places: Vec::new(),
             captions: 0.0,
             ticks: u8::from(dock.tucked) as f32,
             drop_pending: false,
@@ -452,7 +521,7 @@ impl Rail {
             return None;
         }
         let area = monitor_at(screens, self.dock.monitor.unwrap_or_default())?;
-        let size = rail_metrics(area / scale, self.dock.edge.vertical(), count, cup, 1.0, 1.0).0;
+        let size = whole_rail(area / scale, self.dock.edge.vertical(), count, cup);
         Some(pixel_aligned_frame(&self.dock, area, size, scale))
     }
 
@@ -528,10 +597,11 @@ impl Rail {
     }
 
     pub fn ink(&self, dark: bool) -> Ink<'_> {
-        Ink { marks: &self.marks, palette: Palette::of(self.dock.look, dark), remaining: self.dock.remaining }
+        let palette = Palette::of(self.dock.look, dark);
+        Ink { marks: &self.marks, palette, remaining: self.dock.remaining, in_use: false }
     }
 
-    /// How many rings the rail has now, and whether it grows a cup after them.
+    /// How many rings the rail can show now, in any view, and whether it can grow a cup after them.
     pub fn count(&self, dark: bool, report: &UsageReport, plugs: &Plugs) -> (usize, bool) {
         let slots = slots(report, &plugs.features, &self.ink(dark));
         let cup = slots.iter().any(|s| s.id == SlotId::Cup);
@@ -594,9 +664,10 @@ impl Rail {
         } else {
             self.hover_since = None;
         }
+        let in_use = hover_at_rest || self.press.is_some() || self.selected.is_some();
         let expanded = self.preview_expanded().unwrap_or(
             (!self.dock.tucked || peeking || self.selected.is_some())
-                && (hover_at_rest || self.press.is_some() || self.selected.is_some()),
+                && (in_use || self.dock.view == RailView::Expanded),
         );
         if pressed
             && hover
@@ -660,7 +731,7 @@ impl Rail {
         let area = dock::logical_rect(area_px, scale);
         let vertical = self.dock.edge.vertical();
         let tucked = self.dock.tucked && !peeking && self.selected.is_none() && self.preview_expanded().is_none();
-        let ink = Ink { marks: &self.marks, palette, remaining: self.dock.remaining };
+        let ink = Ink { marks: &self.marks, palette, remaining: self.dock.remaining, in_use };
         let slots = slots(report, &plugs.features, &ink);
         let cup = slots.iter().any(|s| s.id == SlotId::Cup);
         let count = slots.len() - usize::from(cup);
@@ -669,10 +740,37 @@ impl Rail {
             self.drop_pending |= self.dock != before;
             return None;
         }
+        // Rings join and leave once the pointer and any card are off the rail: one doing so meanwhile would move the
+        // ring about to be clicked.
+        let needs: Vec<_> = slots.iter().map(|slot| (slot.id.clone(), slot.needs_you)).collect();
+        if !in_use || !slots[..count].iter().any(|slot| self.shown.contains(&slot.id)) {
+            self.shown = needing(&needs, &self.shown);
+        }
+        for (id, needs) in needs {
+            // The open card's ring is there for it to point at, and an open microphone is never hidden.
+            let joins =
+                self.selected.as_ref().is_some_and(|s| s.slot == id) || (id == SlotId::Pet && needs == Some(true));
+            if joins && !self.shown.contains(&id) {
+                self.shown.push(id);
+            }
+        }
+        let needs_me = self.dock.view == RailView::NeedsMe;
+        let numbered = needs_me && !tucked;
+        let shown: Vec<_> = slots.iter().map(|slot| !needs_me || self.shown.contains(&slot.id)).collect();
+        let mut places = std::mem::take(&mut self.places);
+        for (slot, &shown) in slots.iter().zip(&shown) {
+            let known = places.iter().position(|(id, _)| *id == slot.id);
+            let motion = known.map_or_else(|| Motion::at(shown), |i| places.swap_remove(i).1);
+            self.places.push((slot.id.clone(), motion));
+        }
         let duration = ui.style().animation_time;
         // Keep the drawn capsule's size during flight. A collapse at impact can cancel the rebound.
         if duration == 0.0 || self.last_frame.is_none() {
             (self.growth, self.faces) = (Motion::at(expanded), Motion::at(!tucked));
+            self.numbers = Motion::at(numbered);
+            for ((_, place), &shown) in self.places.iter_mut().zip(&shown) {
+                *place = Motion::at(shown);
+            }
             (self.captions, self.ticks) = (u8::from(expanded && !tucked) as f32, u8::from(tucked) as f32);
         } else if self.glide.is_none() && release.is_none() && !(flight_press && drag.is_some()) {
             // The Mac's times: numbers come as the growth ends and go before it shrinks; ticks come once the rings are out.
@@ -682,19 +780,38 @@ impl Rail {
             let (captions, ticks) = (&mut self.captions, &mut self.ticks);
             fade(captions, grown, since, time, dt, [0.195, 0.105, 0.075]);
             fade(ticks, tucked, self.faces.since, time, dt, [0.18, 0.16, 0.1]);
+            self.numbers.step(numbered, time, 0.3);
+            for ((_, place), &shown) in self.places.iter_mut().zip(&shown) {
+                place.step(shown, time, 0.3);
+            }
             let resting = |m: &Motion| m.value == m.goal();
+            if !resting(&self.numbers) || !self.places.iter().all(|(_, place)| resting(place)) {
+                ctx.request_repaint();
+            }
             if !resting(&self.growth) || !resting(&self.faces) {
                 ctx.request_repaint();
             } else {
                 (*captions, *ticks) = (u8::from(grown) as f32, u8::from(tucked) as f32);
             }
         } else {
-            (self.growth.last, self.faces.last) = (time, time);
+            (self.growth.last, self.faces.last, self.numbers.last) = (time, time, time);
+            self.places.iter_mut().for_each(|(_, place)| place.last = time);
         }
         let (expansion, faces) = (self.growth.value, self.faces.value);
-        let caption_opacity = self.captions;
-        let rail_size = |expansion, faces| rail_metrics(area, vertical, count, cup, expansion, faces);
-        let (size, stride, cross) = rail_size(expansion, faces);
+        let numbered_slot = |i: usize| matches!(slots[i].caption, Caption::Number(..));
+        let metrics = |shape, presence: &dyn Fn(usize) -> f32| {
+            let place = |i| Place { presence: presence(i), number: numbered_slot(i) };
+            let rings: Vec<_> = (0..count).map(place).collect();
+            rail_metrics(area, vertical, &rings, if cup { presence(count) } else { 0.0 }, shape)
+        };
+        let presence = |i: usize| self.places[i].1.value;
+        let full_stride = metrics(Shape::GROWN, &presence).stride;
+        // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
+        let stacked = vertical || full_stride < 111.0;
+        // A flat rail that full has no room for numbers beside its small rings either.
+        let room = f32::from(u8::from(vertical || !stacked));
+        let shape = Shape { expansion, faces, numbers: self.numbers.value * room };
+        let Metrics { size, cross, end, strides, cup: cup_length, .. } = metrics(shape, &presence);
         let docked = |size| {
             if self.fixed_window {
                 pixel_aligned_frame(&self.dock, area_px, size, scale)
@@ -703,7 +820,7 @@ impl Rail {
             }
         };
         let capsule = docked(size);
-        let (full_size, full_stride, _) = rail_size(1.0, 1.0);
+        let full_size = whole_rail(area, vertical, count, cup);
         let host = if self.fixed_window { docked(full_size) } else { capsule };
         let min = area.min - host.min;
         let max = (area.max - host.max).max(min);
@@ -730,7 +847,12 @@ impl Rail {
         }
         let desired = capsule.translate(displacement);
         let moving = drag.is_some() || flying;
-        let (target, _, _) = rail_size(u8::from(expanded) as f32, u8::from(!tucked) as f32);
+        let settled = Shape {
+            expansion: u8::from(expanded) as f32,
+            faces: u8::from(!tucked) as f32,
+            numbers: u8::from(numbered) as f32 * room,
+        };
+        let target = metrics(settled, &|i| u8::from(shown[i]) as f32).size;
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
         let window = if self.fixed_window {
             // Windows can present the previous swap-chain frame after moving or resizing its window.
@@ -801,28 +923,37 @@ impl Rail {
         // The rail never has the keyboard, so Windows doesn't tell it which keys are down.
         #[cfg(all(windows, not(test)))]
         let ctrl = ctrl || crate::platform::ctrl_down();
-        let cup_length = cup_length(vertical, cup, expansion);
-        let shows_cup = cup && caption_opacity > 0.0;
+        let caption_opacity = self.captions.max(shape.numbers);
+        // The cup is on the rail, or on its way.
+        let cup_shown = cup && !tucked && (expanded || needs_me) && shown[count];
+        let drawn = |i: usize| {
+            let extent = strides.get(i).copied().unwrap_or(cup_length);
+            extent > 0.0 && (i < count || caption_opacity * presence(count) > 0.0)
+        };
+        let ends = (0..slots.len()).filter(|&i| drawn(i)).fold((usize::MAX, 0), |(a, b), i| (a.min(i), b.max(i)));
+        let mut start = end;
         for (index, slot) in slots.iter().enumerate() {
             let is_cup = slot.id == SlotId::Cup;
-            if is_cup && !shows_cup {
+            let extent = strides.get(index).copied().unwrap_or(cup_length);
+            let along = start + extent / 2.0;
+            start += extent;
+            let center = bounds.min + if vertical { vec2(cross / 2.0, along) } else { vec2(along, cross / 2.0) };
+            if !drawn(index) {
+                // One on its way already has its place, for a card or the countdown that comes with it.
+                if if is_cup { cup_shown } else { shown[index] } {
+                    anchors.push((slot.id.clone(), desired.min + (center - bounds.min)));
+                }
                 continue;
             }
-            let length = if vertical { size.y } else { size.x } - cup_length;
-            let (along, extent) = if is_cup {
-                ((length + count as f32 * stride + cup_length) * 0.5, cup_length)
-            } else {
-                (length * 0.5 + (index as f32 + 0.5 - count as f32 * 0.5) * stride, stride)
-            };
-            let center = bounds.min + if vertical { vec2(cross / 2.0, along) } else { vec2(along, cross / 2.0) };
+            let (stride, presence) = (extent, presence(index));
             let mut anchor = center;
             let cell = if vertical { vec2(cross, extent) } else { vec2(extent, cross) };
             let mut rect = Rect::from_center_size(center, cell);
             let axis = usize::from(vertical);
-            if index == 0 {
+            if index == ends.0 {
                 rect.min[axis] = bounds.min[axis];
             }
-            if index + 1 == count + usize::from(shows_cup) {
+            if index == ends.1 {
                 rect.max[axis] = bounds.max[axis];
             }
             if tucked {
@@ -844,7 +975,7 @@ impl Rail {
                 if slot.stale {
                     painter.set_opacity(palette.stale);
                 }
-                painter.multiply_opacity(self.ticks);
+                painter.multiply_opacity(self.ticks * presence);
                 painter.line_segment([center - tick, center + tick], Stroke::new(3.0, color));
                 if dot {
                     painter.circle_filled(center - tick - axis * 4.0, 2.0, palette.alert);
@@ -852,11 +983,9 @@ impl Rail {
             }
             if is_cup {
                 let mut painter = ui.painter().clone();
-                painter.multiply_opacity(caption_opacity);
-                (slot.paint)(&painter, center, CUP.min(cross), &ink);
+                painter.multiply_opacity(caption_opacity * presence);
+                (slot.paint)(&painter, center, shape.mix(CUP, SMALL_CUP, CUP).min(cross), &ink);
             } else if faces > 0.0 {
-                // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
-                let stacked = vertical || full_stride < 111.0;
                 let caption_fits = expansion > 0.0 && (vertical || full_stride >= 42.0);
                 let offset = if !caption_fits {
                     Vec2::ZERO
@@ -867,8 +996,12 @@ impl Rail {
                 };
                 let diameter = egui::lerp(28.0..=if !vertical && stacked { 38.0 } else { 52.0 }, expansion);
                 let mut painter = ui.painter().clone();
-                painter.multiply_opacity(faces);
-                let ring_center = center + offset * expansion;
+                painter.multiply_opacity(faces * presence);
+                // Beside a small ring the number is as much closer as it's smaller, and only a number has that place.
+                let number_at_rest = if numbered_slot(index) { shape.numbers * (1.0 - expansion) } else { 0.0 };
+                let (small_offset, small_caption) =
+                    if vertical { (vec2(0.0, -7.95), vec2(0.0, 15.6)) } else { (vec2(-13.75, 0.0), vec2(5.1, 0.0)) };
+                let ring_center = center + offset * expansion + small_offset * number_at_rest;
                 anchor = ring_center;
                 let diameter = diameter.min(stride).min(cross);
                 let swell = match slot.pulse {
@@ -896,26 +1029,30 @@ impl Rail {
                 } else {
                     (vec2(13.5, 0.0), Align2::LEFT_CENTER)
                 };
-                let shows_caption = caption_fits && caption_opacity > 0.0;
                 if let Caption::Button(name, paint) = &slot.caption
-                    && shows_caption
+                    && caption_fits
+                    && self.captions > 0.0
                 {
                     let center = center + caption_offset + if stacked { Vec2::ZERO } else { vec2(12.0, 0.0) };
                     let hit = if stacked { vec2(52.0, 24.0) } else { vec2(24.0, 52.0) };
                     let hit = Rect::from_center_size(center, hit).intersect(rect);
                     let button = ui.interact(hit, response.id.with("caption"), Sense::click_and_drag());
                     button.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, *name));
-                    painter.multiply_opacity(caption_opacity);
+                    painter.multiply_opacity(self.captions);
                     paint(&painter, center, 15.0, &ink);
                     if button.clicked() && release.is_none() && !flying && !flight_press {
                         clicked = Some((slot.id.clone(), Click::Caption));
                     }
                 } else if let Caption::Number(text, color) = &slot.caption
-                    && shows_caption
+                    && (caption_fits || number_at_rest > 0.0)
+                    && caption_opacity > 0.0
                 {
-                    let offset = caption_offset;
+                    let offset = caption_offset + (small_caption - caption_offset) * number_at_rest;
                     let color = if slot.stale { color.gamma_multiply(palette.stale) } else { *color };
-                    let label = painter.layout_no_wrap(text.clone(), self.caption_font.clone(), color);
+                    // 10 points at rest, 15 grown; whole points between, so growing adds only a few sizes to the atlas.
+                    let size = (self.caption_font.size - 5.0 * number_at_rest).round();
+                    let font = FontId::new(size, self.caption_font.family.clone());
+                    let label = painter.layout_no_wrap(text.clone(), font, color);
                     let pos = align.anchor_size(center + offset, label.size()).min;
                     let ink = label.mesh_bounds.translate(pos.to_vec2());
                     let next = ring_center + if vertical { vec2(0.0, stride) } else { vec2(stride, 0.0) };
@@ -1085,6 +1222,7 @@ impl Rail {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plug::tests::Sample;
     use egui::{Event, Modifiers, PointerButton, RawInput};
     use pulse_core::{Scenario, StubService, UsageService};
     use std::time::SystemTime;
@@ -1167,8 +1305,9 @@ mod tests {
         for count in [1, 5, 8] {
             for vertical in [true, false] {
                 for expanded in [false, true] {
-                    let (size, stride, cross) =
-                        rail_metrics(area, vertical, count, false, u8::from(expanded) as f32, 1.0);
+                    let shape = Shape { expansion: u8::from(expanded) as f32, ..Shape::GROWN };
+                    let rings = vec![Place { presence: 1.0, number: true }; count];
+                    let Metrics { size, stride, cross, .. } = rail_metrics(area, vertical, &rings, 0.0, shape);
                     let (item, diameter, end, side) = match (expanded, vertical) {
                         (false, _) => (28.0, 28.0, 14.0, 8.0),
                         (true, true) => (77.0, 52.0, 16.0, 12.0),
@@ -1202,7 +1341,7 @@ mod tests {
             for edge in [Left, Right, Top, Bottom] {
                 for origin in [Pos2::ZERO, pos2(-1920.0, -1040.0)] {
                     let area = Rect::from_min_size(origin, vec2(1920.0, 1040.0));
-                    let full = rail_metrics(area / scale, edge.vertical(), 5, false, 1.0, 1.0).0;
+                    let full = whole_rail(area / scale, edge.vertical(), 5, false);
                     for fraction in [0.0, 0.5, 1.0] {
                         let dock = Dock { edge, fraction, ..Dock::default() };
                         let host = pixel_aligned_frame(&dock, area, full, scale);
@@ -1608,6 +1747,279 @@ mod tests {
         frame(&mut rail, &mut plugs, true, Some(crate::tests::click(grown[6].0)));
         assert_eq!(rail.open_card(), None);
         assert_eq!(*log.lock().unwrap(), ["Primary", "card true", "Primary", "card false"]);
+    }
+
+    #[test]
+    fn a_rail_of_only_what_needs_the_user_keeps_its_first_ring_and_adds_what_does() {
+        use SlotId::*;
+        let claude = || Usage(ProviderId::Claude, None);
+        let shown = |rail: &[(SlotId, Option<bool>)], before: &[SlotId]| needing(rail, before);
+        let three = |agents, inbox, usage| [(Agents, agents), (Inbox, inbox), (claude(), usage)];
+        let (no, yes) = (Some(false), Some(true));
+        // The Mac's own cases (Checks/InboxChecks.swift).
+        assert_eq!(shown(&three(no, no, no), &[]), [Agents]);
+        assert_eq!(shown(&three(yes, no, no), &[]), [Agents]);
+        assert_eq!(shown(&three(no, yes, no), &[]), [Agents, Inbox]);
+        assert_eq!(shown(&three(yes, yes, yes), &[]), [Agents, Inbox, claude()]);
+        assert_eq!(shown(&three(yes, no, yes), &[Agents, Inbox, claude()]), [Agents, claude()], "answered: it leaves");
+        assert_eq!(shown(&three(no, None, no), &[Agents, Inbox]), [Agents, Inbox], "can't be read: as it was");
+        assert_eq!(shown(&three(no, None, no), &[Agents]), [Agents]);
+        assert_eq!(shown(&[(Inbox, no), (claude(), no)], &[Agents]), [Inbox], "no agents ring: the next one stays");
+        assert!(shown(&[], &[Agents]).is_empty());
+        // The pet leads this rail, but it isn't the one that stays while another ring is there.
+        assert_eq!(shown(&[(Pet, no), (Agents, no), (Battery, no)], &[]), [Agents]);
+        assert_eq!(shown(&[(Pet, no), (Battery, no), (Cup, no)], &[]), [Battery]);
+        assert_eq!(shown(&[(Pet, no), (Cup, no)], &[]), [Pet]);
+        assert_eq!(shown(&[(Pet, yes), (Agents, no), (Cup, yes)], &[]), [Pet, Agents, Cup]);
+    }
+
+    /// The rail on a made-up screen, with a feature for each ring named and the accounts of a report.
+    struct Bench {
+        ctx: egui::Context,
+        rail: Rail,
+        plugs: Plugs,
+        report: UsageReport,
+        time: f64,
+        cursor: Option<Pos2>,
+        out: egui::FullOutput,
+    }
+
+    const SCREEN: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1600.0, 1200.0));
+
+    impl Bench {
+        fn new(dock: Dock, scenario: Scenario) -> Self {
+            let ctx = egui::Context::default();
+            crate::set_reduced_motion(&ctx, true);
+            let mut rail = Rail::new(&ctx, None, dock);
+            rail.fixed_window = true;
+            let plugs = crate::plug::tests::plugs(&ctx, Vec::new());
+            let report = StubService::new(scenario, Duration::ZERO).report(SystemTime::now());
+            Self { ctx, rail, plugs, report, time: 0.0, cursor: None, out: Default::default() }
+        }
+
+        /// What needs the user now.
+        fn needs(&mut self, needs: &[(SlotId, Option<bool>)]) -> &mut Self {
+            let sample = |(id, needs_you): &(SlotId, Option<bool>)| {
+                let sample = crate::plug::tests::Sample { needs_you: *needs_you, ..Sample::new(id.clone()) };
+                Box::new(sample) as Box<dyn Feature>
+            };
+            self.plugs.features = needs.iter().map(sample).collect();
+            self
+        }
+
+        fn frame(&mut self, mut events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let window = self.rail.window_frame.unwrap_or(SCREEN);
+            events.splice(
+                0..0,
+                [self.cursor.map_or(Event::PointerGone, |p| Event::PointerMoved(p - window.min.to_vec2()))],
+            );
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, window.size()));
+            let mut input = RawInput { time: Some(self.time), screen_rect, events, ..Default::default() };
+            input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(window);
+            let (rail, plugs, report) = (&mut self.rail, &mut self.plugs, &self.report);
+            self.out = self.ctx.run_ui(input, |ui| {
+                rail.draw(ui, report, plugs, &[SCREEN]);
+                rail.settle(plugs, true);
+            });
+            self.out.textures_delta.clear();
+        }
+
+        /// Two frames: what the first one opens or resizes, the second one draws.
+        fn settle(&mut self) -> &mut Self {
+            self.frame(vec![]);
+            self.frame(vec![]);
+            self
+        }
+
+        fn point(&mut self, at: Option<Pos2>) -> &mut Self {
+            self.cursor = at;
+            self.settle()
+        }
+
+        fn on_rail(&mut self) -> &mut Self {
+            let at = self.rail.last_frame.unwrap().center();
+            self.point(Some(at))
+        }
+
+        fn button(&mut self, button: PointerButton, pressed: bool) {
+            let pos = self.cursor.unwrap() - self.rail.window_frame.unwrap().min.to_vec2();
+            self.frame(vec![Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE }]);
+        }
+
+        fn click(&mut self, button: PointerButton) -> &mut Self {
+            self.button(button, true);
+            self.button(button, false);
+            self.settle()
+        }
+
+        fn shown(&self) -> Vec<SlotId> {
+            self.rail.places.iter().filter(|(_, place)| place.value > 0.0).map(|(id, _)| id.clone()).collect()
+        }
+
+        fn length(&self) -> f32 {
+            self.rail.last_frame.unwrap().size().max_elem()
+        }
+
+        /// The numbers drawn on the rail: their font size and where they are in its window.
+        fn numbers(&self) -> Vec<(f32, Rect)> {
+            let shapes = crate::palette::tests::painted_shapes(&self.out);
+            let number = |s: &&egui::Shape| match s {
+                egui::Shape::Text(t) if t.galley.text() == "7" || t.galley.text().ends_with('%') => {
+                    Some((t.galley.job.sections[0].format.font_id.size, t.visual_bounding_rect()))
+                }
+                _ => None,
+            };
+            shapes.iter().filter_map(number).collect()
+        }
+
+        /// The samples' rings, and their cup.
+        fn samples(&self) -> Vec<Rect> {
+            let shapes = crate::palette::tests::painted_shapes(&self.out);
+            let alert = Palette::of(self.rail.dock.look, self.ctx.theme() == egui::Theme::Dark).alert;
+            let ring = |s: &&egui::Shape| match s {
+                egui::Shape::Circle(c) if c.fill == alert && c.radius >= 14.0 => {
+                    Some(Rect::from_center_size(c.center, Vec2::splat(2.0 * c.radius)))
+                }
+                _ => None,
+            };
+            shapes.iter().filter_map(ring).collect()
+        }
+    }
+
+    fn only_what_needs_me() -> Dock {
+        Dock { view: RailView::NeedsMe, ..Dock::default() }
+    }
+
+    const NO: Option<bool> = Some(false);
+    const YES: Option<bool> = Some(true);
+
+    #[test]
+    fn rings_join_while_they_need_the_user_and_leave_after() {
+        use SlotId::*;
+        let mut bench = Bench::new(only_what_needs_me(), Scenario::Typical);
+        let rail =
+            |inbox, battery, pet, cup| [(Pet, pet), (Agents, NO), (Inbox, inbox), (Battery, battery), (Cup, cup)];
+        assert_eq!(bench.needs(&rail(NO, NO, NO, NO)).settle().shown(), [Agents]);
+        let one = bench.length();
+        assert_eq!(bench.needs(&rail(YES, NO, NO, NO)).settle().shown(), [Agents, Inbox]);
+        assert!(bench.length() > one + 28.0);
+        assert_eq!(bench.needs(&rail(None, YES, NO, NO)).settle().shown(), [Agents, Inbox, Battery]);
+        assert_eq!(bench.needs(&rail(NO, NO, YES, YES)).settle().shown(), [Pet, Agents, Cup]);
+        assert_eq!(bench.needs(&rail(NO, NO, NO, NO)).settle().shown(), [Agents]);
+        assert_eq!(bench.length(), one);
+
+        let mut bench = Bench::new(only_what_needs_me(), Scenario::NearLimit);
+        let near = |r: &UsageReport| r.providers.iter().flat_map(|p| &p.rings).filter(|r| r.near_limit).count();
+        let (near, all) = (near(&bench.report), bench.report.providers.iter().flat_map(|p| &p.rings).count());
+        assert!(0 < near && near < all);
+        assert_eq!(bench.needs(&[(Agents, NO)]).settle().shown().len(), 1 + near, "a usage ring near a limit");
+    }
+
+    #[test]
+    fn nothing_joins_or_leaves_under_the_pointer_or_beside_an_open_card() {
+        use SlotId::*;
+        let mut bench = Bench::new(only_what_needs_me(), Scenario::Typical);
+        let rail = |inbox, battery| [(Pet, NO), (Agents, NO), (Inbox, inbox), (Battery, battery), (Cup, NO)];
+        bench.needs(&rail(YES, NO)).settle();
+        let rest = bench.length();
+        bench.on_rail();
+        assert_eq!(bench.shown(), [Agents, Inbox], "the pointer brings in none of the rest");
+        assert_eq!(bench.rail.last_frame.unwrap().size(), vec2(76.0, 2.0 * 77.0 + 12.0 + 32.0), "it makes them bigger");
+        assert_eq!(bench.needs(&rail(NO, YES)).settle().shown(), [Agents, Inbox], "answered under the pointer");
+        assert_eq!(bench.point(None).shown(), [Agents, Battery], "what came and went shows once it's gone");
+        assert_eq!(bench.length(), rest);
+
+        bench.on_rail().click(PointerButton::Primary).point(None);
+        assert!(bench.rail.open_card().is_some());
+        assert_eq!(bench.needs(&rail(YES, NO)).settle().shown(), [Agents, Battery], "a card is open");
+        bench.plugs.host.close_card();
+        assert_eq!(bench.settle().shown(), [Agents, Inbox], "and closes with the pointer elsewhere");
+    }
+
+    #[test]
+    fn an_open_cards_ring_is_there_and_a_call_keeps_the_pet() {
+        use SlotId::*;
+        let mut bench = Bench::new(only_what_needs_me(), Scenario::Typical);
+        let rail = |pet| [(Pet, pet), (Agents, NO), (Inbox, NO), (Battery, NO)];
+        bench.needs(&rail(NO)).settle();
+        bench.plugs.host.open_card(Pet); // its shortcut
+        assert_eq!(bench.settle().shown(), [Pet, Agents]);
+        assert_eq!(bench.rail.open_card(), Some(&Pet));
+        bench.needs(&rail(YES)).settle();
+        bench.plugs.host.open_card(Agents);
+        assert_eq!(bench.settle().shown(), [Pet, Agents], "another card hides no open microphone");
+        bench.plugs.host.close_card();
+        assert_eq!(bench.settle().shown(), [Pet, Agents]);
+        assert_eq!(bench.needs(&rail(NO)).settle().shown(), [Agents], "the call ended");
+        bench.on_rail();
+        assert_eq!(bench.needs(&rail(YES)).settle().shown(), [Pet, Agents], "a call that starts under the pointer");
+    }
+
+    #[test]
+    fn numbers_show_at_rest_on_a_rail_of_only_what_needs_the_user() {
+        use dock::Edge::*;
+        for edge in [Left, Right, Top, Bottom] {
+            let mut bench = Bench::new(Dock { edge, ..only_what_needs_me() }, Scenario::Typical);
+            bench.needs(&[(SlotId::Agents, NO), (SlotId::Inbox, YES)]).settle();
+            for (hover, font, ring) in [(false, 10.0, 28.0), (true, 15.0, 52.0)] {
+                if hover {
+                    bench.on_rail();
+                }
+                let (numbers, rings) = (bench.numbers(), bench.samples());
+                assert_eq!((numbers.len(), rings.len()), (2, 2), "{edge:?}");
+                let capsule = bench.rail.last_frame.unwrap();
+                let capsule = capsule.translate(-bench.rail.window_frame.unwrap().min.to_vec2());
+                for ((size, number), circle) in numbers.iter().zip(&rings) {
+                    assert_eq!((*size, circle.width()), (font, ring), "{edge:?}");
+                    assert!(capsule.contains_rect(*number) && capsule.contains_rect(*circle));
+                    assert!(rings.iter().all(|r| !r.intersects(*number)));
+                    if edge.vertical() {
+                        assert!(number.top() > circle.bottom() && (number.center().x - circle.center().x).abs() < 1.0);
+                    } else {
+                        assert!(number.left() > circle.right() && (number.center().y - circle.center().y).abs() < 3.0);
+                    }
+                }
+            }
+        }
+        let mut bench = Bench::new(Dock::default(), Scenario::Typical);
+        assert_eq!(bench.needs(&[(SlotId::Agents, NO)]).settle().numbers(), [], "only on that rail");
+    }
+
+    #[test]
+    fn an_always_expanded_rail_rests_as_it_is_under_the_pointer_but_can_be_tucked() {
+        let needs = [(SlotId::Agents, NO), (SlotId::Battery, NO), (SlotId::Cup, NO)];
+        let mut hovered = Bench::new(Dock::default(), Scenario::Typical);
+        hovered.needs(&needs).settle().on_rail();
+        let mut bench = Bench::new(Dock { view: RailView::Expanded, ..Dock::default() }, Scenario::Typical);
+        bench.needs(&needs).settle();
+        assert_eq!(bench.rail.last_frame, hovered.rail.last_frame);
+        assert_eq!((bench.numbers(), bench.samples()), (hovered.numbers(), hovered.samples()));
+        assert_eq!(bench.samples().len(), 3, "the cup too");
+        assert_eq!(bench.on_rail().rail.last_frame, hovered.rail.last_frame);
+        bench.point(None).rail.dock.tucked = true;
+        assert_eq!(bench.settle().rail.last_frame.unwrap().width(), 7.0);
+    }
+
+    #[test]
+    fn a_ring_slides_in_and_out_inside_a_window_that_keeps_its_size() {
+        let mut bench = Bench::new(only_what_needs_me(), Scenario::Typical);
+        bench.needs(&[(SlotId::Agents, NO), (SlotId::Inbox, NO)]).settle();
+        crate::set_reduced_motion(&bench.ctx, false);
+        let window = bench.rail.window_frame;
+        let one = bench.settle().length();
+        for (needs, more) in [(YES, true), (NO, false)] {
+            bench.needs(&[(SlotId::Agents, NO), (SlotId::Inbox, needs)]);
+            let mut lengths = vec![bench.length()];
+            for _ in 0..60 {
+                bench.frame(vec![]);
+                lengths.push(bench.length());
+                assert_eq!(bench.rail.window_frame, window);
+            }
+            assert!(lengths.is_sorted_by(|a, b| if more { a <= b } else { a >= b }));
+            assert!(lengths[5] != lengths[0] && lengths[5] != lengths[60], "it takes a moment");
+            assert_eq!(lengths[60] > one, more);
+        }
     }
 
     fn click_during_expansion_opens_the_ring_on_each_edge(fixed_window: bool) {

@@ -116,7 +116,7 @@ fn the_ring_shows_who_needs_you_and_only_while_it_is_wanted() {
     let mut scene = Scene::new("claude-code working, codex blocked permission 2, grok error 1");
     let marks = Marks::load(&scene.ctx);
     let palette = Palette::of(Default::default(), true);
-    let ink = Ink { marks: &marks, palette, remaining: false };
+    let ink = Ink { marks: &marks, palette, remaining: false, in_use: false };
     let ring = |scene: &Scene| {
         let slots = scene.agents.slots(&ink);
         let slot = slots.iter().find(|s| s.id == SlotId::Agents)?;
@@ -127,6 +127,7 @@ fn the_ring_shows_who_needs_you_and_only_while_it_is_wanted() {
     let red = palette.alert;
     let failed =
         Some(("2".to_owned(), "1 waiting for you, 1 failed, 1 working".to_owned(), Some((12.0, red)), Some(red)));
+    assert_eq!(scene.agents.slots(&ink)[0].needs_you, Some(true));
     assert_eq!(ring(&scene), failed);
     assert_eq!(scene.tick(), Some(Duration::from_secs(5)), "waits are looked at every 5 seconds");
 
@@ -376,14 +377,20 @@ fn a_thread_that_waits_is_listed_with_its_ring_in_the_strongest_colour() {
     let mut scene = Scene::new("claude-code working");
     let marks = Marks::load(&scene.ctx);
     let palette = Palette::of(Default::default(), true);
-    let ink = Ink { marks: &marks, palette, remaining: false };
+    let ink = Ink { marks: &marks, palette, remaining: false, in_use: false };
     assert_eq!(scene.agents.slots(&ink).len(), 1, "the Inbox ring is off by default");
     scene.plugs.host.prefs.set("inbox", "showOnRail", true);
     scene.tick();
     let slots = scene.agents.slots(&ink);
     assert_eq!(slots[1].id, SlotId::Inbox);
     assert_eq!(slots[1].tick.as_ref().map(|t| (t.length, t.color)), Some((16.0, palette.holding)));
+    assert_eq!((slots[0].needs_you, slots[1].needs_you), (Some(false), Some(true)), "a working agent and a thread");
     drop(slots);
+    let board = scene.agents.view.inbox.take();
+    assert_eq!(scene.agents.slots(&ink)[1].needs_you, None, "it can't be read");
+    scene.agents.view.inbox = Some(InboxBoard::default());
+    assert_eq!(scene.agents.slots(&ink)[1].needs_you, Some(false), "nothing waits");
+    scene.agents.view.inbox = board;
     let drawn = scene.draw(|agents, ui, host| {
         agents.card(&SlotId::Inbox, ui, host);
     });
