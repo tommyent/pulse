@@ -297,8 +297,8 @@ pub struct Popup {
 pub enum Spot {
     /// Its tail points at this ring. It hides while a card is open.
     Slot(SlotId),
-    /// A capsule beside the middle of the rail, there beside an open card too, and with the rings hidden at the right
-    /// edge of the main display. One at a time.
+    /// A capsule beside the cup, or the middle of a rail without one. It's there beside an open card too, and with the
+    /// rings hidden at the right edge of the main display. One at a time.
     Rail,
 }
 

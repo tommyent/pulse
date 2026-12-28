@@ -305,8 +305,40 @@ pub struct CardPlacement {
     pub rail_px: Rect,
     pub anchor_px: Pos2,
     pub edge: Edge,
-    /// A pop-up at the middle of the rail, which the card moves along to stay clear of.
-    pub clear_of_px: Option<Rect>,
+    pub neighbour: Option<Neighbour>,
+}
+
+/// The other window beside the rail, for a card and a countdown to stay clear of each other.
+pub struct Neighbour {
+    /// Its length along the rail, tail and all.
+    pub length_px: f32,
+    pub anchor_px: Pos2,
+    /// It's the countdown. Otherwise it's a card, and the countdown is what is being placed.
+    pub countdown: bool,
+}
+
+/// Where a card and the countdown start along the rail, each given as its length and what it points at. The countdown
+/// stays at the cup and the card makes room, on the side its ring is on unless only the other has room. With no room
+/// on either side the card goes to the end of the screen, and the countdown past it.
+fn side_by_side(card: (f32, f32), countdown: (f32, f32), area: std::ops::RangeInclusive<f32>, gap: f32) -> (f32, f32) {
+    let (first, last) = (*area.start(), *area.end());
+    let within = |start: f32, length: f32| start.max(first).min((last - length).max(first));
+    let centred = |(length, anchor): (f32, f32)| within(anchor - length / 2.0, length);
+    let (at, pill) = (centred(card), centred(countdown));
+    let (before, after) = (pill - gap - card.0, pill + countdown.0 + gap);
+    if at <= before || at >= after {
+        return (at, pill);
+    }
+    let leads = card.1 < pill + countdown.0 / 2.0;
+    match (before >= first, after + card.0 <= last) {
+        (true, fits) if leads || !fits => (before, pill),
+        (_, true) => (after, pill),
+        _ if leads => (first, within(first + card.0 + gap, countdown.0)),
+        _ => {
+            let at = within(last - card.0, card.0);
+            (at, within(at - gap - countdown.0, countdown.0))
+        }
+    }
 }
 
 impl CardPlacement {
@@ -321,16 +353,17 @@ impl CardPlacement {
             Edge::Bottom => pos2(self.anchor_px.x - size.x / 2.0, self.rail_px.top() - size.y - gap),
         };
         let mut p = clamp_origin(p, size, self.area_px);
-        if let Some(other) = self.clear_of_px.filter(|r| r.intersects(Rect::from_min_size(p, size))) {
+        if let Some(other) = &self.neighbour {
+            // Both windows work this out, from the same measures.
             let axis = usize::from(self.edge.vertical());
+            let (this, other_one) = ((size[axis], self.anchor_px[axis]), (other.length_px, other.anchor_px[axis]));
+            let area = self.area_px.min[axis]..=self.area_px.max[axis];
             let gap = 10.0 * rail_scale;
-            let before = other.min[axis] - gap - size[axis];
-            let after = other.max[axis] + gap;
-            // The side its ring is on, unless only the other has room.
-            let fits = [before >= self.area_px.min[axis], after + size[axis] <= self.area_px.max[axis]];
-            let first = self.anchor_px[axis] < other.center()[axis];
-            p[axis] = if (first && fits[0]) || !fits[1] { before } else { after };
-            p = clamp_origin(p, size, self.area_px);
+            p[axis] = if other.countdown {
+                side_by_side(this, other_one, area, gap).0
+            } else {
+                side_by_side(other_one, this, area, gap).1
+            };
         }
         p / card_scale
     }
@@ -421,7 +454,7 @@ pub struct Beside<'a> {
     /// Without the tail.
     pub width: f32,
     pub margin: i8,
-    /// A capsule with a small tail at its middle, in place of a card.
+    /// A capsule with a small tail, in place of a card.
     pub pill: Option<Pill>,
     /// Holds the keyboard.
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -464,7 +497,31 @@ impl Pill {
     const TAIL: f32 = 7.0;
     pub const FULL: Self = Self { scale: 1.0, opacity: 1.0 };
 
-    fn surface(ui: &mut egui::Ui, body: Rect, edge: Edge, palette: Palette, gloss: &egui::TextureHandle) {
+    /// Towards the rail.
+    fn out(edge: Edge) -> egui::Vec2 {
+        match edge {
+            Edge::Right => vec2(1.0, 0.0),
+            Edge::Left => vec2(-1.0, 0.0),
+            Edge::Top => vec2(0.0, -1.0),
+            Edge::Bottom => vec2(0.0, 1.0),
+        }
+    }
+
+    /// Where its tail leaves the capsule for the `anchor`: on the flat side facing the rail, or the middle of a round end.
+    pub fn tail_base(body: Rect, edge: Edge, anchor: Pos2) -> Pos2 {
+        let mut base = match edge {
+            Edge::Right => body.right_center(),
+            Edge::Left => body.left_center(),
+            Edge::Top => body.center_top(),
+            Edge::Bottom => body.center_bottom(),
+        };
+        let axis = usize::from(edge.vertical());
+        let flat = (body.size()[axis] - body.size().min_elem()) / 2.0;
+        base[axis] += (anchor[axis] - base[axis]).clamp(-flat, flat);
+        base
+    }
+
+    fn surface(ui: &mut egui::Ui, body: Rect, edge: Edge, middle: Pos2, palette: Palette, gloss: &egui::TextureHandle) {
         let radius = body.size().min_elem() / 2.0;
         if palette.gloss {
             let mut capsule = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -473,12 +530,7 @@ impl Pill {
             let stroke = egui::Stroke::new(1.0, palette.border);
             ui.painter().rect(body, radius, palette.surface, stroke, egui::StrokeKind::Inside);
         }
-        let (middle, out) = match edge {
-            Edge::Right => (body.right_center(), vec2(1.0, 0.0)),
-            Edge::Left => (body.left_center(), vec2(-1.0, 0.0)),
-            Edge::Top => (body.center_top(), vec2(0.0, -1.0)),
-            Edge::Bottom => (body.center_bottom(), vec2(0.0, 1.0)),
-        };
+        let out = Self::out(edge);
         let tip = middle + out * Self::TAIL;
         let base = [-8.0, 8.0].map(|side| middle - out * 4.0 + out.rot90() * side);
         ui.painter().add(egui::Shape::convex_polygon(vec![base[0], tip, base[1]], palette.surface, egui::Stroke::NONE));
@@ -599,15 +651,11 @@ pub fn beside_contents(
     let mut grown = egui::emath::TSTransform::IDENTITY;
     if let Some(pill) = window.pill {
         let body = ui.max_rect() - tail;
-        let tip = match placement.edge {
-            Edge::Left => ui.max_rect().left_center(),
-            Edge::Right => ui.max_rect().right_center(),
-            Edge::Top => ui.max_rect().center_top(),
-            Edge::Bottom => ui.max_rect().center_bottom(),
-        };
+        let base = Pill::tail_base(body, placement.edge, anchor);
+        let tip = base + Pill::out(placement.edge) * Pill::TAIL;
         grown = egui::emath::TSTransform::new(tip.to_vec2() * (1.0 - pill.scale), pill.scale);
         ui.set_opacity(pill.opacity);
-        Pill::surface(ui, body, placement.edge, palette, &marks.gloss);
+        Pill::surface(ui, body, placement.edge, base, palette, &marks.gloss);
     } else if palette.gloss {
         crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor)));
     } else {
@@ -989,7 +1037,7 @@ mod tests {
                             rail_px: Rect::from_min_size(pos2(350.0, 700.0), vec2(300.0, 100.0)),
                             anchor_px: pos2(500.0, 750.0),
                             edge: Edge::Bottom,
-                            clear_of_px: None,
+                            neighbour: None,
                         };
                         card(
                             ui,
@@ -1010,6 +1058,21 @@ mod tests {
     }
 
     #[test]
+    fn a_card_makes_room_for_the_countdown_and_both_move_when_neither_side_has_it() {
+        let place = |card, countdown| side_by_side(card, countdown, 0.0..=800.0, 10.0);
+        assert_eq!(place((100.0, 100.0), (50.0, 400.0)), (50.0, 375.0), "apart: each at its own ring");
+        assert_eq!(place((100.0, 300.0), (50.0, 400.0)), (250.0, 375.0));
+        assert_eq!(place((300.0, 350.0), (50.0, 400.0)), (65.0, 375.0), "before it, the side its ring is on");
+        assert_eq!(place((300.0, 450.0), (50.0, 400.0)), (435.0, 375.0), "after it");
+        assert_eq!(place((300.0, 90.0), (50.0, 100.0)), (135.0, 75.0), "only the other side has room");
+        assert_eq!(place((300.0, 710.0), (50.0, 700.0)), (365.0, 675.0));
+        assert_eq!(place((500.0, 390.0), (50.0, 400.0)), (0.0, 510.0), "neither has: both move");
+        assert_eq!(place((500.0, 410.0), (50.0, 400.0)), (300.0, 240.0));
+        assert_eq!(place((790.0, 390.0), (50.0, 400.0)), (0.0, 750.0), "no room for both: still on the screen");
+        assert_eq!(place((900.0, 390.0), (50.0, 400.0)).0, 0.0);
+    }
+
+    #[test]
     fn a_countdown_that_shrinks_leaves_pulses_other_windows_as_they_are() {
         let ctx = egui::Context::default();
         let marks = ring::Marks::load(&ctx);
@@ -1018,7 +1081,7 @@ mod tests {
             rail_px: Rect::from_min_size(pos2(908.0, 0.0), vec2(76.0, 800.0)),
             anchor_px: pos2(946.0, 400.0),
             edge: Edge::Right,
-            clear_of_px: None,
+            neighbour: None,
         };
         let painted = |contents: &mut dyn FnMut(&mut egui::Ui)| {
             let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 60.0)));
@@ -1060,7 +1123,7 @@ mod tests {
             rail_px: Rect::from_min_size(pos2(908.0, 0.0), vec2(76.0, 800.0)),
             anchor_px: pos2(946.0, 400.0),
             edge: Edge::Right,
-            clear_of_px: None,
+            neighbour: None,
         };
         let mut end = 0.0;
         let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(333.0, 240.0)));
@@ -1110,7 +1173,7 @@ mod tests {
                         ring.x = coordinate
                     }
                     let placement =
-                        CardPlacement { area_px: area, rail_px: rail, anchor_px: ring, edge, clear_of_px: None };
+                        CardPlacement { area_px: area, rail_px: rail, anchor_px: ring, edge, neighbour: None };
                     let origin = placement.origin(size, 1.0, 1.0);
                     let bounds = Rect::from_min_size(Pos2::ZERO, size);
                     let body = bounds - tail;
@@ -1340,7 +1403,7 @@ mod tests {
                 pos2(-402.0, 830.0),
             ),
         ] {
-            let placement = CardPlacement { area_px, rail_px, anchor_px: rail_px.center(), edge, clear_of_px: None };
+            let placement = CardPlacement { area_px, rail_px, anchor_px: rail_px.center(), edge, neighbour: None };
             for current in [primary, target] {
                 let origin = placement.origin(size, target, current);
                 assert!(expected_px.distance(origin * current) < 0.01);

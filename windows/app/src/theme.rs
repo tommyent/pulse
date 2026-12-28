@@ -253,7 +253,7 @@ mod tests {
             rail_px: Rect::from_min_size(pos2(1120.0, 200.0), vec2(76.0, 460.0)),
             anchor_px: pos2(1158.0, 605.0),
             edge: Edge::Right,
-            clear_of_px: None,
+            neighbour: None,
         };
         let render_usage = |input| {
             let mut out = ctx.run_ui(input, |ui| {

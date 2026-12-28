@@ -386,7 +386,7 @@ fn the_card_opens_in_a_window_with_a_size() {
         rail_px: rail,
         anchor_px: pos2(1400.0, 80.0),
         edge: crate::dock::Edge::Right,
-        clear_of_px: None,
+        neighbour: None,
     };
     let window =
         crate::usage::Beside { width: 340.0, types: true, ..crate::usage::Beside::card(&marks, Dock::default()) };

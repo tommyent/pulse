@@ -2,7 +2,7 @@ use crate::dock::{self, Dock, RailView, monitor_at};
 use crate::palette::Palette;
 use crate::plug::{Caption, CardAsk, Click, Feature, Ink, Plugs, Popup, Slot, SlotId, Spot, Tick};
 use crate::ring::{Marks, Reading};
-use crate::usage::{Beside, CardPlacement, Pill};
+use crate::usage::{Beside, CardPlacement, Neighbour, Pill};
 use eframe::egui::{
     self, Align2, FontId, Pos2, Rect, Role, Sense, Stroke, Ui, Vec2, ViewportCommand, ViewportId, pos2, vec2,
 };
@@ -310,9 +310,26 @@ struct Countdown {
     /// How far it had grown when `shown` last changed, and when that was.
     from: f32,
     since: f64,
+    /// Where it stands along the rail, from the rail's middle, and when that was last looked at.
+    at: Option<f32>,
+    steered: f64,
 }
 
 impl Countdown {
+    /// Where it stands now: at `target` from the start, and gliding after it when it moves, as the cup comes or goes.
+    /// One that shrinks back into the rail does so where it stood.
+    fn steer(&mut self, target: f32, now: f64, glide: bool) -> f32 {
+        let dt = (now - self.steered).clamp(0.0, 1.0 / 30.0) as f32;
+        self.steered = now;
+        let at = match self.at {
+            Some(at) if !self.shown => at,
+            Some(at) if glide && (target - at).abs() > 0.5 => at + (target - at) * (1.0 - (-16.0 * dt).exp()),
+            _ => target,
+        };
+        self.at = Some(at);
+        at
+    }
+
     /// SwiftUI's spring of 0.45 s with a bounce of 0.3, from 0 to 1. At 0.8 s it's within a thousandth.
     fn spring(t: f64) -> f32 {
         let omega = std::f64::consts::TAU / 0.45;
@@ -329,11 +346,11 @@ impl Countdown {
     /// Follows the pop-up there is now, and returns how to draw it, or `None` when there's nothing left to draw.
     fn follow(this: &mut Option<Self>, popup: Option<(usize, f32)>, now: f64, animate: bool) -> Option<Pill> {
         if let Some((feature, width)) = popup {
-            let start = |from| Self { feature, width, shown: true, from, since: now };
+            let start = |from, at| Self { feature, width, shown: true, from, since: now, at, steered: now };
             match this {
                 Some(c) if c.shown => (c.feature, c.width) = (feature, width),
-                Some(c) => *c = start(c.grown(now)),
-                None => *this = Some(start(0.0)),
+                Some(c) => *c = start(c.grown(now), c.at),
+                None => *this = Some(start(0.0, None)),
             }
         } else if let Some(c) = this
             && c.shown
@@ -362,9 +379,11 @@ fn rail_popup(features: &[Box<dyn Feature>]) -> Option<(usize, Popup)> {
     features.iter().enumerate().find_map(|(i, f)| Some((i, f.popup().filter(|p| p.at == Spot::Rail)?)))
 }
 
+const COUNTDOWN: &str = "rail pop-up";
+
 fn countdown_window(marks: &Marks, dock: Dock, width: f32, pill: Pill) -> Beside<'_> {
     Beside {
-        id: ViewportId::from_hash_of("rail pop-up"),
+        id: ViewportId::from_hash_of(COUNTDOWN),
         title: "Pulse countdown",
         width,
         margin: 0,
@@ -569,7 +588,7 @@ impl Rail {
             rail_px: edge_px,
             anchor_px: edge_px.center(),
             edge: dock::Edge::Right,
-            clear_of_px: None,
+            neighbour: None,
         };
         Some((i, place, popup.width))
     }
@@ -1104,25 +1123,52 @@ impl Rail {
             return open_card;
         }
         let anchor_of = |id: &SlotId| anchors.iter().find(|(slot, _)| slot == id).map(|(_, anchor)| *anchor);
-        let placement = |anchor: Pos2, clear_of_px| CardPlacement {
+        let edge = self.dock.edge;
+        let placement = |anchor: Pos2, neighbour| CardPlacement {
             area_px,
             rail_px: desired * scale,
             anchor_px: anchor * scale,
-            edge: self.dock.edge,
-            clear_of_px,
+            edge,
+            neighbour,
+        };
+        let axis = usize::from(vertical);
+        // The other window as it was last drawn. One that is just opening has no length yet.
+        let neighbour = |id: ViewportId, anchor: Pos2, countdown| {
+            let length_px = ctx.input(|i| Some(i.raw.viewports.get(&id)?.inner_rect?.size()[axis] * scale))?;
+            Some(Neighbour { length_px, anchor_px: anchor * scale, countdown })
         };
         let card = self.selected.as_ref().and_then(|s| Some((s.slot.clone(), anchor_of(&s.slot)?)));
-        let mut beside_rail = None;
         let Plugs { features, host, .. } = &mut *plugs;
+        let popup_id = |slot: &SlotId| ViewportId::from_hash_of(("pop-up", slot));
+        let card_like = match &card {
+            Some((_, anchor)) => Some((crate::usage::card_id(), *anchor)),
+            None => features.iter().find_map(|feature| match feature.popup()?.at {
+                Spot::Slot(slot) => Some((popup_id(&slot), anchor_of(&slot)?)),
+                Spot::Rail => None,
+            }),
+        };
         // Mid-air, on a tucked or peeking rail and with Reduce Motion it comes and goes at once.
         let animate = duration > 0.0 && !moving && !self.dock.tucked;
         let popup = rail_popup(features).map(|(i, popup)| (i, popup.width));
         let pill = Countdown::follow(&mut self.countdown, popup, time, animate);
+        // It points at the cup, which the Mac puts it at too, or at the rail's middle while there's none.
+        let middle = desired.center();
+        let mut countdown_at = middle;
+        if let Some(countdown) = &mut self.countdown {
+            let cup = anchor_of(&SlotId::Cup).filter(|_| cup_shown);
+            let target = cup.map_or(0.0, |cup| cup[axis] - middle[axis]);
+            countdown_at[axis] += countdown.steer(target, time, animate);
+            if countdown.shown && countdown_at[axis] != middle[axis] + target {
+                ctx.request_repaint();
+            }
+        }
+        let countdown_id = ViewportId::from_hash_of(COUNTDOWN);
+        let countdown_beside = || neighbour(countdown_id, countdown_at, true).filter(|_| pill.is_some());
         if !moving {
-            let mut show = |feature: &mut dyn Feature, window: Beside, anchor| {
+            let mut show = |feature: &mut dyn Feature, window: Beside, anchor, neighbour| {
                 crate::usage::beside(
                     ui,
-                    placement(anchor, None),
+                    placement(anchor, neighbour),
                     window,
                     #[cfg(windows)]
                     None,
@@ -1131,9 +1177,8 @@ impl Rail {
             };
             if let Some((countdown, pill)) = self.countdown.as_ref().zip(pill) {
                 let window = countdown_window(&self.marks, self.dock, countdown.width, pill);
-                let id = window.id;
-                show(features[countdown.feature].as_mut(), window, desired.center());
-                beside_rail = ctx.input(|i| Some(i.raw.viewports.get(&id)?.inner_rect? * scale));
+                let beside = card_like.and_then(|(id, anchor)| neighbour(id, anchor, false));
+                show(features[countdown.feature].as_mut(), window, countdown_at, beside);
                 if countdown.moving(time) {
                     ctx.request_repaint();
                 }
@@ -1143,13 +1188,13 @@ impl Rail {
                     && let Some(anchor) = anchor_of(&slot)
                 {
                     let window = Beside {
-                        id: ViewportId::from_hash_of(("pop-up", &slot)),
+                        id: popup_id(&slot),
                         title: "Pulse pop-up",
                         width,
                         margin: 0,
                         ..Beside::card(&self.marks, self.dock)
                     };
-                    show(feature.as_mut(), window, anchor);
+                    show(feature.as_mut(), window, anchor, countdown_beside());
                 }
             }
         }
@@ -1157,7 +1202,7 @@ impl Rail {
             self.selected = None;
             return None;
         };
-        let place = placement(anchor, beside_rail);
+        let place = placement(anchor, countdown_beside());
         #[cfg(windows)]
         let dismiss = match self.preview.and_then(|preview| preview.card_index(count)) {
             None => self.selected.as_mut().map(|s| &mut s.dismiss),
@@ -1225,6 +1270,9 @@ mod tests {
     use crate::plug::tests::Sample;
     use egui::{Event, Modifiers, PointerButton, RawInput};
     use pulse_core::{Scenario, StubService, UsageService};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
     use std::time::SystemTime;
 
     #[test]
@@ -1782,6 +1830,57 @@ mod tests {
         time: f64,
         cursor: Option<Pos2>,
         out: egui::FullOutput,
+        windows: Rc<RefCell<HashMap<ViewportId, Window>>>,
+    }
+
+    /// A window beside the rail, as the screen has it.
+    #[derive(Clone)]
+    struct Window {
+        frame: Rect,
+        /// What it draws, in the screen's points.
+        texts: Vec<String>,
+        painted: Rect,
+        buttons: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
+        /// For its next frame.
+        events: Vec<Event>,
+    }
+
+    /// Runs the windows beside the rail as the screen would, at the size and place they ask for.
+    fn run_windows(ctx: &egui::Context) -> Rc<RefCell<HashMap<ViewportId, Window>>> {
+        let windows = Rc::new(RefCell::new(HashMap::<_, Window>::new()));
+        let kept = windows.clone();
+        ctx.set_embed_viewports(false);
+        egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+            let id = viewport.ids.this;
+            let before = kept.borrow_mut().remove(&id);
+            let builder = &viewport.builder;
+            let placed = builder.position.zip(builder.inner_size).map(|(at, size)| Rect::from_min_size(at, size));
+            let frame = before.as_ref().map(|w| w.frame).or(placed).unwrap();
+            let mut input = RawInput {
+                viewport_id: id,
+                time: Some(ctx.input(|i| i.time)),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, frame.size())),
+                events: before.map(|w| w.events).unwrap_or_default(),
+                ..Default::default()
+            };
+            let info =
+                egui::ViewportInfo { parent: Some(viewport.ids.parent), inner_rect: Some(frame), ..Default::default() };
+            input.viewports.insert(id, info);
+            let mut out = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+            out.textures_delta.clear();
+            let shapes = crate::palette::tests::painted_shapes(&out);
+            let text = |s: &&egui::Shape| match s {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            };
+            let texts = shapes.iter().filter_map(text).collect();
+            let painted = shapes.iter().fold(Rect::NOTHING, |all, s| all.union(s.visual_bounding_rect()));
+            let painted = painted.translate(frame.min.to_vec2());
+            let nodes = out.platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default();
+            let buttons = nodes.into_iter().filter(|(_, n)| n.label().is_some()).collect();
+            kept.borrow_mut().insert(id, Window { frame, texts, painted, buttons, events: Vec::new() });
+        });
+        windows
     }
 
     const SCREEN: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1600.0, 1200.0));
@@ -1794,7 +1893,33 @@ mod tests {
             rail.fixed_window = true;
             let plugs = crate::plug::tests::plugs(&ctx, Vec::new());
             let report = StubService::new(scenario, Duration::ZERO).report(SystemTime::now());
-            Self { ctx, rail, plugs, report, time: 0.0, cursor: None, out: Default::default() }
+            ctx.enable_accesskit();
+            let windows = run_windows(&ctx);
+            Self { ctx, rail, plugs, report, time: 0.0, cursor: None, out: Default::default(), windows }
+        }
+
+        fn at(edge: dock::Edge, fraction: f32, view: RailView) -> Self {
+            Self::new(Dock { edge, fraction, view, ..Dock::default() }, Scenario::Typical)
+        }
+
+        fn plug(&mut self, samples: Vec<Sample>) -> &mut Self {
+            self.plugs.features = samples.into_iter().map(|s| Box::new(s) as Box<dyn Feature>).collect();
+            self
+        }
+
+        fn window(&self, id: ViewportId) -> Option<Window> {
+            self.windows.borrow().get(&id).cloned()
+        }
+
+        fn countdown(&self) -> Option<Window> {
+            self.window(ViewportId::from_hash_of(COUNTDOWN))
+        }
+
+        /// Where the cup is drawn, along the rail.
+        fn cup(&self) -> f32 {
+            let axis = usize::from(self.rail.dock.edge.vertical());
+            let window = self.rail.window_frame.unwrap().min;
+            self.samples().last().unwrap().center()[axis] + window[axis]
         }
 
         /// What needs the user now.
@@ -1817,12 +1942,29 @@ mod tests {
             let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, window.size()));
             let mut input = RawInput { time: Some(self.time), screen_rect, events, ..Default::default() };
             input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(window);
+            for (id, window) in self.windows.borrow().iter() {
+                let info = egui::ViewportInfo { inner_rect: Some(window.frame), ..Default::default() };
+                input.viewports.insert(*id, info);
+            }
             let (rail, plugs, report) = (&mut self.rail, &mut self.plugs, &self.report);
             self.out = self.ctx.run_ui(input, |ui| {
                 rail.draw(ui, report, plugs, &[SCREEN]);
                 rail.settle(plugs, true);
             });
             self.out.textures_delta.clear();
+            let output = &self.out.viewport_output;
+            self.windows.borrow_mut().retain(|id, window| {
+                for command in output.get(id).map(|o| &o.commands).into_iter().flatten() {
+                    match command {
+                        ViewportCommand::InnerSize(size) => window.frame.max = window.frame.min + *size,
+                        ViewportCommand::OuterPosition(at) => {
+                            window.frame = Rect::from_min_size(*at, window.frame.size());
+                        }
+                        _ => {}
+                    }
+                }
+                output.contains_key(id)
+            });
         }
 
         /// Two frames: what the first one opens or resizes, the second one draws.
@@ -1999,6 +2141,124 @@ mod tests {
         assert_eq!(bench.on_rail().rail.last_frame, hovered.rail.last_frame);
         bench.point(None).rail.dock.tucked = true;
         assert_eq!(bench.settle().rail.last_frame.unwrap().width(), 7.0);
+    }
+
+    fn counting_down() -> Sample {
+        Sample { popup: Some(Spot::Rail), needs_you: YES, ..Sample::new(SlotId::Cup) }
+    }
+
+    const EDGES: [dock::Edge; 4] = [dock::Edge::Left, dock::Edge::Right, dock::Edge::Top, dock::Edge::Bottom];
+
+    #[test]
+    fn the_countdown_points_at_the_cup_wherever_the_cup_is_and_at_the_middle_without_one() {
+        for edge in EDGES {
+            let axis = usize::from(edge.vertical());
+            for view in [RailView::NeedsMe, RailView::Hover, RailView::Expanded] {
+                let mut bench = Bench::at(edge, 0.5, view);
+                bench.plug(vec![Sample::new(SlotId::Agents), counting_down()]).settle();
+                let middle = bench.rail.last_frame.unwrap().center()[axis];
+                for hover in [false, true] {
+                    if hover {
+                        bench.on_rail();
+                    }
+                    let at = bench.countdown().unwrap().frame.center()[axis];
+                    if view == RailView::Hover && !hover {
+                        assert!((at - middle).abs() < 0.6, "{edge:?}: {at}, the rail's middle is {middle}");
+                    } else {
+                        let cup = bench.cup();
+                        assert!(cup > middle + 10.0);
+                        assert!((at - cup).abs() < 0.6, "{edge:?} {view:?} {hover}: {at}, the cup is at {cup}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_countdowns_tail_follows_the_cup_into_a_corner() {
+        // Flat on the top edge near the screen's end the capsule can't centre on the cup, but its tail still points there.
+        let mut bench = Bench::at(dock::Edge::Top, 1.0, RailView::Expanded);
+        bench.plug(vec![Sample::new(SlotId::Agents), counting_down()]).settle();
+        let countdown = bench.countdown().unwrap();
+        assert_eq!(countdown.frame.right(), SCREEN.right());
+        assert!(countdown.frame.center().x < bench.cup() - 10.0);
+        let body = Rect::from_min_size(pos2(4.0, 7.0), vec2(200.0, 40.0));
+        for (anchor, base) in [(90.0, 90.0), (0.0, 24.0), (300.0, 184.0)] {
+            let at = Pill::tail_base(body, dock::Edge::Top, pos2(anchor, 0.0));
+            assert_eq!(at, pos2(base, 7.0), "along the flat side, not the round ends");
+        }
+        assert_eq!(Pill::tail_base(body, dock::Edge::Left, pos2(0.0, 90.0)), body.left_center());
+    }
+
+    #[test]
+    fn a_countdown_and_a_card_or_pop_up_beside_the_rail_never_overlap() {
+        for edge in EDGES {
+            let axis = usize::from(edge.vertical());
+            for position in [0.0, 0.5, 1.0] {
+                for card in [false, true] {
+                    let agents = Sample { popup: Some(Spot::Slot(SlotId::Agents)), ..Sample::new(SlotId::Agents) };
+                    let mut bench = Bench::at(edge, position, RailView::NeedsMe);
+                    bench.plug(vec![agents, counting_down()]).settle();
+                    let mut id = ViewportId::from_hash_of(("pop-up", &SlotId::Agents));
+                    if card {
+                        bench.plugs.host.open_card(SlotId::Agents);
+                        bench.settle().settle();
+                        id = crate::usage::card_id();
+                    }
+                    let (card, countdown) = (bench.window(id).unwrap().frame, bench.countdown().unwrap().frame);
+                    let gap = (countdown.min[axis] - card.max[axis]).max(card.min[axis] - countdown.max[axis]);
+                    assert!(gap > 9.4, "{edge:?} at {position}: {gap} between {card:?} and {countdown:?}");
+                    assert!(SCREEN.expand(0.6).contains_rect(card) && SCREEN.expand(0.6).contains_rect(countdown));
+                    assert!(gap < 60.0, "next to each other");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_rail_grows_under_the_pointer_and_not_under_one_heading_for_the_countdown() {
+        for edge in EDGES {
+            let mut bench = Bench::at(edge, 0.5, RailView::NeedsMe);
+            bench.plug(vec![Sample::new(SlotId::Agents), counting_down()]).settle();
+            let rest = bench.rail.last_frame.unwrap();
+            let countdown = bench.countdown().unwrap().frame;
+            // Over the gap between them, the countdown and the rail's window around the small capsule.
+            let out = (countdown.center() - rest.center()).normalized();
+            let out = if edge.vertical() { vec2(out.x.signum(), 0.0) } else { vec2(0.0, out.y.signum()) };
+            let beside = rest.center() + out * (rest.size().min_elem() / 2.0 + 2.0);
+            assert!(bench.rail.window_frame.unwrap().contains(beside));
+            for at in [beside, countdown.center()] {
+                assert_eq!(bench.point(Some(at)).rail.last_frame, Some(rest), "{edge:?}");
+                assert_eq!(bench.countdown().unwrap().frame, countdown);
+            }
+            assert!(bench.point(Some(rest.center())).rail.last_frame.unwrap().size().min_elem() > 70.0);
+        }
+    }
+
+    #[test]
+    fn the_countdown_glides_to_the_cup_and_leaves_from_where_it_stood() {
+        let mut bench = Bench::at(dock::Edge::Right, 0.5, RailView::Hover);
+        bench.plug(vec![Sample::new(SlotId::Agents), counting_down()]).settle();
+        crate::set_reduced_motion(&bench.ctx, false);
+        let at = |bench: &Bench| bench.countdown().unwrap().frame.center().y;
+        let middle = bench.rail.last_frame.unwrap().center();
+        bench.cursor = Some(middle);
+        let mut way = vec![middle.y];
+        for _ in 0..90 {
+            bench.frame(vec![]);
+            way.push(at(&bench));
+        }
+        let last = way[90];
+        assert!((last - bench.cup()).abs() < 1.1);
+        assert!(way.is_sorted() && way[3] < middle.y.midpoint(last), "it takes a moment: {way:?}");
+        bench.plug(vec![Sample::new(SlotId::Agents), Sample::new(SlotId::Cup)]);
+        bench.cursor = None;
+        for _ in 0..20 {
+            bench.frame(vec![]);
+            assert!((at(&bench) - last).abs() < 1.1, "it shrinks back where it stood");
+        }
+        (0..60).for_each(|_| bench.frame(vec![]));
+        assert!(bench.countdown().is_none());
     }
 
     #[test]
