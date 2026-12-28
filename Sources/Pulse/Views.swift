@@ -1157,7 +1157,8 @@ struct OverlayView: View {
                 if begins, let began = rest.began { exitWatch?.cancel(); exitWatch = restToPeek(since: began) }
                 return
             }
-            guard awaitingRail, onRail else { return }
+            // a pointer that lands on the rail in one jump and rests there has its move told before its entry (above)
+            guard onRail, awaitingRail || waitsForRail else { return }
             awaitingRail = false
             if !expanded { state.hoveringOverlay = true }
         }
@@ -1281,6 +1282,7 @@ struct OverlayView: View {
         return layout {
             if state.showsPet, shows("pet") {
                 PetRailItem(expanded: expanded, animates: inUse, beside: beside, onFrame: { itemFrames["pet"] = $0 }, toggle: togglePet)
+                    .transition(.railExtra)
             }
             // under the pet: the agents Rex reports, all day
             if showsAgents, shows("agents") {
@@ -1292,6 +1294,7 @@ struct OverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames["agents"] = $0 }
+                .transition(.railExtra)
                 // on the minimized rail: a tick only while someone needs you, longer for each one, red once one has failed
                 .overlay(alignment: tuckBand.alignment) {
                     Capsule().fill(board.tone == .failed ? Color.red : Color.orange)
@@ -1316,6 +1319,7 @@ struct OverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames["inbox"] = $0 }
+                .transition(.railExtra)
                 // on the minimized rail: a tick while a thread waits on you, longer for each one, in the ring's colour
                 .overlay(alignment: tuckBand.alignment) {
                     let tick = board?.tick ?? 0
@@ -1355,6 +1359,7 @@ struct OverlayView: View {
                     }
                     .buttonStyle(.plain)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames[ringKey(id, pool: pool.index)] = $0 }
+                    .transition(.railExtra)
                     .overlay(alignment: tuckBand.alignment) {
                         let skin = themes.skin(state.persisted.themeChoice, contrast: contrast)
                         let used = windows.outerArc?.percentUsed ?? 0
@@ -1391,6 +1396,7 @@ struct OverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames["battery"] = $0 }
+                .transition(.railExtra)
                 .accessibilityLabel("Battery")
                 .accessibilityValue(reading.summary)
                 .help(reading.summary)
