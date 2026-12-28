@@ -28,6 +28,7 @@ enum AgentChecks {
         byMac()
         reader()
         removedHost()
+        names()
         movedPane()
         snapshotLayoutRace()
         failedSnapshotLayoutRace()
@@ -1305,6 +1306,74 @@ enum AgentChecks {
             assert(ended, "a host that left the list has its stream ended")
             _ = wait(1)   // time for the last line to arrive
             assert(rex.agents.isEmpty, "a line from a removed host's stream put its agent back: \(rex.agents.map(\.id))")
+            rex.want(false, for: "check")
+            _ = wait(0.3)
+        }
+    }
+
+    /// An agent in a pane nobody named goes by its session's name, with its folder, and a rename shows as Rex reports it.
+    /// A name given to the pane wins; a title from another program in the pane is nobody's name.
+    static func names() {
+        assert(RexAgents.name(fromTitle: "✳ fix-tests", folder: "site") == "fix-tests")
+        assert(RexAgents.name(fromTitle: "⠋ Water the plants | site", folder: "site") == "Water the plants")
+        assert(RexAgents.name(fromTitle: "Water | plants", folder: "site") == "Water | plants")
+        assert(RexAgents.name(fromTitle: "(draft) a\nb", folder: "") == "(draft) a b" && RexAgents.name(fromTitle: "", folder: "site").isEmpty)
+        var agent = waiting("a", since: 0); agent.label = "fix-tests"; agent.folder = "site"
+        assert(AgentBoard([agent], now: at(1)).rows[0].folder == " site")
+        agent.label = "site"
+        assert(AgentBoard([agent], now: at(1)).rows[0].folder.isEmpty, "a name that is the folder's shows once")
+
+        let fm = FileManager.default, dir = fm.temporaryDirectory.appending(path: "pulse-names-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        func write(_ text: String, _ name: String) { try! Data(text.utf8).write(to: dir.appending(path: name)) }
+        func blocks(_ label: String) {
+            write(#"{"blocks":[{"block_id":"block:b1","label":"\#(label)","flavor":"com.superlogical.terminal.shell","window_id":"window:w1"}]}"#, "blocks.json")
+        }
+        write(#"""
+        #!/bin/sh
+        here="$(dirname "$0")"
+        title() { echo '{"type":"session_event","payload":{"session_id":"session:s1","event":{"type":"block_event","payload":{"block_id":"block:b1","name":"title_changed","payload":{"title":"'"$1"'","owner":{"pid":'"$2"'}}}}}}'; }
+        case "$*" in
+            *"events"*)
+                trap 'kill $!; exit 0' TERM
+                while [ ! -e "$here/renamed" ]; do sleep 0.05; done
+                title "second name" 7; title "someone@desk:~" 8
+                while [ ! -e "$here/labelled" ]; do sleep 0.05; done
+                echo '{"type":"session_event","payload":{"session_id":"session:s1","event":{"type":"session_view_changed","payload":{"revision":6}}}}'
+                sleep 600 & wait ;;
+            *"hosts list"*) echo '{"hosts":[]}' ;;
+            *"session.list"*) echo '{"sessions":[{"session_id":"session:s1"}]}' ;;
+            *"block ls -s session:s1"*) cat "$here/blocks.json" ;;
+            *"program_status"*) echo '{"records":[{"app":"claude-code","state":"working","owner":{"pid":7}}]}' ;;
+            *"block:b1 title"*) echo '{"title":"first name","owner":{"pid":7}}' ;;
+            *"block:b1 process"*)
+                echo "read" >> "$here/process.log"
+                echo '{"home":"/Users/sam","foreground":{"pid":9,"cwd":"/tmp"},"ancestors":[{"pid":7,"cwd":"/Users/sam/work/site"}]}' ;;
+        esac
+        """#, "rex")
+        try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.appending(path: "rex").path)
+        blocks("shell")
+        MainActor.assumeIsolated {
+            let rex = RexAgents(find: { dir.appending(path: "rex") })
+            func wait(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
+                let end = Date().addingTimeInterval(seconds)
+                while Date() < end, !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                return done()
+            }
+            func reads() -> Int { ((try? String(contentsOf: dir.appending(path: "process.log"), encoding: .utf8)) ?? "").split(separator: "\n").count }
+            rex.want(true, for: "check")
+            // both startup reads done, so only the event can bring the second name
+            let named = wait(10) { reads() >= 2 && rex.agents.first?.label == "first name" && rex.agents.first?.folder == "site" }
+            assert(named, "the session's own name and folder, not \"shell\": \(rex.agents)")
+            _ = wait(0.5)
+            write("", "renamed")
+            assert(wait(3) { rex.agents.first?.label == "second name" }, "a rename shows from Rex's event: \(rex.agents)")
+            _ = wait(0.5)
+            assert(rex.agents.first?.label == "second name", "another program's title isn't the agent's: \(rex.agents)")
+            blocks("mine")
+            write("", "labelled")
+            assert(wait(5) { rex.agents.first?.label == "mine" && rex.agents.first?.folder == "site" }, "the pane's own name wins: \(rex.agents)")
             rex.want(false, for: "check")
             _ = wait(0.3)
         }

@@ -16,7 +16,7 @@ extension BreakAgent.App {
 }
 
 extension AgentBoard.Row {
-    /// "fix-tests", or the app's name for a pane without a label.
+    /// "fix-tests", or the app's name for an agent without one.
     var pane: String { agent.label.isEmpty ? agent.app.account.displayName : agent.label }
     /// "fix-tests on studio" for a pane on another Mac.
     var place: String { agent.host.isEmpty ? pane : "\(pane) on \(agent.host)" }
@@ -294,7 +294,7 @@ struct AgentsPopup: View {
                     BrandIcon(account: agent.app.account, size: 15).padding(.top, 1)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("\(Text(row.pane).fontWeight(.medium))\(Text(agent.host.isEmpty ? "" : " on \(agent.host)").foregroundStyle(.pulseSecondary))")
+                            Text("\(Text(row.pane).fontWeight(.medium))\(Text(row.folder + (agent.host.isEmpty ? "" : " on \(agent.host)")).foregroundStyle(.pulseSecondary))")
                                 .font(.system(size: 11)).lineLimit(1)
                             Spacer(minLength: 0)
                             Text(row.shortState(now)).font(.caption).lineLimit(1).fixedSize()
@@ -399,7 +399,7 @@ private struct AgentRow: View {
                 BrandIcon(account: agent.app.account, size: 17).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 8) {
-                        Text("\(Text(row.pane).fontWeight(.medium))\(Text(agent.host.isEmpty || !onHost ? "" : " on \(agent.host)").foregroundStyle(.pulseSecondary.opacity(0.8)))")
+                        Text("\(Text(row.pane).fontWeight(.medium))\(Text(row.folder + (agent.host.isEmpty || !onHost ? "" : " on \(agent.host)")).foregroundStyle(.pulseSecondary.opacity(0.8)))")
                             .font(.system(size: 11)).lineLimit(1)
                         Spacer(minLength: 0)
                         Text(state).font(.caption).lineLimit(1).fixedSize()
