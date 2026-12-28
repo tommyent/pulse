@@ -870,9 +870,8 @@ impl Rail {
         }
         let needs_me = self.dock.view == RailView::NeedsMe;
         let numbered = needs_me && !tucked;
-        let at_rest: Vec<_> = slots.iter().map(|slot| !needs_me || self.shown.contains(&slot.id)).collect();
         // Grown, it has every ring in every view.
-        let shown: Vec<_> = at_rest.iter().map(|&at_rest| at_rest || expanded).collect();
+        let shown: Vec<_> = slots.iter().map(|slot| expanded || !needs_me || self.shown.contains(&slot.id)).collect();
         let mut places = std::mem::take(&mut self.places);
         for (slot, &shown) in slots.iter().zip(&shown) {
             let known = places.iter().position(|(id, _)| *id == slot.id);
@@ -921,14 +920,10 @@ impl Rail {
             rail_metrics(area, vertical, &rings, if cup { presence(count) } else { 0.0 }, shape)
         };
         let presence = |i: usize| self.places[i].1.value;
-        // Both by what the rail ends up with, not by what is on it just now: neither changes halfway through growing.
+        // Stack by the final width so the layout doesn't switch halfway through growing.
         let full_stride = metrics(Shape::GROWN, &|_| 1.0).stride;
-        // Stack the caption below its ring when a horizontal cell is too narrow to place them side by side.
         let stacked = vertical || full_stride < 111.0;
-        // A flat rail that full at rest has no room for numbers beside its small rings either.
-        let rest_stride = metrics(Shape::GROWN, &|i| u8::from(at_rest[i]) as f32).stride;
-        let room = f32::from(u8::from(vertical || rest_stride >= 111.0));
-        let shape = Shape { expansion, faces, numbers: self.numbers.value * room };
+        let shape = Shape { expansion, faces, numbers: self.numbers.value };
         let Metrics { size, cross, end, strides, cup: cup_length, .. } = metrics(shape, &presence);
         let docked = |size| {
             if self.fixed_window {
@@ -968,7 +963,7 @@ impl Rail {
         let settled = Shape {
             expansion: u8::from(expanded) as f32,
             faces: u8::from(!tucked) as f32,
-            numbers: u8::from(numbered) as f32 * room,
+            numbers: u8::from(numbered) as f32,
         };
         let target = metrics(settled, &|i| u8::from(shown[i]) as f32).size;
         // Some compositors coalesce native resizes. Animate the capsule inside a stable transparent window.
@@ -2346,6 +2341,23 @@ mod tests {
         let popup = bench.plug(calls(NO)).settle().window(popup_id(&Agents)).unwrap().frame;
         assert_eq!(bench.point(Some(popup.center())).shown(), [Agents]);
         assert_eq!(bench.plug(calls(YES)).settle().shown(), [Pet, Agents], "a call that starts beside the pop-up");
+    }
+
+    #[test]
+    fn a_compact_rail_keeps_its_numbers_and_cup_when_only_the_grown_rings_need_to_stack() {
+        use SlotId::*;
+        for edge in [dock::Edge::Top, dock::Edge::Bottom] {
+            let mut bench = Bench::at(edge, 0.5, RailView::NeedsMe);
+            bench.screen.max.x = 720.0;
+            for ring in bench.report.providers.iter_mut().flat_map(|p| &mut p.rings).take(3) {
+                ring.near_limit = true;
+            }
+            let waiting = |id| Sample { needs_you: YES, ..Sample::new(id) };
+            bench.plug(vec![waiting(Agents), waiting(Inbox), waiting(Battery), counting_down()]).settle();
+            assert_eq!(bench.shown().len(), 7);
+            assert_eq!((bench.numbers().len(), bench.samples().len()), (6, 4), "{edge:?}");
+            assert!((bench.countdown().unwrap().frame.center().x - bench.cup()).abs() < 0.6);
+        }
     }
 
     #[test]
