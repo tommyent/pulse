@@ -339,6 +339,29 @@ fn what_an_agent_says_stays_plain_and_on_its_line() {
 }
 
 #[test]
+fn a_row_has_the_agents_name_and_folder_on_the_card_the_popup_and_the_alert() {
+    let mut scene = Scene::new("claude-code working");
+    let agent = |id: &str, label: &str, host: &str| Agent {
+        label: label.into(),
+        folder: "garden".into(),
+        host: host.into(),
+        blocked: true,
+        kind: Some(Kind::Permission),
+        since: Some(SystemTime::now()),
+        ..Agent::new(id, App::Claude)
+    };
+    scene.agents.agents = vec![agent("a", "Water the plants", "studio"), agent("b", "garden", "studio")];
+    scene.update(add_secs(SystemTime::now(), 360.0));
+    for (part, drawn) in [("card", scene.draw(card)), ("pop-up", scene.draw(popup)), ("alert", scene.draw(alert))] {
+        let count = |text: &str| drawn.texts.iter().filter(|(t, _)| t == text).count();
+        assert_eq!([count("Water the plants"), count(" garden"), count("garden")], [1; 3], "{part}: {:?}", drawn.texts);
+        assert_eq!(count(" on studio"), 2, "{part}");
+        drawn.node("Water the plants garden on studio, ");
+        drawn.node("garden on studio, ");
+    }
+}
+
+#[test]
 fn the_inbox_ring_shows_the_mascot_flat_and_raised_and_half_as_strong_with_nothing_waiting() {
     let scene = Scene::new("claude-code working");
     let board = scene.agents.view.inbox.clone();

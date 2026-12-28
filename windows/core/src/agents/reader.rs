@@ -7,7 +7,7 @@
 //! started for goes on (`generation`) and its host is still followed.
 
 use super::Agent;
-use super::rex::{self, Places, Rex};
+use super::rex::{self, Own, Places, Rex};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -123,6 +123,15 @@ impl WatchedServers {
 /// A session on a server, for refreshing where its panes are.
 type SessionKey = (String, String);
 
+/// What an agent's change leaves to be read.
+#[derive(Default)]
+struct Unread {
+    /// Its pane isn't in the snapshot.
+    unplaced: bool,
+    /// The agent, when it's another process than before: what it says of itself.
+    own: Option<Agent>,
+}
+
 #[derive(Default)]
 struct State {
     users: HashSet<&'static str>,
@@ -138,6 +147,8 @@ struct State {
     streams: HashMap<String, (u64, Child)>,
     /// Each server's panes, as its latest snapshot had them.
     places: HashMap<String, Places>,
+    /// What each agent says of itself, by block id.
+    own: HashMap<String, Own>,
     /// Events that arrive while a server's snapshot runs, applied after it.
     pending: HashMap<String, Vec<(String, Option<Agent>)>>,
     /// Sessions whose layout changed while a snapshot ran, refreshed after it.
@@ -188,21 +199,65 @@ impl State {
         self.found.remove(server);
     }
 
-    /// Puts an agent's change in the list. True when its pane isn't in the snapshot, so it has no label yet.
-    fn apply(&mut self, server: &str, block: String, agent: Option<Agent>) -> bool {
+    /// Puts an agent's change in the list, and says what is still to be read for it.
+    fn apply(&mut self, server: &str, block: String, agent: Option<Agent>) -> Unread {
         if let Some(pending) = self.pending.get_mut(server) {
             pending.push((block, agent));
-            return false;
+            return Unread::default();
         }
         let list = self.found.entry(server.to_owned()).or_default();
         let old = list.iter().position(|a| a.id == block).map(|at| list.remove(at));
-        let Some(agent) = agent else { return false };
+        let Some(agent) = agent else {
+            self.own.remove(&block);
+            return Unread::default();
+        };
         let place = self.places.get(server).and_then(|places| places.get(&block));
+        let unplaced = place.is_none();
         let known = place.cloned().unwrap_or_default();
         let session = if agent.session.is_empty() { known.session } else { agent.session.clone() };
-        let placed = Agent { label: known.label, host: server.to_owned(), session, window: known.window, ..agent };
-        list.push(placed.keeping_wait(old.as_ref()));
-        place.is_none()
+        let placed = Agent { host: server.to_owned(), session, window: known.window, ..agent };
+        let agent = self.named(placed.keeping_wait(old.as_ref()));
+        let own = old.is_none_or(|old| old.pid != agent.pid).then(|| agent.clone());
+        self.found.entry(server.to_owned()).or_default().push(agent);
+        Unread { unplaced, own }
+    }
+
+    /// The agent with its name and folder: the name its pane was given, else the one its session goes by.
+    fn named(&self, agent: Agent) -> Agent {
+        // not what the last agent in the same pane said
+        let own = self.own.get(&agent.id).filter(|own| own.pid == agent.pid).cloned().unwrap_or_default();
+        let place = self.places.get(&agent.host).and_then(|places| places.get(&agent.id));
+        let label = match place {
+            Some(place) if !place.label.is_empty() => place.label.clone(),
+            _ => rex::name_from_title(&own.title, &own.folder),
+        };
+        Agent { label, folder: own.folder, ..agent }
+    }
+
+    fn rename(&mut self, server: &str, block: &str) {
+        let at = |list: &Vec<Agent>| list.iter().position(|a| a.id == block);
+        let Some(at) = self.found.get(server).and_then(at) else { return };
+        let new = self.named(self.found[server][at].clone());
+        self.found.get_mut(server).unwrap()[at] = new;
+    }
+
+    /// Whether this process is the agent in that pane.
+    fn runs(&self, server: &str, block: &str, pid: Option<u32>) -> bool {
+        self.found.get(server).is_some_and(|list| list.iter().any(|a| a.id == block && a.pid == pid))
+    }
+
+    /// An agent's title changed: `/rename` in Claude Code, or the name it gives a new session itself. A title that
+    /// another program in the pane set isn't the agent's.
+    fn retitle(&mut self, server: &str, block: &str, title: String, pid: Option<u32>) {
+        if !self.runs(server, block, pid) {
+            return;
+        }
+        let own = self.own.entry(block.to_owned()).or_default();
+        if own.pid != pid {
+            *own = Own { pid, ..Own::default() };
+        }
+        own.title = title;
+        self.rename(server, block);
     }
 
     fn all_agents(&self) -> Vec<Agent> {
@@ -391,18 +446,63 @@ impl Shared {
             }
             return;
         }
+        if line.contains("\"title_changed\"")
+            && let Some((block, title, pid)) = rex::retitled(line)
+        {
+            self.change(mine, |state| {
+                if state.watching.is_current(server, start) {
+                    state.retitle(server, &block, title, pid);
+                }
+            });
+            return;
+        }
         if !line.contains("program_status") && !line.contains("block_closed") {
             return;
         }
         let Some((block, agent)) = rex::update(line, SystemTime::now()) else { return };
-        let unplaced = self.change(mine, |state| {
+        let unread = self.change(mine, |state| {
             // not from a stream whose host was let go: a line it still had on the way would put the host's agent back,
             // or land on the snapshot of a host that is being followed again
-            state.watching.is_current(server, start) && state.apply(server, block.clone(), agent)
+            let current = state.watching.is_current(server, start);
+            if current { state.apply(server, block.clone(), agent) } else { Unread::default() }
         });
-        if unplaced == Some(true) {
+        let Some(unread) = unread else { return };
+        if unread.unplaced {
             self.read_soon(rex, server, block, mine);
         }
+        self.read_own(rex, server, unread.own.into_iter().collect(), mine);
+    }
+
+    /// Reads what each of these agents says of itself, one after another. A title that arrives meanwhile is the newer one.
+    fn read_own(self: &Arc<Self>, rex: &Rex, server: &str, agents: Vec<Agent>, mine: u64) {
+        if agents.is_empty() {
+            return;
+        }
+        let before = self.lock().own.clone();
+        let (shared, rex, server) = (self.clone(), rex.clone(), server.to_owned());
+        std::thread::spawn(move || {
+            for agent in agents {
+                let none = || Own { pid: agent.pid, ..Own::default() };
+                let old = before.get(&agent.id).filter(|own| own.pid == agent.pid).cloned().unwrap_or_else(none);
+                let mut read = rex.own(&agent, old.clone());
+                let kept = shared.change(mine, |state| {
+                    if !state.runs(&server, &agent.id, agent.pid) {
+                        return;
+                    }
+                    if let Some(now) = state.own.get(&agent.id)
+                        && now.pid == agent.pid
+                        && now.title != old.title
+                    {
+                        read.title = now.title.clone();
+                    }
+                    state.own.insert(agent.id.clone(), read);
+                    state.rename(&server, &agent.id);
+                });
+                if kept.is_none() {
+                    return; // the reading stopped
+                }
+            }
+        });
     }
 
     /// A pane opened since the snapshot has no label yet: one more read 2 s on. Panes that appear together share that
@@ -451,23 +551,25 @@ impl Shared {
                     let before = state.found.remove(&server).unwrap_or_default();
                     let kept = |agent: Agent| {
                         let old = before.iter().find(|b| b.id == agent.id);
-                        agent.keeping_wait(old)
+                        state.named(agent.keeping_wait(old))
                     };
-                    state.found.insert(server.clone(), agents.into_iter().map(kept).collect());
+                    let agents = agents.into_iter().map(kept).collect();
+                    state.found.insert(server.clone(), agents);
                 } else if !state.streams.contains_key(&server) {
                     state.found.remove(&server); // the server is gone; with its stream up, one failed read is nothing
                 }
                 let later = state.pending.remove(&server).unwrap_or_default();
                 let unplaced: Vec<String> = later
                     .into_iter()
-                    .filter_map(|(block, agent)| state.apply(&server, block.clone(), agent).then_some(block))
+                    .filter_map(|(block, agent)| state.apply(&server, block.clone(), agent).unplaced.then_some(block))
                     .collect();
                 let moved: Vec<SessionKey> =
                     state.pending_views.iter().filter(|key| key.0 == server).cloned().collect();
                 state.pending_views.retain(|key| key.0 != server);
-                Some((unplaced, moved))
+                Some((unplaced, moved, state.found.get(&server).cloned().unwrap_or_default()))
             });
-            let Some(Some((unplaced, moved))) = after else { return };
+            let Some(Some((unplaced, moved, agents))) = after else { return };
+            shared.read_own(&rex, &server, agents, mine);
             for block in unplaced {
                 shared.read_soon(&rex, &server, block, mine);
             }
@@ -534,12 +636,16 @@ impl Shared {
             {
                 for agent in state.found.get_mut(server).into_iter().flatten() {
                     if let Some(place) = fresh.get(&agent.id).cloned() {
-                        (agent.label, agent.session, agent.window) = (place.label, place.session, place.window);
+                        (agent.session, agent.window) = (place.session, place.window);
                     }
                 }
+                let panes: Vec<String> = fresh.keys().cloned().collect();
                 let places = state.places.entry(server.clone()).or_default();
                 places.retain(|_, place| place.session != *session);
                 places.extend(fresh);
+                for block in panes {
+                    state.rename(server, &block);
+                }
             }
             let again = state.dirty.remove(key);
             if !again {
@@ -591,6 +697,34 @@ mod tests {
         }
         let agents = state.all_agents();
         assert_eq!((agents.len(), agents[0].host.as_str()), (1, ""), "this PC's own is kept");
+    }
+
+    #[test]
+    fn a_title_counts_only_for_the_process_that_set_it() {
+        let mut state = State::default();
+        let agent = |pid| Some(Agent { pid: Some(pid), ..Agent::new("b1", App::Claude) });
+        let name = |state: &State| state.all_agents()[0].label.clone();
+        assert!(state.apply("", "b1".into(), agent(7)).own.is_some(), "a new agent's own words are to be read");
+        state.retitle("", "b1", "✳ fix-tests".into(), Some(7));
+        assert_eq!(name(&state), "fix-tests");
+        assert!(state.apply("", "b1".into(), agent(7)).own.is_none(), "the same agent, read before");
+        assert_eq!(name(&state), "fix-tests", "a new report keeps the name");
+        for other in [Some(8), None] {
+            state.retitle("", "b1", "someone@desk:~".into(), other);
+            assert_eq!(name(&state), "fix-tests", "another program's");
+        }
+
+        assert!(state.apply("", "b1".into(), agent(9)).own.is_some(), "another agent in the same pane");
+        assert_eq!(name(&state), "", "the last one's name isn't this one's");
+        state.retitle("", "b1", "late".into(), Some(7));
+        assert_eq!(name(&state), "");
+        state.retitle("", "b1", "water-plants".into(), Some(9));
+        assert_eq!(name(&state), "water-plants");
+
+        state.apply("", "b1".into(), None);
+        assert!(state.own.is_empty(), "gone with its agent");
+        state.retitle("", "b1", "late".into(), Some(9));
+        assert!(state.own.is_empty() && state.all_agents().is_empty());
     }
 
     #[test]
@@ -786,6 +920,73 @@ mod tests {
             stage.write("moved", "");
             assert!(wait(5.0, || stage.placed("moved", "window:w2")), "{:?}", stage.rex.agents());
             assert_eq!(stage.lines("status.log").len(), 2, "no other snapshot");
+        }
+
+        /// A `title_changed` line, printed for the process `pid`.
+        fn title_changed(title: &str, pid: u32) -> String {
+            format!(
+                r#"echo '{{"type":"session_event","payload":{{"session_id":"session:s1","event":{{"type":"block_event","payload":{{"block_id":"block:b1","name":"title_changed","payload":{{"title":"{title}","owner":{{"pid":{pid}}}}}}}}}}}}}'"#
+            )
+        }
+
+        #[test]
+        fn an_agent_goes_by_its_sessions_name_and_folder_until_its_pane_has_a_name() {
+            let (second, other) = (title_changed("second name", 7), title_changed("someone@desk:~", 8));
+            let events = format!("hold renamed\n{second}\n{other}\nhold labelled\n{VIEW_CHANGED}\nstay");
+            let status = r#"echo '{"records":[{"app":"claude-code","state":"working","owner":{"pid":7}}]}'"#;
+            let process = "echo read >> \"$here/process.log\"\n\
+                           echo '{\"home\":\"/home/sam\",\"foreground\":{\"pid\":9,\"cwd\":\"/tmp\"},\"child\":null,\
+                           \"ancestors\":[{\"pid\":7,\"cwd\":\"/home/sam/work/site\"}]}'";
+            let stage = Stage::new(
+                "reader-names",
+                &[
+                    ("events", &events),
+                    ("block ls -s session:s1", "cat \"$here/blocks.json\""),
+                    ("program_status", status),
+                    ("block:b1 title", r#"echo '{"title":"first name","owner":{"pid":7}}'"#),
+                    ("block:b1 process", process),
+                ],
+            );
+            stage.pane("blocks.json", "shell", "window:w1");
+            let named = |label: &str| {
+                stage.rex.agents().first().is_some_and(|a| a.label == label && a.folder == "site" && a.pid == Some(7))
+            };
+            stage.rex.want(true, "check");
+            // both startup reads done, so only the event can bring the second name
+            let both = || stage.lines("process.log").len() >= 2 && named("first name");
+            assert!(wait(10.0, both), "the session's own name and folder, not \"shell\": {:?}", stage.rex.agents());
+            sleep(0.5);
+            stage.write("renamed", "");
+            assert!(wait(3.0, || named("second name")), "from Rex's event: {:?}", stage.rex.agents());
+            sleep(0.5);
+            assert!(named("second name"), "another program's title isn't the agent's: {:?}", stage.rex.agents());
+            assert_eq!(stage.lines("process.log").len(), 2, "no other read");
+            stage.pane("blocks.json", "mine", "window:w1");
+            stage.write("labelled", "");
+            assert!(wait(5.0, || named("mine")), "the pane's own name wins: {:?}", stage.rex.agents());
+        }
+
+        #[test]
+        fn what_an_agent_says_of_itself_is_read_from_its_own_process() {
+            let title = r#"echo '{"title":"✳ fix-tests","owner":{"pid":'"$(cat "$here/owner")"'}}'"#;
+            let process = "cat \"$here/process.json\"";
+            let stage = Stage::new("reader-own", &[("block:b1 title", title), ("block:b1 process", process)]);
+            let rex = Rex::new(stage.dir.0.join("rex"));
+            let agent = Agent { pid: Some(7), session: "session:s1".into(), ..Agent::new("block:b1", App::Claude) };
+            let old = Own { title: "before".into(), folder: "garden".into(), pid: Some(7) };
+            let read = |owner: &str, process: &str| {
+                stage.write("owner", owner);
+                stage.write("process.json", process);
+                let own = rex.own(&agent, old.clone());
+                (own.title, own.folder)
+            };
+            let own = |title: &str, folder: &str| (title.to_owned(), folder.to_owned());
+            let at = |cwd: &str| format!(r#"{{"home":"C:\\Users\\sam","child":{{"pid":7,"cwd":"{cwd}"}}}}"#);
+            assert_eq!(read("7", &at(r"C:\\Users\\sam\\work\\site\\")), own("✳ fix-tests", "site"));
+            assert_eq!(read("7", &at(r"C:\\Users\\sam")), own("✳ fix-tests", "~"));
+            assert_eq!(read("7", &at("/")), own("✳ fix-tests", "/"));
+            assert_eq!(read("8", r#"{"foreground":{"pid":8,"cwd":"/tmp"}}"#), own("before", "garden"), "another's");
+            assert_eq!(read("7", "not json"), own("✳ fix-tests", "garden"), "what can't be read stays");
         }
 
         #[test]

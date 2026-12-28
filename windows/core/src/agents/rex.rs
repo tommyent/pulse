@@ -15,12 +15,20 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
-/// Where a pane is: its label, its session and its tab, from the snapshot.
+/// Where a pane is: its label ("" when nobody named it), its session and its tab, from the snapshot.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Place {
     pub label: String,
     pub session: String,
     pub window: String,
+}
+
+/// What an agent's process says of itself: its terminal's title, which is its session's name, and its folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Own {
+    pub title: String,
+    pub folder: String,
+    pub pid: Option<u32>,
 }
 
 /// Each terminal pane's place, by block id.
@@ -235,16 +243,20 @@ impl Rex {
         let Json::Array(blocks) = list.get("blocks") else { return None };
         let text = |v: &Json| v.as_str().unwrap_or_default().to_owned();
         let place = |block: &Json| {
-            let terminal = block.get("flavor").as_str()?.starts_with("com.superlogical.terminal");
-            let id = argument_id(block.get("block_id")).filter(|_| terminal)?;
-            let (label, window) = (text(block.get("label")), text(block.get("window_id")));
+            let flavor = block.get("flavor").as_str().filter(|f| f.starts_with("com.superlogical.terminal"))?;
+            let id = argument_id(block.get("block_id"))?;
+            let (mut label, window) = (text(block.get("label")), text(block.get("window_id")));
+            if flavor.ends_with(&format!(".{label}")) {
+                label.clear(); // Rex calls a new pane by its kind, "shell": nobody's name for it
+            }
             Some((id, Place { label, session: session.to_owned(), window }))
         };
         Some(blocks.iter().filter_map(place).collect())
     }
 
     /// Every session's terminal panes on `server` and the agent status each reports. `None` when that server isn't
-    /// running or can't be reached. A host's panes carry its name in `host`, apart from their label.
+    /// running or can't be reached. A host's panes carry its name in `host`, apart from their label. The agents have no
+    /// name yet: the reader gives them theirs.
     pub(super) fn snapshot(&self, server: &str) -> Option<(Vec<Agent>, Places)> {
         let (mut found, mut places) = (Vec::new(), Places::new());
         for session in self.session_ids(server)? {
@@ -256,7 +268,6 @@ impl Rex {
                 let agent = status.and_then(|out| from_status(&String::from_utf8_lossy(&out), &id, SystemTime::now()));
                 if let Some(agent) = agent {
                     found.push(Agent {
-                        label: place.label.clone(),
                         host: server.to_owned(),
                         session: session.clone(),
                         window: place.window.clone(),
@@ -267,6 +278,29 @@ impl Rex {
             }
         }
         Some((found, places))
+    }
+
+    /// What the agent says of itself, from its pane's title and its process's folder. A part that can't be read stays as
+    /// it was.
+    pub(super) fn own(&self, agent: &Agent, mut own: Own) -> Own {
+        let call = |method| self.call(&["block", "call", "-s", &agent.session, "-b", &agent.id, method], &agent.host);
+        if let Some(title) = call("title")
+            && pid(title.get("owner")) == agent.pid
+        {
+            own.title = title.get("title").as_str().unwrap_or_default().to_owned();
+        }
+        if let Some(running) = call("process") {
+            let mut all = [running.get("foreground"), running.get("child")]
+                .into_iter()
+                .chain(running.get("ancestors").items())
+                .filter(|p| p.members().is_some());
+            if let Some(cwd) = all.find(|p| pid(p) == agent.pid).and_then(|p| p.get("cwd").as_str()) {
+                let last = cwd.split(['/', '\\']).rfind(|part| !part.is_empty()).unwrap_or(cwd);
+                let home = running.get("home").as_str() == Some(cwd);
+                own.folder = if home { "~".to_owned() } else { plain(last) };
+            }
+        }
+        own
     }
 
     /// An agent's current session and tab, looked up right before showing it, so a pane moved since the last snapshot
@@ -435,16 +469,32 @@ pub(super) fn from_record(record: &Json, block: &str, now: SystemTime, live: boo
     };
     Some(Agent {
         // the process that reported the status, which the idle rows' context is found through
-        pid: record
-            .get("owner")
-            .get("pid")
-            .as_f64()
-            .filter(|p| *p >= 1.0 && p.fract() == 0.0)
-            .and_then(|p| if p <= f64::from(u32::MAX) { Some(p as u32) } else { None }),
+        pid: pid(record.get("owner")),
         since_known: agent.since.is_none() || at.is_some() || live,
         since_seen: agent.since.is_some() && at.is_none() && live,
         ..agent
     })
+}
+
+/// The process number in a record's owner, or in a process's own entry.
+fn pid(entry: &Json) -> Option<u32> {
+    let whole = |p: &f64| (1.0..=f64::from(u32::MAX)).contains(p) && p.fract() == 0.0;
+    entry.get("pid").as_f64().filter(whole).map(|p| p as u32)
+}
+
+/// A terminal's title as a name: without the mark a program turns in front of it while it works ("✳ ", "⠋ "), and
+/// without the folder Codex can put at its end, which the row shows on its own.
+pub(super) fn name_from_title(title: &str, folder: &str) -> String {
+    let title = plain(title);
+    let mut words: Vec<&str> = title.split_whitespace().collect();
+    if words.len() > 1 && !words[0].contains(char::is_alphanumeric) {
+        words.remove(0);
+    }
+    let name = words.join(" ");
+    match name.strip_suffix(&format!(" | {folder}")) {
+        Some(rest) if !folder.is_empty() => rest.to_owned(),
+        _ => name,
+    }
 }
 
 /// A status line as plain text, without the invisible formatting characters (direction overrides and the like) that
@@ -489,6 +539,16 @@ pub(super) fn view_changed_session(line: &str) -> Option<String> {
     let changed = top.get("type").as_str() == Some("session_event")
         && session.get("event").get("type").as_str() == Some("session_view_changed");
     argument_id(session.get("session_id")).filter(|_| changed)
+}
+
+/// A `title_changed` line of `rex events --all --json`: the pane, its new title and the process that set it. `None` for
+/// every other event.
+pub(super) fn retitled(line: &str) -> Option<(String, String, Option<u32>)> {
+    let top = Json::parse(line).ok()?;
+    let event = top.get("payload").get("event").get("payload");
+    let block = argument_id(event.get("block_id")).filter(|_| event.get("name").as_str() == Some("title_changed"))?;
+    let payload = event.get("payload");
+    Some((block, payload.get("title").as_str()?.to_owned(), pid(payload.get("owner"))))
 }
 
 /// A line of `rex events --all --json`: (block, its agent now, or `None` when its program stopped reporting or its pane
@@ -546,7 +606,7 @@ pub fn simulated(text: &str, now: SystemTime) -> Vec<Agent> {
             ("kind", kind.into()),
         ]);
         let agent = from_record(&record, &format!("simulated-{i}"), try_add_secs(now, -minutes * 60.0)?, true)?;
-        Some(Agent { label: format!("{app} {}", i + 1), ..agent })
+        Some(Agent { label: format!("{app} {}", i + 1), folder: "sample".to_owned(), ..agent })
     };
     text.split(',').filter(|item| !item.is_empty()).enumerate().filter_map(agent).collect()
 }
@@ -659,6 +719,29 @@ pub(super) mod tests {
         assert!(fake[2].failed && fake[3].done && !fake[4].needs_you());
         let labels: Vec<&str> = fake.iter().map(|a| a.label.as_str()).collect();
         assert_eq!(labels, ["claude-code 1", "codex 2", "grok 3", "codex 4", "claude-code 5"]);
+        assert!(fake.iter().all(|a| a.folder == "sample"));
+    }
+
+    #[test]
+    fn a_terminals_title_as_a_name() {
+        assert_eq!(name_from_title("✳ fix-tests", "site"), "fix-tests");
+        assert_eq!(name_from_title("⠋ Water the plants | site", "site"), "Water the plants");
+        assert_eq!(name_from_title("Water | plants", "site"), "Water | plants");
+        assert_eq!(name_from_title("Water | ", ""), "Water |");
+        assert_eq!(name_from_title("(draft) a\nb", ""), "(draft) a b");
+        assert_eq!(name_from_title("", "site"), "");
+        assert_eq!(name_from_title("✳", "site"), "✳", "all there is");
+    }
+
+    #[test]
+    fn a_title_that_changed() {
+        let changed = |payload: &str| retitled(&block_event("title_changed", payload));
+        let title = |pid| Some(("b9".to_owned(), "fix-tests".to_owned(), pid));
+        assert_eq!(changed(r#"{"title":"fix-tests","owner":{"pid":7}}"#), title(Some(7)));
+        assert_eq!(changed(r#"{"title":"fix-tests"}"#), title(None));
+        assert_eq!(changed(r#"{"owner":{"pid":7}}"#), None);
+        assert_eq!(retitled(&block_event("bell", r#"{"title":"fix-tests"}"#)), None);
+        assert_eq!(retitled("not json"), None);
     }
 
     fn event(kind: &str, payload: &str) -> String {
@@ -697,7 +780,7 @@ pub(super) mod tests {
         assert_eq!(heard(&block_event("program_status_removed", r#"{"ids":["child"]}"#)), None);
         let child = r#"{"id":"child","record":{"state":"working","app":"codex"}}"#;
         assert_eq!(heard(&block_event("program_status_changed", child)), None);
-        assert_eq!(heard(&block_event("title_changed", r#"{"title":"x"}"#)), None);
+        assert_eq!(heard(&block_event("title_changed", r#"{"title":"x"}"#)), None, "`retitled` reads it");
         assert_eq!(heard(&event("block_created", r#"{"block_id":"b9"}"#)), None);
         assert_eq!(heard(&event("window_closed", r#"{"window_id":"w1"}"#)), None);
         assert_eq!(heard(&event("block_closed", r#"{"block_id":"-invalid"}"#)), None);

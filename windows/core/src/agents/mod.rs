@@ -88,8 +88,10 @@ pub struct Agent {
     pub app: App,
     pub blocked: bool,
     pub idle: bool,
-    /// Its pane's label.
+    /// Its pane's label, or for a pane nobody named, what the agent calls itself (`rex::name_from_title`).
     pub label: String,
+    /// The name of the folder it works in.
+    pub folder: String,
     pub msg: String,
     /// Finished in the last `CELEBRATION_SECS`, and not looked at yet (Rex's "done"); `idle` too.
     pub done: bool,
@@ -159,6 +161,7 @@ impl Agent {
             blocked: false,
             idle: false,
             label: String::new(),
+            folder: String::new(),
             msg: String::new(),
             done: false,
             failed: false,

@@ -34,6 +34,11 @@ impl Row {
         matches!(self.state, RowState::Waiting | RowState::Failed)
     }
 
+    /// The folder it works in, to follow its name; "" when that is its name.
+    pub fn folder(&self) -> &str {
+        if self.agent.folder == self.agent.label { "" } else { &self.agent.folder }
+    }
+
     /// The state's age: `None` when its start isn't known, "just now" under a minute.
     fn time(&self, now: SystemTime) -> Option<String> {
         let since = self.agent.since.filter(|_| self.agent.since_known)?;
@@ -359,6 +364,15 @@ mod tests {
         assert_eq!(b.spoken(), "2 waiting for you, 1 failed, 2 just finished, 2 working, 2 idle");
         assert_eq!(b.bubbles(), Bubbles { apps: vec![App::Claude, App::Codex, App::Grok], colour: 3, more: 6 });
         assert_eq!(b.tick(), 16.0);
+    }
+
+    #[test]
+    fn a_name_that_is_the_folders_shows_once() {
+        let folder = |label: &str| {
+            let agent = Agent { label: label.into(), folder: "site".into(), ..working("a", App::Claude) };
+            one(agent, 1.0).folder().to_owned()
+        };
+        assert_eq!([folder("fix-tests"), folder(""), folder("site")], ["site", "site", ""]);
     }
 
     #[test]

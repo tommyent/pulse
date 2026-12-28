@@ -43,7 +43,7 @@ fn display_name(app: App) -> &'static str {
     .display_name()
 }
 
-/// "fix-tests", or the app's name for a pane without a label.
+/// "fix-tests", or the app's name for an agent without one.
 pub fn pane(agent: &Agent) -> &str {
     if agent.label.is_empty() { display_name(agent.app) } else { &agent.label }
 }
@@ -201,7 +201,9 @@ struct Line<'a> {
     app: App,
     icon: f32,
     pane: &'a str,
-    /// " on studio" after it, unless a heading says so.
+    /// In grey after it.
+    folder: &'a str,
+    /// " on studio" after that, unless a heading says so.
     host: &'a str,
     state: String,
     state_color: Color32,
@@ -215,15 +217,51 @@ struct Line<'a> {
     padding: Vec2,
 }
 
+/// Room for " on ", a letter and the "…" of a PC's name.
+const LEAST_HOST: f32 = 43.0;
+
+/// How a row shares its first line between an agent's name, its folder and its PC. One text would be cut at its end,
+/// where the last two are: this way the longest gives way first and something of each stays in sight.
+fn shares(wanted: [f32; 3], room: f32) -> [f32; 3] {
+    let share = |wanted: &[f32], mut room: f32| {
+        let (mut got, mut order) = (wanted.to_vec(), (0..wanted.len()).collect::<Vec<_>>());
+        order.sort_by(|a, b| wanted[*a].total_cmp(&wanted[*b]));
+        for (i, left) in order.into_iter().zip((1..=wanted.len()).rev()) {
+            got[i] = wanted[i].min(room / left as f32);
+            room -= got[i];
+        }
+        got
+    };
+    let [name, folder, host] = wanted;
+    let least = LEAST_HOST.min(host).min(room);
+    let on = share(&wanted, room)[2].max(least);
+    let rest = share(&[name, folder], room - on);
+    [rest[0], rest[1], on]
+}
+
+/// The name, the folder and the PC, each cut to its share of the width.
+fn agent_title(ui: &Ui, line: &Line, width: f32, palette: Palette) -> [Arc<Galley>; 3] {
+    let folder = if line.folder.is_empty() { String::new() } else { format!(" {}", line.folder) };
+    let quiet = |text| RichText::new(text).size(12.0).color(palette.secondary);
+    let parts = [medium(line.pane, palette.primary), quiet(folder), quiet(on_host(line.host))];
+    let whole = parts.clone().map(|part| lines(ui, [part], f32::INFINITY, 1));
+    let room = shares([0, 1, 2].map(|i| whole[i].size().x), width.max(1.0));
+    let cut = |i: usize| {
+        let mut job = LayoutJob::clone(&whole[i].job);
+        // at any letter, so that " on studio" never ends after its "on"
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room[i]);
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    [0, 1, 2].map(|i| if room[i] < whole[i].size().x { cut(i) } else { whole[i].clone() })
+}
+
 fn agent_line(ui: &mut Ui, line: &Line, icons: &Icons, palette: Palette) -> Response {
     let left = line.padding.x + line.icon + 8.0;
     let width = (ui.available_width() - left - line.padding.x).max(1.0);
     let quiet = palette.secondary;
     let state = lines(ui, [small(&line.state, line.state_color)], width, 1);
-    let on = if line.host.is_empty() { String::new() } else { format!(" on {}", line.host) };
-    let on = RichText::new(on).size(12.0).color(quiet);
-    let name = lines(ui, [medium(line.pane, palette.primary), on], width - state.size().x - 8.0, 1);
-    let top = name.size().y.max(state.size().y);
+    let title = agent_title(ui, line, width - state.size().x - 8.0, palette);
+    let top = title[0].size().y.max(state.size().y);
     let second = (!line.detail.is_empty() || line.clears || !line.end.is_empty()).then(|| {
         let end = lines(ui, [small(line.end, quiet)], width, 1);
         let taken = if line.clears { 21.0 } else { 0.0 } + if line.end.is_empty() { 0.0 } else { end.size().x + 8.0 };
@@ -232,7 +270,8 @@ fn agent_line(ui: &mut Ui, line: &Line, icons: &Icons, palette: Palette) -> Resp
     let height = top + second.as_ref().map_or(0.0, |(detail, end)| 1.0 + detail.size().y.max(end.size().y).max(12.0));
     let size = vec2(ui.available_width(), height.max(line.icon) + 2.0 * line.padding.y);
     let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
-    let spoken = joined(&[&format!("{}{}", line.pane, on_host(line.host)), &line.state, line.detail, line.end], ", ");
+    let name = joined(&[line.pane, line.folder], " ") + &on_host(line.host);
+    let spoken = joined(&[&name, &line.state, line.detail, line.end], ", ");
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &spoken));
     if !ui.is_rect_visible(rect) {
         return response;
@@ -245,7 +284,12 @@ fn agent_line(ui: &mut Ui, line: &Line, icons: &Icons, palette: Palette) -> Resp
     let icon = origin + vec2(line.icon / 2.0, line.icon / 2.0 + 1.0);
     icons.paint(&painter, line.app, false, icon, line.icon, palette.primary);
     let (start, right) = (rect.left() + left, rect.right() - line.padding.x);
-    painter.galley(pos2(start, origin.y + (top - name.size().y) / 2.0), name, palette.primary);
+    let mut x = start;
+    for part in title {
+        let (at, wide) = (pos2(x, origin.y + (top - part.size().y) / 2.0), part.size().x);
+        painter.galley(at, part, palette.primary);
+        x += wide;
+    }
     let (w, h) = (state.size().x, state.size().y);
     painter.galley(pos2(right - w, origin.y + (top - h) / 2.0), state, quiet);
     if let Some((detail, end)) = second {
@@ -333,6 +377,7 @@ impl Rows<'_> {
                 app: agent.app,
                 icon: 17.0,
                 pane: pane(agent),
+                folder: row.folder(),
                 host: if hosts.is_empty() { &agent.host } else { "" },
                 state: row.state_text(self.now),
                 state_color: state_color(row.state, palette),
@@ -444,6 +489,7 @@ pub fn popup(
                 app: agent.app,
                 icon: 15.0,
                 pane: pane(agent),
+                folder: row.folder(),
                 host: &agent.host,
                 state: row.short_state(now),
                 state_color: state_color(row.state, palette),
@@ -557,4 +603,69 @@ pub fn pick(ui: &mut Ui, name: &str, selected: &str, choices: &[String]) -> Opti
     });
     ui.ctx().accesskit_node_builder(list.response.id, |node| node.set_label(name));
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What shows of the name, the folder and the PC in this width.
+    fn shown(name: &str, folder: &str, host: &str, width: f32) -> [String; 3] {
+        let mut shown = Default::default();
+        let mut out = egui::Context::default().run_ui(Default::default(), |ui| {
+            let line = Line {
+                app: App::Claude,
+                icon: 17.0,
+                pane: name,
+                folder,
+                host,
+                state: String::new(),
+                state_color: CLEAR,
+                detail: "",
+                end: "",
+                clears: false,
+                opacity: 1.0,
+                selected: false,
+                padding: Vec2::ZERO,
+            };
+            let title = agent_title(ui, &line, width, Palette::of(Default::default(), true));
+            let wide: f32 = title.iter().map(|part| part.size().x).sum();
+            assert!(wide <= width + 0.5, "{wide} in {width}");
+            assert!(title.iter().all(|part| part.rows.len() == 1));
+            shown = title.map(|part| part.rows[0].text());
+        });
+        out.textures_delta.clear();
+        shown
+    }
+
+    const LONG: &str = "Fix search results after switching tabs";
+    const DEEP: &str = "search-results-after-switching-tabs";
+
+    /// The start of each part that has to be in sight, "" for one that isn't there.
+    fn starts(shown: &[String; 3], with: [&str; 3]) {
+        for (part, start) in shown.iter().zip(with) {
+            assert!(part.starts_with(start) && part.is_empty() == start.is_empty(), "{shown:?}, not {with:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_name_leaves_its_folder_and_pc_in_sight() {
+        assert_eq!(shown("Search", "garden", "", 145.0), ["Search", " garden", ""]);
+        let long = shown(LONG, "garden", "", 145.0);
+        assert!(long[0].starts_with("Fix search") && long[0].ends_with('…') && long[1] == " garden", "{long:?}");
+        starts(&shown(LONG, "garden", "studio", 145.0), ["F", " garden", " on s"]);
+        starts(&shown(LONG, DEEP, "", 145.0), ["Fix sea", " search", ""]);
+    }
+
+    #[test]
+    fn a_long_pc_name_leaves_the_name_and_folder_in_sight() {
+        starts(&shown("Search", "garden", "studio-macbook", 145.0), ["Search", " garden", " on st"]);
+    }
+
+    #[test]
+    fn a_long_wait_leaves_a_letter_of_the_pc_after_its_on() {
+        for width in [109.0, 100.0] {
+            starts(&shown(LONG, DEEP, "studio-macbook", width), ["F", " s", " on s"]);
+        }
+    }
 }
