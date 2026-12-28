@@ -1990,6 +1990,15 @@ struct RingsSettingsSection: View {
             .accessibilityLabel("Always on top")
             .disabled(!SettingsView.ringsAlwaysOnTopEnabled(showOverlay: saved.showOverlay))
             .opacity(SettingsView.ringsAlwaysOnTopEnabled(showOverlay: saved.showOverlay) ? 1 : 0.45)
+        Picker(selection: $saved.railView) {
+            ForEach(RailView.choices, id: \.title) { Text($0.title).tag($0.view) }
+        } label: {
+            Text("Rail view")
+            Text("You can also right-click the rail. \"Only what needs me\" keeps the agents ring and adds each other ring while it needs you.")
+        }
+        .accessibilityLabel("Rail view")
+        .disabled(!saved.showOverlay)
+        .opacity(saved.showOverlay ? 1 : 0.45)
         Text("Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.")
             .font(.caption).foregroundStyle(.pulseSecondary)
             .opacity(saved.showOverlay ? 1 : 0.45)

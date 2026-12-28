@@ -164,11 +164,13 @@ enum SettingsStateChecks {
         changed.breaks.ownIdeas = "Hum a tune"
         changed.tucked = true
         changed.tuckPeek = true
+        changed.railView = .needsYou
         changed.agents.showOnRail = true
         changed.agents.waitMinutes = 10
         let back = try! JSONDecoder().decode(AppState.Persisted.self, from: JSONEncoder().encode(changed))
         assert(back.breaks.enabled && back.breaks.ownIdeas == "Hum a tune" && back.battery == p.battery && back.dock == .bottom)
         assert(back.tucked == true && back.tuckPeek == true, "a tucked rail stays tucked across launches")
+        assert(p.railView == nil && back.railView == .needsYou, "a state from before the rail's views grows on hover; a chosen one stays")
         assert(back.agents.showOnRail && back.agents.waitMinutes == 10 && back.agents.holdDuringCalls, "the agents ring stays on across launches")
         let newerAgents = try! JSONDecoder().decode(AppState.Persisted.self, from: Data(#"{"enabled":["claude"],"agentSettings":{"showOnRail":true,"waitMinutes":"soon","sound":"Glass"}}"#.utf8))
         assert(newerAgents.agents.showOnRail && newerAgents.agents.sound == "Glass" && newerAgents.agents.waitMinutes == 5, "one unreadable agents value costs only itself")
@@ -353,13 +355,13 @@ enum SettingsStateChecks {
         // What a newer Pulse might write: every value this one can read survives each one it can't.
         let newer = try! JSONDecoder().decode(AppState.Persisted.self, from: Data("""
         {"enabled":["grok","some-new-provider"],"order":["grok","some-new-provider","claude"],"alwaysOnTop":false,"showOverlay":true,
-         "dock":"some-new-edge","showPet":false,"voiceHotKey":{"keyCode":"not a number"},"limitAlerts":"not a dictionary",
+         "dock":"some-new-edge","railView":"some-new-view","showPet":false,"voiceHotKey":{"keyCode":"not a number"},"limitAlerts":"not a dictionary",
          "batterySettings":{"lowPercent":30},"unknownKey":1,
          "breakSettings":{"enabled":true,"ownIdeas":"Hum a tune","color":17,"microEvery":"soon","microLength":30}}
         """.utf8))
         assert(newer.enabled == [.grok] && newer.order == [.grok, .claude], "only the unknown accounts go")
         assert(!newer.alwaysOnTop && newer.showPet == false, "the rest of the file survives")
-        assert(newer.dock == nil && newer.voiceHotKey == nil && newer.limitAlerts == nil && newer.batterySettings == nil)
+        assert(newer.dock == nil && newer.railView == nil && newer.voiceHotKey == nil && newer.limitAlerts == nil && newer.batterySettings == nil)
         assert(newer.breaks.enabled && newer.breaks.ownIdeas == "Hum a tune" && newer.breaks.microLength == 30,
                "own ideas survive a bad value beside them")
         assert(newer.breaks.color == BreakSettings().color && newer.breaks.microEvery == BreakSettings().microEvery)
@@ -788,8 +790,8 @@ enum SettingsStateChecks {
             var p = AppState.Persisted()
             p.showOverlay = showOverlay
             let host = NSHostingView(rootView: Form { Section { RingsSettingsSection(saved: .constant(p)) } }
-                .formStyle(.grouped).frame(width: 460, height: 320))
-            host.frame = NSRect(x: 0, y: 0, width: 460, height: 320)
+                .formStyle(.grouped).frame(width: 460, height: 420))
+            host.frame = NSRect(x: 0, y: 0, width: 460, height: 420)
             let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             win.contentView = host
             for _ in 0 ..< 8 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() }

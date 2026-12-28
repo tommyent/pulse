@@ -375,7 +375,7 @@ final class OverlayController {
         let point = CGPoint(x: event.locationInWindow.x, y: panel.frame.height - event.locationInWindow.y)
         guard railFrame.contains(point) else { return false }
         let menu = NSMenu()
-        for (title, view) in [("Only what needs me", RailView.needsYou),("Grow on hover", nil), ("Always expanded", .expanded)] {
+        for (title, view) in RailView.choices {
             let item = MenuAction.item(title) { [state] in state.persisted.railView = view }
             item.state = state.persisted.railView == view ? .on : .off
             menu.addItem(item)

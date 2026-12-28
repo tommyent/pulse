@@ -24,8 +24,13 @@ struct Arrivals {
     }
 }
 
-/// How much of the rail shows (right-click it to choose). Unset: every ring, small until the pointer is over it.
-enum RailView: String, Codable { case needsYou, expanded }
+/// How much of the rail shows. Unset: every ring, small until the pointer is over it.
+enum RailView: String, Codable {
+    case needsYou, expanded
+
+    /// As the rail's own menu (right-click it) and Settings › Rings offer it.
+    static let choices: [(title: String, view: RailView?)] = [("Only what needs me", .needsYou), ("Grow on hover", nil), ("Always expanded", .expanded)]
+}
 
 /// An item on the rail, and whether it needs you; nil while that can't be read.
 struct RailItem: Equatable {
