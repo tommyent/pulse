@@ -263,7 +263,8 @@ fn draw(ui: &mut Ui, stage: &Stage) -> Option<Choice> {
     let (title, text, buttons): (&str, String, &[(&str, Choice)]) = match stage {
         Stage::Question => (
             "Check for updates automatically?",
-            "Should Pulse automatically check for updates? You can always check for updates manually from the More menu."
+            "Should Pulse automatically check for updates? You can always check for updates manually: right-click \
+             Pulse's icon in the notification area."
                 .into(),
             &[("Check Automatically", Choice::Automatic(true)), ("Don't Check", Choice::Automatic(false))],
         ),
@@ -393,6 +394,28 @@ mod tests {
         assert_eq!(plugs.host.prefs.get(NAME, "automatic").as_bool(), Some(false));
         assert_eq!(updates.tick(&mut plugs.host), None, "nothing to wake for");
         assert!(updates.stage.is_none() && updates.prefs.last_check.is_none());
+    }
+
+    #[test]
+    fn the_question_names_the_icons_menu_and_fits_its_window() {
+        let ctx = Context::default();
+        let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(440.0, 170.0));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(window), ..Default::default() }, |ui| {
+            egui::CentralPanel::default().frame(Frame::new().inner_margin(20)).show(ui, |ui| {
+                draw(ui, &Stage::Question);
+            });
+        });
+        out.textures_delta.clear();
+        let shapes = crate::palette::tests::painted_shapes(&out);
+        let place = |words: &str| {
+            let text = shapes.iter().find_map(|shape| match shape {
+                egui::Shape::Text(t) if t.galley.text().contains(words) => Some(t.visual_bounding_rect()),
+                _ => None,
+            });
+            text.unwrap_or_else(|| panic!("no {words}"))
+        };
+        let text = place("right-click Pulse's icon in the notification area.");
+        assert!(text.bottom() + 8.0 < place("Check Automatically").top() && window.contains_rect(text));
     }
 
     #[test]

@@ -51,7 +51,6 @@ mod tests {
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, Ordering},
-            mpsc,
         },
         time::{Duration, Instant, SystemTime},
     };
@@ -98,30 +97,13 @@ mod tests {
         let near = StubService::new(Scenario::NearLimit, Duration::ZERO).report(SystemTime::now());
         let claude = near.providers.iter().find(|p| p.id == ProviderId::Claude).unwrap();
         alert.merge(claude.id, claude.windows[..1].to_vec());
-        let (sender, events) = mpsc::channel();
         let mut app = crate::Pulse {
-            #[cfg(windows)]
-            usage_scale: None,
-            repaint_children: false,
-            browser: Default::default(),
             service,
             rail: Arc::new(Mutex::new(rail)),
-            #[cfg(windows)]
-            system_font: None,
-            _tray: None,
-            #[cfg(windows)]
-            tray_light: false,
-            events,
-            dispatch: crate::Dispatch { sender, ctx: ctx.clone() },
             plugs: Arc::new(Mutex::new(crate::plug::tests::themed(&ctx, Look::Windows))),
             settings: Some(Arc::new(Mutex::new(crate::settings::Settings::new(Default::default())))),
-            focus_settings: false,
             alert: Arc::new(Mutex::new(alert)),
-            about: false,
-            preview_more: false,
-            hide_usage: false,
-            tray_popup_focused: None,
-            tray_anchor: None,
+            ..crate::tests::pulse(&ctx, dock, Vec::new())
         };
         let mut frame = eframe::Frame::_new_kittest();
         let render_usage = |app: &mut crate::Pulse, input, frame: &mut eframe::Frame| {

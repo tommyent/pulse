@@ -383,37 +383,39 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn more_popup_paints_the_palette_in_all_three_looks() {
+    fn an_open_choice_paints_the_palette_in_all_three_looks() {
         for (look, dark) in LOOKS {
             let ctx = egui::Context::default();
             ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
             Palette::install(&ctx, look);
             let palette = Palette::of(look, dark);
             let marks = crate::ring::Marks::load(&ctx);
-            let (sender, _receiver) = std::sync::mpsc::channel();
-            let dispatch = crate::Dispatch { sender, ctx: ctx.clone() };
-            let mut dock = crate::dock::Dock { look, ..Default::default() };
-            let mut render = |time| {
-                ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+            ctx.enable_accesskit();
+            let mut chosen = 0;
+            let mut render = |time, events| {
+                ctx.run_ui(egui::RawInput { time: Some(time), events, ..Default::default() }, |ui| {
                     if palette.gloss {
                         crate::classic::panel(ui, 0.0, &marks.gloss, false, None);
                     }
-                    let plugs = &mut crate::plug::tests::plugs(&ctx, Vec::new());
-                    crate::more_menu(ui, &mut dock, plugs, &dispatch, true);
+                    crate::settings::choice(ui, "Size", "size", &mut chosen, &[(0, "Small"), (1, "Large")]);
                 })
             };
-            render(0.0).textures_delta.clear();
-            render(0.25).textures_delta.clear();
-            let mut out = render(0.5);
+            let mut closed = render(0.0, vec![]);
+            closed.textures_delta.clear();
+            let tree = closed.platform_output.accesskit_update.unwrap();
+            let menu = tree.nodes.iter().find(|(_, n)| n.role() == egui::Role::ComboBox).unwrap().0;
+            render(0.25, vec![crate::tests::click(menu)]).textures_delta.clear();
+            render(0.5, vec![]).textures_delta.clear();
+            let mut out = render(0.75, vec![]);
             out.textures_delta.clear();
             let shapes = painted_shapes(&out);
             let menu_text = shapes
                 .iter()
                 .find_map(|shape| match shape {
-                    Shape::Text(text) if text.galley.text() == "Show rings on desktop" => Some(text),
+                    Shape::Text(text) if text.galley.text() == "Large" => Some(text),
                     _ => None,
                 })
-                .expect("open More menu text");
+                .expect("open choice text");
             let panel = smallest_frame_around(&shapes, menu_text.visual_bounding_rect());
             assert_eq!(panel.fill, palette.control, "popup fill for {look:?}, dark={dark}");
             assert_eq!(menu_text.fallback_color, palette.primary, "popup ink for {look:?}, dark={dark}");

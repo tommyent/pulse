@@ -135,7 +135,7 @@ pub trait Feature: Send {
         None
     }
 
-    /// `Some` puts "Check for Updates…" in the More menu and under Settings' list, dimmed while it says `false`.
+    /// `Some` puts "Check for Updates…" in the icon's menu and under Settings' list, dimmed while it says `false`.
     fn updates(&self) -> Option<bool> {
         None
     }
@@ -522,14 +522,24 @@ impl Plugs {
         self.host.wake.look();
     }
 
-    /// "Check for Updates…", when a feature can do it.
-    pub fn updates_button(&mut self, ui: &mut Ui) {
-        let feature = self.features.iter_mut().find_map(|f| f.updates().map(|enabled| (f, enabled)));
-        if let Some((feature, enabled)) = feature
-            && ui.add_enabled(enabled, eframe::egui::Button::new("Check for Updates…")).clicked()
-        {
+    /// Whether it can check for updates now, when a feature can do it at all.
+    pub fn updates(&self) -> Option<bool> {
+        self.features.iter().find_map(|f| f.updates())
+    }
+
+    pub fn check_for_updates(&mut self) {
+        if let Some(feature) = self.features.iter_mut().find(|f| f.updates() == Some(true)) {
             feature.check_for_updates(&mut self.host);
             self.host.wake.look();
+        }
+    }
+
+    /// "Check for Updates…", when a feature can do it.
+    pub fn updates_button(&mut self, ui: &mut Ui) {
+        if let Some(enabled) = self.updates()
+            && ui.add_enabled(enabled, eframe::egui::Button::new("Check for Updates…")).clicked()
+        {
+            self.check_for_updates();
         }
     }
 

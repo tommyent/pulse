@@ -44,6 +44,7 @@ pub fn id() -> ViewportId {
 pub enum Action {
     Refresh,
     OpenCard(ProviderId, Option<String>),
+    Quit,
 }
 
 // The breaks cup: no number, and there while the rail is grown. On a rail of only what needs the user it can be there at
@@ -495,6 +496,8 @@ impl SettledFrame {
 pub struct Rail {
     pub dock: Dock,
     pub save_error: Option<String>,
+    #[cfg(test)]
+    pub saved: Option<Dock>,
     pub marks: Marks,
     /// The whole displays in pixels, taskbar included.
     pub displays: Vec<Rect>,
@@ -538,6 +541,8 @@ impl Rail {
         Self {
             dock,
             save_error: None,
+            #[cfg(test)]
+            saved: None,
             marks: Marks::load(ctx),
             displays: Vec::new(),
             caption_font: caption_font(ctx),
@@ -585,10 +590,18 @@ impl Rail {
         if self.preview.is_some() || crate::preview::Preview::requested().is_some() {
             return;
         }
-        self.save_error = dock::prefs_path()
-            .and_then(|p| dock::save(&p, self.dock))
-            .err()
-            .map(|e| format!("Couldn’t save ring settings: {e}"));
+        // A test never writes a file that a Pulse on the same PC reads.
+        #[cfg(test)]
+        {
+            self.saved = Some(self.dock);
+        }
+        #[cfg(not(test))]
+        {
+            self.save_error = dock::prefs_path()
+                .and_then(|p| dock::save(&p, self.dock))
+                .err()
+                .map(|e| format!("Couldn’t save ring settings: {e}"));
+        }
     }
 
     pub fn take_settled_drop(&mut self) -> bool {
@@ -1250,6 +1263,7 @@ impl Rail {
             let window = menu_window(&self.marks, self.dock);
             let margin = f32::from(window.margin);
             let mut view = self.dock.view;
+            let mut quit = false;
             let close = crate::usage::beside(
                 ui,
                 placement(menu.at, countdown_beside()),
@@ -1267,7 +1281,9 @@ impl Rail {
                     for feature in features.iter_mut() {
                         done |= feature.rail_menu(ui, host);
                     }
-                    (done, (ui.min_rect().bottom() + margin).ceil())
+                    ui.separator();
+                    quit = menu_item(ui, "Quit Pulse", None);
+                    (done || quit, (ui.min_rect().bottom() + margin).ceil())
                 },
             );
             if close {
@@ -1277,6 +1293,9 @@ impl Rail {
             if view != self.dock.view {
                 self.dock.view = view;
                 self.drop_pending = true;
+            }
+            if quit {
+                return Some(Action::Quit);
             }
         }
         let Some((slot, anchor)) = card else {
@@ -2296,7 +2315,7 @@ mod tests {
             let menu = bench.menu().unwrap();
             assert_eq!(
                 menu.texts.iter().filter(|t| !t.is_empty()).collect::<Vec<_>>(),
-                VIEWS.iter().collect::<Vec<_>>()
+                [&VIEWS[..], &["Quit Pulse"]].concat()
             );
             assert_eq!(bench.checked(), [VIEWS[before]]);
             assert!(!bench.rail.take_settled_drop());
@@ -2374,16 +2393,144 @@ mod tests {
         };
         bench.point(Some(cup)).click(PointerButton::Secondary);
         let pauses = ["Pause breaks", "30 minutes", "1 hour", "2 hours", "Indefinitely"];
-        assert_eq!(texts(bench.menu()), [&VIEWS[..], &pauses].concat());
+        assert_eq!(texts(bench.menu()), [&VIEWS[..], &pauses, &["Quit Pulse"]].concat());
         bench.choose("Indefinitely");
         assert!(bench.menu().is_none());
         bench.click(PointerButton::Secondary);
-        assert_eq!(texts(bench.menu()), [&VIEWS[..], &["Breaks paused until you resume", "Resume breaks"]].concat());
+        let paused = ["Breaks paused until you resume", "Resume breaks", "Quit Pulse"];
+        assert_eq!(texts(bench.menu()), [&VIEWS[..], &paused].concat());
         bench.choose("Resume breaks");
         assert!(bench.menu().is_none());
         bench.click(PointerButton::Primary);
         assert_eq!(bench.rail.open_card(), Some(&SlotId::Cup));
         assert_eq!(texts(bench.window(crate::usage::card_id()))[..5], pauses);
+    }
+
+    /// The app with its rail's window.
+    struct App {
+        ctx: egui::Context,
+        app: crate::Pulse,
+        time: f64,
+        step: f64,
+        root: std::sync::mpsc::Receiver<ViewportId>,
+    }
+
+    impl App {
+        fn new(dock: Dock) -> Self {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            ctx.set_embed_viewports(false);
+            let (requests, root) = std::sync::mpsc::channel();
+            let app = crate::tests::pulse(&ctx, dock, Vec::new());
+            ctx.set_repaint_observer(move |request| {
+                if request.viewport_id == ViewportId::ROOT {
+                    let _ = requests.send(request.viewport_id);
+                }
+            });
+            Self { ctx, app, time: 0.0, step: 0.25, root }
+        }
+
+        /// A pass of the rail's window, then one of the root if it was asked for, as on the desktop.
+        fn frame(&mut self, events: Vec<Event>) {
+            self.rail(events);
+            if self.root.try_iter().count() > 0 {
+                let app = &mut self.app;
+                let mut frame = eframe::Frame::_new_kittest();
+                let _ = self.ctx.run_logic(&RawInput::default(), |ctx| eframe::App::logic(app, ctx, &mut frame));
+            }
+        }
+
+        /// The events are where the pointer is on the screen.
+        fn rail(&mut self, mut events: Vec<Event>) {
+            self.time += self.step;
+            let window = self.app.rail.lock().unwrap().window_frame.unwrap_or(SCREEN);
+            for event in &mut events {
+                if let Event::PointerMoved(pos) | Event::PointerButton { pos, .. } = event {
+                    *pos -= window.min.to_vec2();
+                }
+            }
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, window.size()));
+            let mut input =
+                RawInput { viewport_id: id(), time: Some(self.time), screen_rect, events, ..Default::default() };
+            let info =
+                egui::ViewportInfo { parent: Some(ViewportId::ROOT), inner_rect: Some(window), ..Default::default() };
+            input.viewports.insert(id(), info);
+            let app = &self.app;
+            let mut out = self.ctx.run_ui(input, |ui| {
+                crate::draw_rail(ui, &app.rail, &app.plugs, app.service.as_ref(), &app.dispatch, &[SCREEN]);
+            });
+            out.textures_delta.clear();
+        }
+
+        fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) {
+            let press = Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+            self.frame(vec![Event::PointerMoved(pos), press]);
+        }
+
+        fn frame_on_screen(&self) -> Rect {
+            self.app.rail.lock().unwrap().last_frame.unwrap()
+        }
+    }
+
+    #[test]
+    fn the_icons_menu_follows_a_rail_tucked_by_dragging_it_and_brought_back_by_a_click() {
+        let mut app = App::new(Dock::default());
+        let minimize = |app: &App| crate::icon_menu::tests::lines(&app.app.icon_menu)[3].clone();
+        app.frame(vec![]);
+        app.frame(vec![]);
+        assert_eq!(minimize(&app), "Minimize rings to edge");
+        let grip = app.frame_on_screen().center();
+        app.button(grip, PointerButton::Primary, true);
+        for (step, x) in [(0.25, 140.0), (0.25, 140.0), (1.0 / 60.0, 140.0), (1.0 / 60.0, 100.0)] {
+            app.step = step;
+            app.frame(vec![Event::PointerMoved(grip - vec2(x, 0.0))]);
+        }
+        app.button(grip - vec2(60.0, 0.0), PointerButton::Primary, false);
+        assert!(app.app.rail.lock().unwrap().glide.is_some(), "thrown at the edge and still on its way");
+        assert_eq!(minimize(&app), "✓ Minimize rings to edge", "from the moment it is let go");
+        app.step = 0.25;
+        for _ in 0..12 {
+            app.frame(vec![Event::PointerGone]);
+        }
+        assert_eq!(app.frame_on_screen().width(), 7.0);
+        assert!(app.app.rail.lock().unwrap().saved.unwrap().tucked);
+        let sliver = app.frame_on_screen().min + vec2(3.5, 16.0);
+        app.frame(vec![Event::PointerMoved(sliver)]);
+        app.button(sliver, PointerButton::Primary, true);
+        app.button(sliver, PointerButton::Primary, false);
+        assert!(!app.app.rail.lock().unwrap().dock.tucked);
+        assert_eq!(minimize(&app), "Minimize rings to edge");
+    }
+
+    #[test]
+    fn quit_ends_the_rails_menu_in_every_view_and_does_what_the_icons_quit_does() {
+        for (view, _) in RailView::CHOICES {
+            let mut app = App::new(Dock { view, ..Dock::default() });
+            let windows = run_windows(&app.ctx);
+            app.frame(vec![]);
+            app.frame(vec![]);
+            let at = app.frame_on_screen().center();
+            for _ in 0..4 {
+                app.frame(vec![Event::PointerMoved(at)]); // it grows first
+            }
+            app.button(at, PointerButton::Secondary, true);
+            app.button(at, PointerButton::Secondary, false);
+            app.frame(vec![Event::PointerMoved(at)]);
+            let menu = ViewportId::from_hash_of(MENU);
+            {
+                let mut windows = windows.borrow_mut();
+                let window = windows.get_mut(&menu).unwrap();
+                assert_eq!(window.texts.iter().rfind(|text| !text.is_empty()).unwrap(), "Quit Pulse", "{view:?}");
+                let quit = window.buttons.iter().find(|(_, node)| node.label() == Some("Quit Pulse")).unwrap().0;
+                window.events.push(crate::tests::click(quit));
+            }
+            assert!(app.app.events.try_recv().is_err());
+            let before = app.app.rail.lock().unwrap().dock;
+            app.rail(vec![Event::PointerMoved(at)]); // the root's own pass would take the action
+            assert!(matches!(app.app.events.try_recv(), Ok(crate::Action::Quit)), "{view:?}");
+            let rail = app.app.rail.lock().unwrap();
+            assert!(rail.menu.is_none() && rail.dock == before && rail.saved.is_none());
+        }
     }
 
     fn counting_down() -> Sample {

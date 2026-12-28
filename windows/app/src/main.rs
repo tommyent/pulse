@@ -10,6 +10,7 @@ mod breaks;
 mod classic;
 mod connect;
 mod dock;
+mod icon_menu;
 mod palette;
 mod pet;
 #[allow(dead_code, reason = "the break screen draws the rest of it once it is plugged in")]
@@ -39,10 +40,7 @@ use palette::Palette;
 use pulse_core::{Event, Scenario, StubService, UsageService};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
-use tray_icon::{
-    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-    menu::{Menu, MenuEvent, MenuItem},
-};
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent, menu::MenuEvent};
 
 const ICON: &[u8] = include_bytes!("../assets/pulse-icon.png");
 const USAGE_TITLE: &str = "Pulse usage";
@@ -167,7 +165,13 @@ enum Action {
     Usage {
         anchor: Option<Rect>,
         card: Option<(pulse_core::ProviderId, Option<String>)>,
+        about: bool,
     },
+    /// Shows the rings, or hides them.
+    ShowRings,
+    /// Tucks the rings, or brings them back.
+    TuckRings,
+    CheckForUpdates,
     /// Opens Settings, on this pane or where it is.
     Settings(Option<plug::Pane>),
     CloseSettings,
@@ -196,10 +200,13 @@ impl Dispatch {
         }
     }
 
-    fn tray_usage(&self, anchor: Option<Rect>) {
+    /// A click on the notification-area icon or in its menu.
+    fn icon(&self, action: Action) {
         #[cfg(windows)]
-        platform::activate_usage();
-        self.send(Action::Usage { anchor, card: None });
+        if matches!(action, Action::Usage { .. }) {
+            platform::activate_usage();
+        }
+        self.send(action);
     }
 
     fn send(&self, action: Action) {
@@ -306,13 +313,18 @@ fn run(attempt: u32) -> eframe::Result {
             cc.egui_ctx.add_plugin(accessibility::SecondaryWindows::new(platform::WindowAccessibility));
             let (sender, events) = mpsc::channel();
             let dispatch = Dispatch { sender, ctx: cc.egui_ctx.clone() };
-            let menu = Menu::with_items(&[
-                &MenuItem::with_id("usage", "Show usage", true, None),
-                &MenuItem::with_id("settings", "Settings…", true, None),
-                &MenuItem::with_id("quit", "Quit Pulse", true, None),
-            ])?;
+            let preview = preview::Preview::requested();
+            let dock = if preview.is_some() {
+                dock::Dock { theme: egui::ThemePreference::Light, ..Default::default() }
+            } else {
+                dock::Dock::load()
+            };
+            let wake = plug::Wake::new(&cc.egui_ctx);
+            let features = plug::features(&wake, &service);
+            let plugs = plug::Plugs::new(wake, prefs::Prefs::load(), features);
+            let mut icon_menu = icon_menu::IconMenu::new(dock, plugs.updates());
             let builder = TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
+                .with_menu(Box::new(icon_menu.build()?))
                 .with_menu_on_left_click(false)
                 .with_menu_on_right_click(true)
                 .with_tooltip("Pulse usage");
@@ -346,24 +358,20 @@ fn run(attempt: u32) -> eframe::Result {
                         pos2(origin.x as f32, origin.y as f32),
                         vec2(rect.size.width as f32, rect.size.height as f32),
                     );
-                    d.tray_usage(Some(icon));
+                    d.icon(Action::Usage { anchor: Some(icon), card: None, about: false });
                 }
             }));
             let d = dispatch.clone();
-            MenuEvent::set_event_handler(Some(Arc::new(move |event| match event.id.as_ref() {
-                "usage" => d.tray_usage(None),
-                "settings" => d.send(Action::Settings(None)),
-                "quit" => d.send(Action::Quit),
-                _ => {}
+            MenuEvent::set_event_handler(Some(Arc::new(move |event| {
+                if let Some(action) = icon_menu::action(event.id.as_ref()) {
+                    d.icon(action);
+                }
             })));
             let d = dispatch.clone();
             service.set_listener(Box::new(move |event| d.service_event(event)));
-            let dock = if let Some(preview) = preview::Preview::requested() {
+            if let Some(preview) = preview {
                 preview.open(dispatch.clone());
-                dock::Dock { theme: egui::ThemePreference::Light, ..Default::default() }
-            } else {
-                dock::Dock::load()
-            };
+            }
             cc.egui_ctx.set_theme(dock.effective_theme());
             Palette::install(&cc.egui_ctx, dock.look);
             #[cfg(windows)]
@@ -375,15 +383,14 @@ fn run(attempt: u32) -> eframe::Result {
                 )
             });
             service.start();
-            let wake = plug::Wake::new(&cc.egui_ctx);
-            let features = plug::features(&wake, &service);
             Ok(Box::new(Pulse {
                 service,
-                plugs: Arc::new(Mutex::new(plug::Plugs::new(wake, prefs::Prefs::load(), features))),
+                plugs: Arc::new(Mutex::new(plugs)),
                 rail: Arc::new(Mutex::new(rail::Rail::new(&cc.egui_ctx, monitor, dock))),
                 #[cfg(windows)]
                 system_font: system_font::SystemFont::from_system(),
                 _tray: Some(tray),
+                icon_menu,
                 #[cfg(windows)]
                 tray_light: light,
                 #[cfg(windows)]
@@ -395,7 +402,7 @@ fn run(attempt: u32) -> eframe::Result {
                 events,
                 dispatch,
                 about: false,
-                preview_more: false,
+                focus_about: false,
                 hide_usage: attempt > 0,
                 tray_popup_focused: None,
                 tray_anchor: None,
@@ -417,6 +424,7 @@ struct Pulse {
     #[cfg(windows)]
     system_font: Option<system_font::SystemFont>,
     _tray: Option<TrayIcon>,
+    icon_menu: icon_menu::IconMenu,
     #[cfg(windows)]
     tray_light: bool,
     events: mpsc::Receiver<Action>,
@@ -425,7 +433,8 @@ struct Pulse {
     focus_settings: bool,
     alert: Arc<Mutex<alert::Alert>>,
     about: bool,
-    preview_more: bool,
+    /// About was just chosen: its Close button takes the focus once the window has it.
+    focus_about: bool,
     /// A copy that started itself again after a crash brings back the rings only.
     hide_usage: bool,
     tray_popup_focused: Option<bool>,
@@ -508,10 +517,10 @@ fn version_line(commit: Option<&str>) -> String {
     commit.map_or_else(|| version.to_owned(), |commit| format!("{version} ({commit})"))
 }
 
-fn about_panel(ui: &mut egui::Ui, open: &mut bool, more: &egui::Response, selected: bool) {
-    *open |= selected;
+/// Returns whether it was closed just now.
+fn about_panel(ui: &mut egui::Ui, open: &mut bool, focus: &mut bool) -> bool {
     if !*open {
-        return;
+        return false;
     }
     let frame = egui::Frame::group(ui.style()).fill(ui.visuals().faint_bg_color);
     let dismissed = frame
@@ -521,18 +530,17 @@ fn about_panel(ui: &mut egui::Ui, open: &mut bool, more: &egui::Response, select
             ui.horizontal(|ui| {
                 ui.label(version_line(COMMIT));
                 let close = ui.button("Close");
-                if selected {
+                if *focus && ui.input(|i| i.focused) {
                     close.request_focus();
+                    *focus = false;
                 }
                 close.clicked() || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             })
             .inner
         })
         .inner;
-    if dismissed {
-        *open = false;
-        more.request_focus();
-    }
+    *open = !dismissed;
+    dismissed
 }
 
 fn name_command(ui: &egui::Ui, response: egui::Response, name: &str) -> egui::Response {
@@ -558,48 +566,36 @@ fn settings_button(ui: &mut egui::Ui) -> egui::Response {
     name_command(ui, response, "Settings…")
 }
 
-fn more_menu(
+/// One pass of the rail's window. `areas` are the displays' work areas in pixels.
+fn draw_rail(
     ui: &mut egui::Ui,
-    dock: &mut dock::Dock,
-    plugs: &mut plug::Plugs,
+    rail: &Mutex<rail::Rail>,
+    plugs: &Mutex<plug::Plugs>,
+    service: &dyn UsageService,
     dispatch: &Dispatch,
-    preview_open: bool,
-) -> (egui::Response, bool) {
-    let response = ui.add(command_icon());
-    if preview_open {
-        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+    areas: &[Rect],
+) {
+    let mut rail = rail.lock().unwrap();
+    let mut plugs = plugs.lock().unwrap();
+    let tucked = rail.dock.tucked;
+    let action = rail.draw(ui, &service.report(SystemTime::now()), &mut plugs, areas);
+    rail.settle(&mut plugs, ui.visuals().dark_mode);
+    match action {
+        Some(rail::Action::Refresh) => service.refresh(),
+        Some(rail::Action::OpenCard(id, pool)) => {
+            dispatch.send(Action::Usage { anchor: None, card: Some((id, pool)), about: false })
+        }
+        Some(rail::Action::Quit) => dispatch.send(Action::Quit),
+        None => {}
     }
-    // Some UIA clients treat buttons as leaves. Put the popup beside its opener in the tree.
-    let menu = egui::Popup::menu(&response).anchor_widget(ui.unique_id()).accessible_name("More commands").show(|ui| {
-        // A top-level menu has no parent menu to move left into.
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
-            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-        }
-        let first = ui.checkbox(&mut dock.show, "Show rings on desktop");
-        if response.has_focus() && (response.clicked() || ui.input(|i| i.key_pressed(egui::Key::ArrowDown))) {
-            first.request_focus();
-        }
-        ui.add_enabled_ui(dock.show, |ui| ui.checkbox(&mut dock.tucked, "Minimize rings to edge"));
-        ui.separator();
-        let about = ui.button("About Pulse").clicked();
-        if about {
-            ui.close();
-        }
-        plugs.updates_button(ui);
-        ui.separator();
-        if ui.button("Quit Pulse").clicked() {
-            dispatch.send(Action::Quit);
-        }
-        about
-    });
-    ui.ctx().accesskit_node_builder(response.id, |n| n.set_has_popup(egui::accesskit::HasPopup::Menu));
-    if menu.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        response.request_focus();
+    let settled = rail.take_settled_drop();
+    if settled {
+        rail.save();
     }
-    for x in [-5.0, 0.0, 5.0] {
-        ui.painter().circle_filled(response.rect.center() + vec2(x, 0.0), 1.5, ui.visuals().text_color());
+    // The icon's menu shows whether the rail is tucked, from the moment it is let go.
+    if settled || rail.dock.tucked != tucked {
+        wake_root(ui.ctx());
     }
-    (name_command(ui, response, "More"), menu.is_some_and(|m| m.inner))
 }
 
 #[cfg(any(windows, test))]
@@ -688,11 +684,12 @@ impl eframe::App for Pulse {
         }
         for event in self.events.try_iter() {
             match event {
-                Action::Usage { anchor, card } => {
+                Action::Usage { anchor, card, about } => {
                     self.browser = Default::default();
+                    (self.about, self.focus_about) = (about, about);
                     if let Some((id, pool)) = card {
                         self.browser.open(id, pool);
-                    } else {
+                    } else if !about {
                         self.browser.focus_overview();
                     }
                     self.tray_anchor = anchor;
@@ -707,6 +704,17 @@ impl eframe::App for Pulse {
                     ctx.send_viewport_cmd(Cmd::Focus);
                     ctx.request_repaint();
                 }
+                Action::ShowRings => {
+                    let mut rail = self.rail.lock().unwrap();
+                    rail.dock.show = !rail.dock.show;
+                    rail.save();
+                }
+                Action::TuckRings => {
+                    let mut rail = self.rail.lock().unwrap();
+                    rail.dock.tucked = !rail.dock.tucked;
+                    rail.save();
+                }
+                Action::CheckForUpdates => self.plugs.lock().unwrap().check_for_updates(),
                 Action::Settings(pane) => {
                     let new = || Arc::new(Mutex::new(settings::Settings::new(Default::default())));
                     let settings = self.settings.get_or_insert_with(new);
@@ -743,7 +751,6 @@ impl eframe::App for Pulse {
                     use preview::Preview;
                     egui::Popup::close_all(ctx);
                     self.about = state == Some(Preview::About);
-                    self.preview_more = state == Some(Preview::More);
                     self.settings = (state == Some(Preview::Settings))
                         .then(|| Arc::new(Mutex::new(settings::Settings::new(Default::default()))));
                     let report = self.service.report(SystemTime::now());
@@ -792,6 +799,7 @@ impl eframe::App for Pulse {
             }
             plugs.sync_shortcuts(platform::register_shortcut);
             let look = plugs.host.look.take();
+            self.icon_menu.sync(dock, plugs.updates());
             drop(plugs);
             if let Some(look) = look {
                 // Nobody chose here, so the rail's settings aren't saved.
@@ -837,10 +845,9 @@ impl eframe::App for Pulse {
         let ctx = ui.ctx().clone();
         #[cfg(windows)]
         enforce_window_minimum(&ctx, USAGE_MINIMUM, &mut self.usage_scale);
-        let mut repaint_children = std::mem::take(&mut self.repaint_children);
+        let repaint_children = std::mem::take(&mut self.repaint_children);
         let report = self.service.report(SystemTime::now());
         let mut rail = self.rail.lock().unwrap();
-        let before = rail.dock;
         #[cfg(windows)]
         if let Some(font) = self.system_font.take() {
             font.apply(&ctx);
@@ -863,27 +870,24 @@ impl eframe::App for Pulse {
                 }
                 return;
             }
-            let (more, selected_about) = ui
-                .horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(24.0));
-                    heading(ui, "Usage");
-                    let controls_width = 3.0 * 32.0 + 2.0 * ui.spacing().item_spacing.x;
-                    ui.add_space((ui.available_width() - controls_width).max(0.0));
-                    if usage::refresh_button(ui, report.refreshing, command_icon()) {
-                        self.service.refresh();
-                    }
-                    let settings = settings_button(ui);
-                    if report.providers.iter().all(|p| p.rings.is_empty()) {
-                        self.browser.focus_entry(&settings);
-                    }
-                    if settings.clicked() {
-                        self.dispatch.send(Action::Settings(None));
-                    }
-                    more_menu(ui, &mut rail.dock, plugs, &self.dispatch, self.preview_more)
-                })
-                .inner;
-            about_panel(ui, &mut self.about, &more, selected_about);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.style_mut().text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(24.0));
+                heading(ui, "Usage");
+                let controls_width = 2.0 * 32.0 + ui.spacing().item_spacing.x;
+                ui.add_space((ui.available_width() - controls_width).max(0.0));
+                if usage::refresh_button(ui, report.refreshing, command_icon()) {
+                    self.service.refresh();
+                }
+                let settings = settings_button(ui);
+                if report.providers.iter().all(|p| p.rings.is_empty()) {
+                    self.browser.focus_entry(&settings);
+                }
+                if settings.clicked() {
+                    self.dispatch.send(Action::Settings(None));
+                }
+            });
+            let closed_about = about_panel(ui, &mut self.about, &mut self.focus_about);
             for line in plugs.features.iter().filter_map(|f| f.usage_line()) {
                 ui.label(line);
                 ui.ctx().request_repaint_after(Duration::from_secs(20));
@@ -893,11 +897,12 @@ impl eframe::App for Pulse {
             }
             self.alert.lock().unwrap().tray_dismiss(ui);
             self.browser.overview(ui, &report, plugs, rail.dock.remaining, &rail.marks, palette);
+            if closed_about {
+                // From the next frame on: what is below the panel gets other ids once it is gone.
+                self.browser.focus_overview();
+                ui.ctx().request_repaint();
+            }
         });
-        if rail.dock != before {
-            rail.save();
-            repaint_children = true;
-        }
         let dark = ui.visuals().dark_mode;
         let count = rail.count(dark, &report, &self.plugs.lock().unwrap());
         let visible = (rail.dock.show || rail.preview_expanded().is_some()) && count.0 > 0;
@@ -930,21 +935,7 @@ impl eframe::App for Pulse {
             let builder =
                 if let Some(initial) = initial_window { prepare_hidden_rail(&ctx, builder, initial) } else { builder };
             ctx.show_viewport_deferred(rail::id(), builder, move |ui, _| {
-                let mut rail = rail.lock().unwrap();
-                let mut plugs = plugs.lock().unwrap();
-                let action = rail.draw(ui, &service.report(SystemTime::now()), &mut plugs, &areas);
-                rail.settle(&mut plugs, ui.visuals().dark_mode);
-                match action {
-                    Some(rail::Action::Refresh) => service.refresh(),
-                    Some(rail::Action::OpenCard(id, pool)) => {
-                        d.send(Action::Usage { anchor: None, card: Some((id, pool)) })
-                    }
-                    None => {}
-                }
-                if rail.take_settled_drop() {
-                    rail.save();
-                    wake_root(ui.ctx());
-                }
+                draw_rail(ui, &rail, &plugs, service.as_ref(), &d, &areas);
             });
             repaint_child(&ctx, rail::id(), repaint_children);
         }
@@ -1086,9 +1077,8 @@ mod tests {
             let render = |time| {
                 let input = egui::RawInput { time: Some(time), ..Default::default() };
                 ctx.run_ui(input, |ui| {
-                    let toolbar = ui.button("Settings…");
-                    let mut open = true;
-                    about_panel(ui, &mut open, &toolbar, false);
+                    let _ = ui.button("Settings…");
+                    about_panel(ui, &mut true, &mut false);
                     ui.label("Provider readings");
                 })
             };
@@ -1184,138 +1174,172 @@ mod tests {
         assert_eq!(render(3), (offset, true));
     }
 
+    /// The app without its icon, on made-up readings.
+    pub(super) fn pulse(ctx: &egui::Context, dock: dock::Dock, features: Vec<Box<dyn plug::Feature>>) -> Pulse {
+        let (sender, events) = mpsc::channel();
+        let plugs = plug::tests::plugs(ctx, features);
+        Pulse {
+            #[cfg(windows)]
+            usage_scale: None,
+            repaint_children: false,
+            browser: Default::default(),
+            service: Arc::new(StubService::new(Scenario::Typical, Duration::ZERO)),
+            rail: Arc::new(Mutex::new(rail::Rail::new(ctx, None, dock))),
+            #[cfg(windows)]
+            system_font: None,
+            _tray: None,
+            icon_menu: icon_menu::IconMenu::new(dock, plugs.updates()),
+            #[cfg(windows)]
+            tray_light: false,
+            events,
+            dispatch: Dispatch { sender, ctx: ctx.clone() },
+            plugs: Arc::new(Mutex::new(plugs)),
+            settings: None,
+            focus_settings: false,
+            alert: Default::default(),
+            about: false,
+            focus_about: false,
+            hide_usage: false,
+            tray_popup_focused: None,
+            tray_anchor: None,
+        }
+    }
+
+    /// The app's own window, which is hidden while Usage is closed.
+    struct Root {
+        ctx: egui::Context,
+        app: Pulse,
+    }
+
+    impl Root {
+        fn new(dock: dock::Dock, features: Vec<Box<dyn plug::Feature>>) -> Self {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            ctx.set_embed_viewports(false);
+            let app = pulse(&ctx, dock, features);
+            Self { ctx, app }
+        }
+
+        /// Chooses a line of the icon's menu.
+        fn choose(&self, title: &str) {
+            self.app.dispatch.send(icon_menu::tests::choose(&self.app.icon_menu, title));
+        }
+
+        /// A pass, with what it told its window to do before it drew.
+        fn pass(&mut self, input: egui::RawInput) -> (Vec<Cmd>, egui::FullOutput) {
+            use eframe::App as _;
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut logic = self.ctx.run_logic(&input, |ctx| self.app.logic(ctx, &mut frame));
+            let mut out = self.ctx.run_ui(input, |ui| self.app.ui(ui, &mut frame));
+            out.textures_delta.clear();
+            (logic.viewport_commands.remove(&Id::ROOT).unwrap_or_default(), out)
+        }
+
+        fn focused(&mut self, input: egui::RawInput) -> Option<String> {
+            focused(&self.pass(input).1.platform_output.accesskit_update.unwrap()).map(str::to_owned)
+        }
+    }
+
+    fn hidden() -> egui::RawInput {
+        let mut input = egui::RawInput { focused: false, ..Default::default() };
+        input.viewports.get_mut(&Id::ROOT).unwrap().occluded = Some(true);
+        input
+    }
+
+    fn named(out: &egui::FullOutput, label: &str) -> Option<egui::accesskit::NodeId> {
+        let tree = out.platform_output.accesskit_update.as_ref().unwrap();
+        tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).map(|(id, _)| *id)
+    }
+
     #[test]
-    fn open_more_menu_exposes_every_command_outside_the_button_subtree() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let (sender, _) = mpsc::channel();
-        let dispatch = Dispatch { sender, ctx: ctx.clone() };
-        let mut dock = dock::Dock::default();
+    fn the_icons_menu_shows_and_tucks_the_rings_while_usage_is_closed() {
+        let mut root = Root::new(dock::Dock { show: true, tucked: false, ..Default::default() }, Vec::new());
+        let rings = |root: &Root| icon_menu::tests::lines(&root.app.icon_menu)[2..4].join(", ");
+        let saved = |root: &Root| root.app.rail.lock().unwrap().saved.map(|dock| (dock.show, dock.tucked));
+        assert!(root.pass(hidden()).1.viewport_output.contains_key(&rail::id()));
+        let (requests, requested) = mpsc::channel();
+        root.ctx.set_repaint_observer(move |request| requests.send(request.viewport_id).unwrap());
+        for (title, on_screen, state, lines) in [
+            ("Minimize rings to edge", true, (true, true), "✓ Show rings on desktop, ✓ Minimize rings to edge"),
+            ("Show rings on desktop", false, (false, true), "Show rings on desktop, (✓ Minimize rings to edge)"),
+            ("Show rings on desktop", true, (true, true), "✓ Show rings on desktop, ✓ Minimize rings to edge"),
+            ("Minimize rings to edge", true, (true, false), "✓ Show rings on desktop, Minimize rings to edge"),
+        ] {
+            root.choose(title);
+            let (commands, out) = root.pass(hidden());
+            assert!(commands.contains(&Cmd::RequestPaintWhileHidden) && !commands.contains(&Cmd::Visible(true)));
+            assert_eq!(out.viewport_output.contains_key(&rail::id()), on_screen, "{title}");
+            assert_eq!(requested.try_iter().any(|id| id == rail::id()), on_screen, "{title}: drawn again at once");
+            assert_eq!((saved(&root), rings(&root).as_str()), (Some(state), lines));
+        }
+    }
+
+    #[test]
+    fn the_icons_menu_follows_settings() {
+        let mut root = Root::new(dock::Dock { show: true, tucked: true, ..Default::default() }, Vec::new());
+        root.app.dispatch.send(Action::Settings(Some(plug::Pane::Rings)));
+        let id = Id::from_hash_of("settings");
+        let out = root.pass(hidden()).1;
+        let callback = out.viewport_output[&id].viewport_ui_cb.clone().unwrap();
+        let settings = |events| {
+            let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 900.0)));
+            let mut input = egui::RawInput { viewport_id: id, screen_rect, events, ..Default::default() };
+            input.viewports.insert(id, egui::ViewportInfo { parent: Some(Id::ROOT), ..Default::default() });
+            let mut out = root.ctx.run_ui(input, |ui| callback(ui));
+            out.textures_delta.clear();
+            named(&out, "Show usage rings on desktop").unwrap()
+        };
+        let switch = settings(vec![]);
+        settings(vec![click(switch)]);
+        root.pass(hidden());
+        let lines = icon_menu::tests::lines(&root.app.icon_menu);
+        assert_eq!(lines[2..4], ["Show rings on desktop", "(✓ Minimize rings to edge)"]);
+    }
+
+    #[test]
+    fn about_opens_usage_with_its_close_button_focused_and_leaves_the_focus_on_a_reading() {
+        let mut root = Root::new(Default::default(), Vec::new());
+        root.pass(hidden());
+        for before in [None, Some("Close")] {
+            root.choose("About Pulse");
+            let (commands, out) = root.pass(hidden());
+            assert!(commands.contains(&Cmd::Visible(true)) && commands.contains(&Cmd::Minimized(false)));
+            let tree = out.platform_output.accesskit_update.as_ref().unwrap();
+            assert!(named(&out, "Close").is_some());
+            assert_eq!(focused(tree).filter(|name| *name == "Close"), before, "not before the window has it");
+            root.pass(Default::default());
+            assert_eq!(root.focused(Default::default()).as_deref(), Some("Close"));
+        }
+        root.pass(key(egui::Key::Escape, egui::Modifiers::NONE));
+        assert!(!root.app.about);
+        assert_eq!(root.focused(Default::default()).as_deref(), Some("Claude Usage"));
+
+        root.choose("About Pulse");
+        root.pass(Default::default());
+        root.choose("Show usage");
+        assert!(named(&root.pass(Default::default()).1, "Close").is_none(), "Show usage shows the readings");
+    }
+
+    #[test]
+    fn the_icons_menu_checks_for_updates_and_quits() {
         let sample = plug::tests::Sample::new(plug::SlotId::Battery);
         let log = sample.log.clone();
-        let mut plugs = plug::tests::plugs(&ctx, vec![Box::new(sample)]);
-        let mut render = |input| {
-            let mut out = ctx.run_ui(input, |ui| {
-                more_menu(ui, &mut dock, &mut plugs, &dispatch, false);
-            });
-            out.textures_delta.clear();
-            out.platform_output.accesskit_update.unwrap()
-        };
-        let closed = render(Default::default());
-        let more = closed.nodes.iter().find(|(_, n)| n.label() == Some("More")).unwrap().0;
-        render(egui::RawInput { events: vec![click(more)], ..Default::default() });
-        let open = render(Default::default());
-        assert!(open.nodes.iter().any(|(_, n)| n.role() == egui::Role::Menu && n.label() == Some("More commands")));
-        let mut pending = vec![open.tree.unwrap().root];
-        let mut commands = std::collections::HashSet::new();
-        while let Some(id) = pending.pop() {
-            let node = &open.nodes.iter().find(|(child, _)| *child == id).unwrap().1;
-            if id == more || node.is_hidden() {
-                continue;
-            }
-            if node.supports_action(egui::accesskit::Action::Click) {
-                commands.extend(node.label());
-            }
-            pending.extend_from_slice(node.children());
-        }
-        let all =
-            ["Show rings on desktop", "Minimize rings to edge", "About Pulse", "Check for Updates…", "Quit Pulse"];
-        for label in all {
-            assert!(commands.contains(label), "missing {label}: {commands:?}");
-        }
-        let updates = open.nodes.iter().find(|(_, n)| n.label() == Some("Check for Updates…")).unwrap().0;
-        render(egui::RawInput { events: vec![click(updates)], ..Default::default() });
-        assert_eq!(*log.lock().unwrap(), ["updates"]);
+        let mut root = Root::new(Default::default(), vec![Box::new(sample)]);
+        root.pass(hidden());
+        log.lock().unwrap().clear();
+        root.choose("Check for Updates…");
+        root.pass(hidden());
+        assert_eq!(log.lock().unwrap().iter().filter(|line| *line == "updates").count(), 1);
+        assert!(matches!(icon_menu::tests::choose(&root.app.icon_menu, "Quit Pulse"), Action::Quit));
+        assert!(matches!(icon_menu::tests::choose(&root.app.icon_menu, "Settings…"), Action::Settings(None)));
     }
 
     #[test]
-    fn about_selection_focuses_close_each_time_and_escape_dismisses_one_level() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let (sender, _) = mpsc::channel();
-        let dispatch = Dispatch { sender, ctx: ctx.clone() };
-        let mut dock = dock::Dock::default();
-        let mut about = false;
-        let mut render = |input| {
-            let mut out = ctx.run_ui(input, |ui| {
-                let plugs = &mut plug::tests::plugs(&ctx, Vec::new());
-                let (more, selected) = more_menu(ui, &mut dock, plugs, &dispatch, false);
-                about_panel(ui, &mut about, &more, selected);
-            });
-            out.textures_delta.clear();
-            (out.platform_output.accesskit_update.unwrap(), about)
-        };
-        let mut tree = render(Default::default()).0;
-        let activate = |tree: &egui::accesskit::TreeUpdate, label| {
-            let id = tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).unwrap().0;
-            egui::RawInput { events: vec![click(id)], ..Default::default() }
-        };
-        for _ in 0..2 {
-            render(activate(&tree, "More"));
-            let menu = render(Default::default()).0;
-            let mut focus = activate(&menu, "About Pulse");
-            let egui::Event::AccessKitActionRequest(request) = &mut focus.events[0] else { unreachable!() };
-            request.action = egui::accesskit::Action::Focus;
-            assert_eq!(focused(&render(focus).0), Some("About Pulse"));
-            render(key(egui::Key::Enter, egui::Modifiers::NONE));
-            let (opened, visible) = render(Default::default());
-            assert!(visible);
-            assert_eq!(focused(&opened), Some("Close"));
-            tree = opened;
-        }
-        render(activate(&tree, "More"));
-        render(Default::default());
-        let escape = || key(egui::Key::Escape, egui::Modifiers::NONE);
-        assert!(render(escape()).1);
-        assert_eq!(focused(&render(Default::default()).0), Some("More"));
-        assert_eq!(focused(&render(key(egui::Key::Tab, egui::Modifiers::NONE)).0), Some("Close"));
-        assert!(!render(escape()).1);
-        assert_eq!(focused(&render(Default::default()).0), Some("More"));
-    }
-
-    #[test]
-    fn more_menu_can_be_opened_and_operated_by_keyboard() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let (sender, actions) = mpsc::channel();
-        let dispatch = Dispatch { sender, ctx: ctx.clone() };
-        let mut dock = dock::Dock::default();
-        let mut render = |input| {
-            let mut out = ctx.run_ui(input, |ui| {
-                more_menu(ui, &mut dock, &mut plug::tests::plugs(&ctx, Vec::new()), &dispatch, false);
-            });
-            out.textures_delta.clear();
-            out.platform_output.accesskit_update.unwrap()
-        };
-        render(Default::default());
-        let tab = || key(egui::Key::Tab, egui::Modifiers::NONE);
-        let enter = || key(egui::Key::Enter, egui::Modifiers::NONE);
-        assert_eq!(focused(&render(tab())), Some("More"));
-        render(enter());
-        render(tab());
-        render(key(egui::Key::Escape, egui::Modifiers::NONE));
-        assert_eq!(focused(&render(Default::default())), Some("More"));
-        render(enter());
-        let opened = render(Default::default());
-        assert_eq!(focused(&opened), Some("Show rings on desktop"));
-        render(key(egui::Key::ArrowLeft, egui::Modifiers::NONE));
-        assert_eq!(focused(&render(Default::default())), Some("Show rings on desktop"));
-        let mut reached = std::collections::HashSet::new();
-        reached.insert("Show rings on desktop".to_owned());
-        for _ in 0..20 {
-            let tree = render(tab());
-            if let Some(label) = focused(&tree) {
-                reached.insert(label.to_owned());
-                if label == "Quit Pulse" {
-                    break;
-                }
-            }
-        }
-        for item in ["Show rings on desktop", "Minimize rings to edge", "About Pulse", "Quit Pulse"] {
-            assert!(reached.contains(item), "missing {item}: {reached:?}");
-        }
-        render(enter());
-        assert!(matches!(actions.try_recv(), Ok(Action::Quit)));
+    fn usage_has_refresh_and_settings_and_no_more_menu() {
+        let mut root = Root::new(Default::default(), Vec::new());
+        let out = root.pass(Default::default()).1;
+        assert!(named(&out, "Refresh").is_some() && named(&out, "Settings…").is_some());
+        assert_eq!(named(&out, "More"), None);
     }
 
     #[test]

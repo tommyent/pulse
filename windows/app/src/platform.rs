@@ -324,6 +324,7 @@ mod win {
     unsafe extern "system" {
         fn SystemParametersInfoW(action: u32, param: u32, data: *mut c_void, flags: u32) -> i32;
         fn MessageBeep(kind: u32) -> i32;
+        fn EnableMenuItem(menu: *mut c_void, position: u32, flags: u32) -> i32;
         fn EnumThreadWindows(thread: u32, callback: unsafe extern "system" fn(Hwnd, isize) -> i32, param: isize)
         -> i32;
         fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, len: i32) -> i32;
@@ -702,6 +703,11 @@ mod win {
             format!("alert_route source={source} foreground={hwnd:p} usage={:p}", usage.unwrap_or(ptr::null_mut()))
         });
         in_usage
+    }
+
+    /// Disables a menu's item and dims it. muda's own `set_enabled` disables one without a sign of it.
+    pub fn dim_menu_item(menu: isize, position: usize) {
+        unsafe { EnableMenuItem(menu as *mut c_void, position as u32, 0x400 | 0x1) }; // MF_BYPOSITION | MF_GRAYED
     }
 
     // Run in the notification icon or menu callback while the shell is dispatching the user's input.
