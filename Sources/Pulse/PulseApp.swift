@@ -368,7 +368,8 @@ final class OverlayController {
         return true
     }
 
-    /// A right-click or Control-click on the rail opens a menu with how much of it shows. True when it took the click.
+    /// A right-click or Control-click on the rail opens a menu with how much of it shows, and pausing or resuming breaks,
+    /// for when the cup isn't on it. True when it took the click.
     private func railMenu(_ event: NSEvent) -> Bool {
         guard event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
               event.window === panel, NSApp.modalWindow == nil, !state.tuckedAway, !state.dragging else { return false }
@@ -379,6 +380,19 @@ final class OverlayController {
             let item = MenuAction.item(title) { [state] in state.persisted.railView = view }
             item.state = state.persisted.railView == view ? .on : .off
             menu.addItem(item)
+        }
+        let breaks = BreakController.shared
+        if breaks.settings.enabled {
+            menu.addItem(.separator())
+            if let until = breaks.pausedUntil, until > Date() {
+                menu.addItem(.sectionHeader(title: "Breaks paused until \(pauseEnd(until))"))
+                menu.addItem(MenuAction.item("Resume breaks") { breaks.pauseBreaks(for: nil) })
+            } else {
+                let pause = NSMenuItem(title: "Pause breaks", action: nil, keyEquivalent: ""), lengths = NSMenu()
+                addPauses(to: lengths)
+                pause.submenu = lengths
+                menu.addItem(pause)
+            }
         }
         open(menu, beside: CGRect(origin: point, size: .zero))
         return true
@@ -511,12 +525,16 @@ final class OverlayController {
         } else {
             menu.addItem(.sectionHeader(title: "Pause breaks"))
         }
-        for (title, seconds) in [("30 minutes", 1800.0), ("1 hour", 3600), ("2 hours", 7200), ("Indefinitely", .infinity)] {
-            menu.addItem(MenuAction.item(title) { breaks.pauseBreaks(for: seconds) })
-        }
+        addPauses(to: menu)
         menu.addItem(.separator())
         menu.addItem(MenuAction.item("Break settings…", openSettings))
         open(menu, beside: cup)
+    }
+
+    private func addPauses(to menu: NSMenu) {
+        for (title, seconds) in [("30 minutes", 1800.0), ("1 hour", 3600), ("2 hours", 7200), ("Indefinitely", .infinity)] {
+            menu.addItem(MenuAction.item(title) { BreakController.shared.pauseBreaks(for: seconds) })
+        }
     }
 
     /// Opens a menu beside `item`, a spot on the rail, into the screen. The rail stays open while it's up (the pointer

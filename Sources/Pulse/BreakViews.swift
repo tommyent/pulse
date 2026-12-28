@@ -822,7 +822,7 @@ struct BreakSettingsSection: View {
             SettingsDisclosure(title: "How scheduling works") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Breaks are timed from one start to the next. A long break replaces a micro break due within two minutes of it.")
-                    Text("Breaks wait while the screen is locked or a Pulse voice call is active. To pause reminders through a meeting, hover over the rail and choose Pause.")
+                    Text("Breaks wait while the screen is locked or a Pulse voice call is active. To pause reminders through a meeting, right-click the rail and choose Pause breaks.")
                     Text("Choose the fixed schedule if you often watch the screen without using the keyboard or mouse.")
                 }
                 .font(.callout).foregroundStyle(.pulseSecondary)
