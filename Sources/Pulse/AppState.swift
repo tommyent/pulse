@@ -60,6 +60,7 @@ final class AppState: ObservableObject {
         var dock: DockEdge?
         var tucked: Bool?   // nil = out: the rail tucked into its edge, a sliver left on screen
         var tuckPeek: Bool?   // nil = off: resting the pointer on the sliver slides the rail out until it leaves
+        var railView: RailView?   // nil = small until the pointer is over it
         var voiceHotKey: HotKeyCombo?   // nil = the default shortcut
         var agentsHotKey: HotKeyCombo?   // nil = the default shortcut; `HotKeyCombo.none` = cleared
         var showPet: Bool?   // nil = shown; independent of the Codex usage switch
@@ -124,6 +125,7 @@ final class AppState: ObservableObject {
             dock = c.lenient(DockEdge.self, forKey: .dock, in: decoder)
             tucked = c.lenient(Bool.self, forKey: .tucked, in: decoder)
             tuckPeek = c.lenient(Bool.self, forKey: .tuckPeek, in: decoder)
+            railView = c.lenient(RailView.self, forKey: .railView, in: decoder)
             voiceHotKey = c.lenient(HotKeyCombo.self, forKey: .voiceHotKey, in: decoder)
             agentsHotKey = c.lenient(HotKeyCombo.self, forKey: .agentsHotKey, in: decoder)
             showPet = c.lenient(Bool.self, forKey: .showPet, in: decoder)

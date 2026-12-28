@@ -970,7 +970,9 @@ struct OverlayView: View {
     @State private var sliverRest = SliverRest()   // tucked: a rest on the sliver under way
     @State private var cupFrame = CGRect.zero
 
-    private var expanded: Bool { !state.tuckedAway && (state.hoveringOverlay || state.cardVisible || state.petVisible) }
+    /// The pointer is on the rail, or a card is open beside it.
+    private var inUse: Bool { state.hoveringOverlay || state.cardVisible || state.petVisible }
+    private var expanded: Bool { !state.tuckedAway && (inUse || state.persisted.railView == .expanded) }
     /// The agents ring is on the rail: switched on, and Rex is on this Mac.
     private var showsAgents: Bool { state.persisted.agents.onRail(rexFound: agents.rexFound) }
     /// The Plannotator Inbox ring is on the rail: switched on, and Plannotator is on this Mac.
@@ -988,6 +990,43 @@ struct OverlayView: View {
     @State private var railFrame = CGRect.zero
 
     private func ringKey(_ id: AccountID, pool: Int) -> String { pool == 0 ? id.rawValue : "\(id.rawValue).\(pool)" }
+
+    private func ringPools(_ id: AccountID) -> [(index: Int, windows: [UsageWindow])] {
+        (state.displayedSnapshot(for: id)?.shownWindows() ?? []).ringPools { !state.showsPool(id, $0).wrappedValue }
+    }
+
+    @State private var focus = RingFocus()
+    @State private var voiceOn = false
+
+    /// The rail's rings (the pet isn't one) and what needs you on each: an agent waiting or failed, an Inbox thread
+    /// waiting, a limit near its end, a low battery.
+    private var attention: RingAttention {
+        var now = RingAttention()
+        func add(_ ring: String, _ needs: Set<String>?) {
+            now.rings.append(ring)
+            now.needs[ring] = needs
+        }
+        if showsAgents { add("agents", Set(agents.board.needing.map { "\($0.id) \($0.wait)" })) }
+        if showsInbox { add("inbox", inbox.board.map { Set($0.threads.map(\.id)) }) }
+        for id in state.enabledAccounts {
+            for pool in ringPools(id) { add(ringKey(id, pool: pool.index), Set(pool.windows.filter(\.isNearLimit).map(\.id))) }
+        }
+        if state.persisted.battery.showInRail, let reading = battery.reading {
+            let level = state.persisted.battery.level(reading.percent)
+            add("battery", reading.onAC || level == .ok ? [] : ["\(level)"])
+        }
+        return now
+    }
+
+    /// The one item a single-ring rail shows; nil when it shows them all. The pet while its card is open or a call is
+    /// on, then the ring an open card or the agents pop-up belongs to, then the one that needs you (`RingFocus`).
+    private var only: String? {
+        guard state.persisted.railView == .single else { return nil }
+        if state.petVisible || voiceOn { return "pet" }
+        let card = state.cardVisible ? sideCard ?? ringKey(state.selected, pool: state.selectedPool) : popupShown ? "agents" : nil
+        if let card, attention.rings.contains(card) { return card }
+        return focus.ring ?? "pet"
+    }
 
     /// The tail's position along the card's edge: at the rail item that opened the card.
     private func tailAt(_ item: String) -> CGFloat? {
@@ -1015,6 +1054,10 @@ struct OverlayView: View {
         // Animated only inside a morph's box: elsewhere the panel resizes at once, and the rail would slide from its old spot.
         DockPlacement(morph: morph) { content }
             .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: state.hoveringOverlay)
+            .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: state.persisted.railView)
+            .onChange(of: attention, initial: true) { _, now in focus.update(now, hold: inUse) }
+            .onChange(of: inUse) { _, held in focus.update(attention, hold: held) }   // let go: whatever came meanwhile shows
+            .onReceive(CodexPetSession.shared.$voiceState.map { $0 != .off }.removeDuplicates()) { voiceOn = $0 }
     }
 
     @ViewBuilder private var content: some View {
@@ -1183,12 +1226,16 @@ struct OverlayView: View {
         let layout = vertical
             ? AnyLayout(VStackLayout(spacing: expanded ? 12 : 10))
             : AnyLayout(HStackLayout(spacing: expanded ? 16 : 10))
+        let only = only
+        func shows(_ item: String) -> Bool { only == nil || only == item }
+        // always expanded, the wallpaper is read at the rail's own size: it never rests at the small one
+        let resting = state.persisted.railView == .expanded ? nil : compactRailSize.flatMap { ($0.height >= $0.width) == vertical ? $0 : nil }
         return layout {
-            if state.showsPet {
-                PetRailItem(expanded: expanded, beside: beside, onFrame: { itemFrames["pet"] = $0 }, toggle: togglePet)
+            if state.showsPet, shows("pet") {
+                PetRailItem(expanded: expanded, animates: inUse, beside: beside, onFrame: { itemFrames["pet"] = $0 }, toggle: togglePet)
             }
             // under the pet: the agents Rex reports, all day
-            if showsAgents {
+            if showsAgents, shows("agents") {
                 let board = agents.board
                 Button { state.toggleSide("agents") } label: {
                     AgentsRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside, held: agents.hold != nil,
@@ -1212,7 +1259,7 @@ struct OverlayView: View {
                 .accessibilityHint("Shows the agents open in Rex")
             }
             // the Plannotator Inbox: the threads waiting on you
-            if showsInbox {
+            if showsInbox, shows("inbox") {
                 let board = inbox.board
                 Button { state.toggleSide("inbox") } label: {
                     InboxRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside,
@@ -1239,7 +1286,8 @@ struct OverlayView: View {
             ForEach(state.enabledAccounts) { id in
                 let shown = state.displayedSnapshot(for: id)
                 let stale = shown?.health == .stale
-                ForEach((shown?.shownWindows() ?? []).ringPools { !state.showsPool(id, $0).wrappedValue }, id: \.index) { pool in
+                let pools: [(index: Int, windows: [UsageWindow])] = ringPools(id).filter { shows(ringKey(id, pool: $0.index)) }
+                ForEach(pools, id: \.index) { pool in
                     let windows = pool.windows
                     Button {
                         toggleCard(id, pool: pool.index)
@@ -1287,7 +1335,7 @@ struct OverlayView: View {
                 }
             }
             // last: the bottom of a vertical rail, the right end of a horizontal one
-            if state.persisted.battery.showInRail, let reading = battery.reading {
+            if state.persisted.battery.showInRail, shows("battery"), let reading = battery.reading {
                 Button { state.toggleSide("battery") } label: {
                     BatteryRing(reading: reading, level: state.persisted.battery.level(reading.percent),
                                 size: expanded ? 52 : compactRing, showPercent: expanded, beside: beside)
@@ -1300,7 +1348,7 @@ struct OverlayView: View {
                 .help(reading.summary)
             }
             // after the rings, only while grown: pausing breaks is a choice, never something that pops up on hover
-            if expanded, breaks.settings.enabled {
+            if expanded, only == nil, breaks.settings.enabled {
                 let paused = breaks.pausedUntil.flatMap { $0 > .now ? "Paused until \(pauseEnd($0))" : nil }
                 Button {
                     onBreakMenu?(cupFrame) {
@@ -1322,7 +1370,7 @@ struct OverlayView: View {
         .focusEffectDisabled()   // the panel can be key now (pet composer); no focus ring on the rail
         .padding(vertical ? .vertical : .horizontal, expanded ? (vertical ? 16 : 20) : 14)
         .padding(vertical ? .horizontal : .vertical, expanded ? 12 : compactInset)
-        .pulseSurface(in: Capsule(), readingSize: compactRailSize.flatMap { ($0.height >= $0.width) == vertical ? $0 : nil })
+        .pulseSurface(in: Capsule(), readingSize: resting)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             // Keep the ink and tracks stable throughout a hover, including its return animation.
             let thickness = vertical ? frame.width : frame.height
@@ -1368,6 +1416,7 @@ struct OverlayView: View {
     private struct PetRailItem: View {
         @ObservedObject private var session = CodexPetSession.shared
         let expanded: Bool
+        let animates: Bool   // only while in use: an always-on idle loop costs CPU all day
         var beside = false   // the voice button to the pet's right, as a horizontal rail's percentages are
         let onFrame: (CGRect) -> Void
         let toggle: (Bool) -> Void
@@ -1376,7 +1425,7 @@ struct OverlayView: View {
             let layout = ringItemLayout(beside: beside)
             layout {
                 Button { toggle(NSApp.currentEvent?.modifierFlags.contains(.command) == true) } label: {
-                    CodexPet(size: expanded ? 52 : 28, animateIdle: expanded)
+                    CodexPet(size: expanded ? 52 : 28, animateIdle: expanded && animates)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

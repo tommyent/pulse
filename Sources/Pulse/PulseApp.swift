@@ -368,6 +368,22 @@ final class OverlayController {
         return true
     }
 
+    /// A right-click or Control-click on the rail opens a menu with how much of it shows. True when it took the click.
+    private func railMenu(_ event: NSEvent) -> Bool {
+        guard event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
+              event.window === panel, NSApp.modalWindow == nil, !state.tuckedAway, !state.dragging else { return false }
+        let point = CGPoint(x: event.locationInWindow.x, y: panel.frame.height - event.locationInWindow.y)
+        guard railFrame.contains(point) else { return false }
+        let menu = NSMenu()
+        for (title, view) in [("Single ring", RailView.single), ("Grow on hover", nil), ("Always expanded", .expanded)] {
+            let item = MenuAction.item(title) { [state] in state.persisted.railView = view }
+            item.state = state.persisted.railView == view ? .on : .off
+            menu.addItem(item)
+        }
+        open(menu, beside: CGRect(origin: point, size: .zero))
+        return true
+    }
+
     /// A card, or the agents pop-up, is beside the rail: its frame is inside for clicks and hover.
     private var cardShown: Bool { state.cardVisible || state.petVisible || !AgentsMonitor.shared.popup.isEmpty }
 
@@ -483,9 +499,7 @@ final class OverlayController {
         DispatchQueue.main.asyncAfter(deadline: morphUntil, execute: end)
     }
 
-    /// The cup's menu: pause breaks for a while or indefinitely, or resume them. It opens beside the cup, into the
-    /// screen. The rail stays open while it's up (the pointer leaves the panel to reach it), and Pulse isn't activated,
-    /// so the app being typed in keeps the keyboard.
+    /// The cup's menu: pause breaks for a while or indefinitely, or resume them.
     private func showBreakMenu(at cup: CGRect, openSettings: @escaping () -> Void) {
         let breaks = BreakController.shared, menu = NSMenu()
         menu.autoenablesItems = false
@@ -502,12 +516,18 @@ final class OverlayController {
         }
         menu.addItem(.separator())
         menu.addItem(MenuAction.item("Break settings…", openSettings))
-        // The menu's top-left on screen: clear of the rail, lined up with the cup along it. Both frames are in the
+        open(menu, beside: cup)
+    }
+
+    /// Opens a menu beside `item`, a spot on the rail, into the screen. The rail stays open while it's up (the pointer
+    /// leaves the panel to reach it), and Pulse isn't activated, so the app being typed in keeps the keyboard.
+    private func open(_ menu: NSMenu, beside item: CGRect) {
+        // The menu's top-left on screen: clear of the rail, lined up with the item along it. Both frames are in the
         // panel's flipped coordinates.
         func onScreen(_ r: CGRect) -> CGRect {
             CGRect(x: panel.frame.minX + r.minX, y: panel.frame.maxY - r.maxY, width: r.width, height: r.height)
         }
-        let c = onScreen(cup), rail = onScreen(railFrame), size = menu.size
+        let c = onScreen(item), rail = onScreen(railFrame), size = menu.size
         let corner = switch state.dock {
         case .right: CGPoint(x: rail.minX - size.width - 6, y: c.maxY)
         case .left: CGPoint(x: rail.maxX + 6, y: c.maxY)
@@ -704,7 +724,7 @@ final class OverlayController {
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
             let taken = MainActor.assumeIsolated {
                 self?.mouseDown(event)
-                return self?.iconMenu(event) ?? false
+                return self.map { $0.iconMenu(event) || $0.railMenu(event) } ?? false
             }
             return taken ? nil : event // Let the clicked control or window receive its event.
         }
@@ -714,6 +734,10 @@ final class OverlayController {
 
         // no receive(on:): the box has to be in place as the hover changes, before SwiftUI lays the change out
         state.$hoveringOverlay.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in self?.beginMorph() }
+            .store(in: &cancellables)
+        // the same as another view is picked in the rail's menu
+        state.$persisted.map(\.railView).removeDuplicates().dropFirst()
             .sink { [weak self] _ in self?.beginMorph() }
             .store(in: &cancellables)
         // the same as a break's countdown comes or goes: a leaving view stays where the panel last laid it out, so a

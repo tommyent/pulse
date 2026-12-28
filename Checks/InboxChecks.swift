@@ -126,6 +126,28 @@ enum InboxChecks {
         assert(arrivals.update(["c"]))                   // one leaves as another joins: the count stays, still new
         assert(!arrivals.update([]))
         assert(arrivals.update(["c"]))                   // answered, then asked again
+        // the single ring: of the rings that need you, the one something new joined last; with none, the last that did
+        let rings = ["agents", "inbox", "claude"], start = Date(timeIntervalSince1970: 0)
+        var focus = RingFocus()
+        func ring(_ needs: [String: Set<String>], on: [String] = rings, hold: Bool = false, at seconds: Double) -> String? {
+            focus.update(RingAttention(rings: on, needs: needs), hold: hold, now: start.addingTimeInterval(seconds))
+            return focus.ring
+        }
+        assert(ring(["agents": [], "inbox": []], at: 0) == "agents")               // nothing has needed you yet: the rail's first
+        assert(ring(["agents": [], "inbox": ["t1"]], at: 1) == "inbox")
+        assert(ring(["agents": ["a"], "inbox": ["t1"]], at: 2) == "agents")        // newer than the thread still waiting
+        assert(ring(["agents": ["a"], "inbox": ["t1", "t2"]], at: 3) == "inbox")   // another thread joins
+        assert(ring(["agents": ["a"], "inbox": ["t2"]], at: 4) == "inbox")         // one answered: nothing new anywhere
+        assert(ring(["agents": ["a"], "inbox": []], at: 5) == "agents")            // all answered: the agent still waits
+        assert(ring(["agents": [], "inbox": []], at: 6) == "agents")               // nobody waits: it stays on the last one
+        assert(ring(["agents": [], "inbox": ["t3"]], hold: true, at: 7) == "agents")   // never swapped under the pointer
+        assert(ring(["agents": [], "inbox": ["t3"]], at: 8) == "inbox")            // the pointer left
+        assert(ring(["agents": []], at: 9) == "inbox")                             // the Inbox can't be read: as it was
+        assert(ring(["claude": ["week"]], at: 10) == "claude")
+        assert(ring(["claude": ["week"]], on: ["agents", "inbox"], at: 11) == "inbox")   // Claude's ring switched off
+        assert(ring(["inbox": []], on: [], at: 12) == nil)
+        focus = RingFocus()
+        assert(ring(["agents": ["a"], "inbox": ["t1"], "claude": ["week"]], at: 0) == "agents")   // all at once: the rail's order
         assert(Arrivals.swell(at: 0) == 0 && Arrivals.swell(at: -1) == 0 && Arrivals.swell(at: Arrivals.length + 1) == 0)
         assert(abs(Arrivals.swell(at: Arrivals.period / 2) - 1) < 1e-9)
         assert(Arrivals.swell(at: Arrivals.length - 0.001) < 0.001)   // no jump as it stops
