@@ -179,9 +179,9 @@ private struct CapDisc: View {
 }
 
 /// A rail item: its ring with the percentage (or the pet's voice button) under it, or to its right on a horizontal rail.
-/// 9 pt beside, because a ring's stroke reaches 3 pt past its frame.
-func ringItemLayout(beside: Bool) -> AnyLayout {
-    beside ? AnyLayout(HStackLayout(spacing: 9)) : AnyLayout(VStackLayout(spacing: 6))
+/// 9 pt beside, because a ring's stroke reaches 3 pt past its frame. Closer at a smaller ring `size`.
+func ringItemLayout(beside: Bool, size: CGFloat = 52) -> AnyLayout {
+    beside ? AnyLayout(HStackLayout(spacing: 9 * size / 52)) : AnyLayout(VStackLayout(spacing: 6 * size / 52))
 }
 
 /// A ring's percentage. Beside its ring it keeps room for two digits, so the rings after it don't shift as a value
@@ -190,17 +190,19 @@ struct PercentText: View {
     @Environment(\.pulseSkin) private var skin
     let text: String
     let beside: Bool
+    var ring: CGFloat = 52   // its ring's size: 15 pt at the grown rail's, 10 pt at the small one's 28, where "100%" still fits
 
     var body: some View {
+        let size = 10 + 5 * (ring - 28) / 24
         ZStack(alignment: .leading) {
             if beside { Text("00%").hiddenKeepingRoom() }
             Text(text)
         }
-        .font(.system(size: 15, weight: .semibold).monospacedDigit())
+        .font(.system(size: size, weight: .semibold).monospacedDigit())
         // Never squeezed: the panel takes the rail's laid-out size, so a number that could shrink would shrink to nothing
         // rather than widen the panel.
         .fixedSize()
-        .embossed(skin, size: 15)
+        .embossed(skin, size: size)
     }
 }
 
@@ -285,7 +287,7 @@ struct RingView: View, Animatable {
     var stale = false   // the numbers are from an earlier refresh: dimmed, so they never pass for live ones
 
     var body: some View {
-        let layout = ringItemLayout(beside: beside)
+        let layout = ringItemLayout(beside: beside, size: size)
         layout {
             ZStack {
                 if let groove = skin.groove {
@@ -319,7 +321,7 @@ struct RingView: View, Animatable {
                 if nearLimit { RingBadge(symbol: "exclamationmark", size: size) }
             }
             if showPercent {
-                PercentText(text: percent.map { "\(remaining ? 100 - Int($0) : Int($0))%" } ?? "—", beside: beside)   // 98.4 used is 98%, so 2% left
+                PercentText(text: percent.map { "\(remaining ? 100 - Int($0) : Int($0))%" } ?? "—", beside: beside, ring: size)   // 98.4 used is 98%, so 2% left
                     .foregroundStyle(skin.primary)
                     .opacity(stale ? skin.stale : 1)
                     .transition(.railExtra)
@@ -354,7 +356,7 @@ struct BatteryRing: View, Animatable {
     var beside = false   // the percentage to the ring's right, not under it
 
     var body: some View {
-        let layout = ringItemLayout(beside: beside)
+        let layout = ringItemLayout(beside: beside, size: size)
         layout {
             let colour = level == .ok ? skin.battery : level.color
             let symbol = Image(systemName: reading.onAC ? "bolt.fill" : "battery.\(min(100, (reading.percent + 12) / 25 * 25))percent")
@@ -375,7 +377,7 @@ struct BatteryRing: View, Animatable {
             }
             .frame(width: size, height: size)
             if showPercent {
-                PercentText(text: "\(reading.percent)%", beside: beside)
+                PercentText(text: "\(reading.percent)%", beside: beside, ring: size)
                     .foregroundStyle(level == .critical ? skin.alert : skin.primary)
                     .transition(.railExtra)
             }
@@ -995,37 +997,44 @@ struct OverlayView: View {
         (state.displayedSnapshot(for: id)?.shownWindows() ?? []).ringPools { !state.showsPool(id, $0).wrappedValue }
     }
 
-    @State private var focus = RingFocus()
     @State private var voiceOn = false
 
-    /// The rail's rings (the pet isn't one) and what needs you on each: an agent waiting or failed, an Inbox thread
-    /// waiting, a limit near its end, a low battery.
-    private var attention: RingAttention {
-        var now = RingAttention()
-        func add(_ ring: String, _ needs: Set<String>?) {
-            now.rings.append(ring)
-            now.needs[ring] = needs
-        }
-        if showsAgents { add("agents", Set(agents.board.needing.map { "\($0.id) \($0.wait)" })) }
-        if showsInbox { add("inbox", inbox.board.map { Set($0.threads.map(\.id)) }) }
+    /// The rail's items and whether each needs you: an agent waiting or failed, an Inbox thread waiting, a limit near its
+    /// end, a low battery, the pet during a call (a live microphone is never hidden), the cup as a break counts down.
+    private var railItems: [RailItem] {
+        var items: [RailItem] = []
+        if showsAgents { items.append(RailItem(id: "agents", needsYou: agents.board.needsYou > 0)) }
+        if showsInbox { items.append(RailItem(id: "inbox", needsYou: inbox.board.map { $0.number > 0 })) }
         for id in state.enabledAccounts {
-            for pool in ringPools(id) { add(ringKey(id, pool: pool.index), Set(pool.windows.filter(\.isNearLimit).map(\.id))) }
+            for pool in ringPools(id) {
+                items.append(RailItem(id: ringKey(id, pool: pool.index), needsYou: pool.windows.contains(where: \.isNearLimit)))
+            }
         }
         if state.persisted.battery.showInRail, let reading = battery.reading {
-            let level = state.persisted.battery.level(reading.percent)
-            add("battery", reading.onAC || level == .ok ? [] : ["\(level)"])
+            items.append(RailItem(id: "battery", needsYou: !reading.onAC && state.persisted.battery.level(reading.percent) != .ok))
         }
-        return now
+        if state.showsPet { items.append(RailItem(id: "pet", needsYou: voiceOn)) }
+        if breaks.settings.enabled { items.append(RailItem(id: "breaks", needsYou: breaks.phase.isCountdown)) }
+        return items
     }
 
-    /// The one item a single-ring rail shows; nil when it shows them all. The pet while its card is open or a call is
-    /// on, then the ring an open card or the agents pop-up belongs to, then the one that needs you (`RingFocus`).
-    private var only: String? {
-        guard state.persisted.railView == .single else { return nil }
-        if state.petVisible || voiceOn { return "pet" }
-        let card = state.cardVisible ? sideCard ?? ringKey(state.selected, pool: state.selectedPool) : popupShown ? "agents" : nil
-        if let card, attention.rings.contains(card) { return card }
-        return focus.ring ?? "pet"
+    /// What the rail shows; nil when that's everything. An open card's own item is always there for it to point at.
+    private var shownItems: Set<String>? {
+        guard state.persisted.railView == .needsYou else { return nil }
+        var shown = state.railItems.isEmpty ? RailItem.shown(railItems, before: []) : state.railItems
+        if state.petVisible { shown.insert("pet") }
+        if state.cardVisible { shown.insert(sideCard ?? ringKey(state.selected, pool: state.selectedPool)) }
+        return shown
+    }
+
+    /// Rings join and leave once the pointer and any card are off the rail: one doing so meanwhile would move the ring
+    /// about to be clicked. After this update, so the panel can make room before SwiftUI lays the change out.
+    private func updateRailItems() {
+        DispatchQueue.main.async {
+            guard !inUse else { return }
+            let now = RailItem.shown(railItems, before: state.railItems)
+            if now != state.railItems { state.railItems = now }
+        }
     }
 
     /// The tail's position along the card's edge: at the rail item that opened the card.
@@ -1055,8 +1064,9 @@ struct OverlayView: View {
         DockPlacement(morph: morph) { content }
             .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: state.hoveringOverlay)
             .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: state.persisted.railView)
-            .onChange(of: attention, initial: true) { _, now in focus.update(now, hold: inUse) }
-            .onChange(of: inUse) { _, held in focus.update(attention, hold: held) }   // let go: whatever came meanwhile shows
+            .animation(morph.dock == nil ? nil : .smooth(duration: hoverSeconds()), value: state.railItems)
+            .onChange(of: railItems, initial: true) { updateRailItems() }
+            .onChange(of: inUse) { updateRailItems() }   // let go: what came or went meanwhile shows
             .onReceive(CodexPetSession.shared.$voiceState.map { $0 != .off }.removeDuplicates()) { voiceOn = $0 }
     }
 
@@ -1222,12 +1232,13 @@ struct OverlayView: View {
         let vertical = state.dock.isVertical
         let compactRing: CGFloat = 28
         let compactInset: CGFloat = 8
-        let beside = expanded && !vertical   // a horizontal rail puts each percentage to its ring's right, so it grows only in length
+        let numbers = expanded || (state.persisted.railView == .needsYou && !state.tuckedAway)   // a short rail has room for them at rest
+        let beside = numbers && !vertical   // a horizontal rail puts each percentage to its ring's right, so it grows only in length
         let layout = vertical
             ? AnyLayout(VStackLayout(spacing: expanded ? 12 : 10))
             : AnyLayout(HStackLayout(spacing: expanded ? 16 : 10))
-        let only = only
-        func shows(_ item: String) -> Bool { only == nil || only == item }
+        let shownItems = shownItems
+        func shows(_ item: String) -> Bool { shownItems?.contains(item) ?? true }
         // always expanded, the wallpaper is read at the rail's own size: it never rests at the small one
         let resting = state.persisted.railView == .expanded ? nil : compactRailSize.flatMap { ($0.height >= $0.width) == vertical ? $0 : nil }
         return layout {
@@ -1238,7 +1249,7 @@ struct OverlayView: View {
             if showsAgents, shows("agents") {
                 let board = agents.board
                 Button { state.toggleSide("agents") } label: {
-                    AgentsRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside, held: agents.hold != nil,
+                    AgentsRing(board: board, size: expanded ? 52 : compactRing, showCount: numbers, beside: beside, held: agents.hold != nil,
                                arrived: state.arrival("agents"))
                         .contentShape(Rectangle())
                 }
@@ -1262,7 +1273,7 @@ struct OverlayView: View {
             if showsInbox, shows("inbox") {
                 let board = inbox.board
                 Button { state.toggleSide("inbox") } label: {
-                    InboxRing(board: board, size: expanded ? 52 : compactRing, showCount: expanded, beside: beside,
+                    InboxRing(board: board, size: expanded ? 52 : compactRing, showCount: numbers, beside: beside,
                               arrived: state.arrival("inbox"))
                         .contentShape(Rectangle())
                 }
@@ -1299,7 +1310,7 @@ struct OverlayView: View {
                                  hasDisc: windows.disc != nil,
                                  tertiary: windows.disc?.percentUsed,
                                  size: expanded ? 52 : compactRing,
-                                 showPercent: expanded,
+                                 showPercent: numbers,
                                  beside: beside,
                                  nearLimit: windows.contains(where: \.isNearLimit),
                                  stale: stale)
@@ -1338,7 +1349,7 @@ struct OverlayView: View {
             if state.persisted.battery.showInRail, shows("battery"), let reading = battery.reading {
                 Button { state.toggleSide("battery") } label: {
                     BatteryRing(reading: reading, level: state.persisted.battery.level(reading.percent),
-                                size: expanded ? 52 : compactRing, showPercent: expanded, beside: beside)
+                                size: expanded ? 52 : compactRing, showPercent: numbers, beside: beside)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1347,8 +1358,9 @@ struct OverlayView: View {
                 .accessibilityValue(reading.summary)
                 .help(reading.summary)
             }
-            // after the rings, only while grown: pausing breaks is a choice, never something that pops up on hover
-            if expanded, only == nil, breaks.settings.enabled {
+            // after the rings, only while grown: pausing breaks is a choice, never something that pops up on hover. On a rail
+            // of only what needs you, while a break counts down
+            if shownItems == nil ? expanded : shows("breaks") && !state.tuckedAway, breaks.settings.enabled {
                 let paused = breaks.pausedUntil.flatMap { $0 > .now ? "Paused until \(pauseEnd($0))" : nil }
                 Button {
                     onBreakMenu?(cupFrame) {
@@ -1357,6 +1369,8 @@ struct OverlayView: View {
                     }
                 } label: {
                     BreakCup(pausedUntil: breaks.pausedUntil)
+                        .scaleEffect(expanded ? 1 : 0.7)
+                        .frame(width: expanded ? 44 : compactRing, height: expanded ? 44 : compactRing)
                 }
                 .buttonStyle(.plain)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cupFrame = $0 }

@@ -1063,8 +1063,15 @@ enum AntigravityAdapter {
 }
 
 /// Made-up typical usage data for Pulse Preview: all four providers healthy, realistic percentages well below 98%.
+/// `defaults write io.github.tommyent.pulse.preview simulatedLimit claude` puts that account's first limit at 99%.
 enum PreviewFixtures {
     static func snapshot(for id: AccountID, now: Date = .now) -> AccountSnapshot {
+        var snapshot = typical(id, now: now)
+        if UserDefaults.standard.string(forKey: "simulatedLimit") == id.rawValue { snapshot.windows[0].percentUsed = 99 }
+        return snapshot
+    }
+
+    private static func typical(_ id: AccountID, now: Date) -> AccountSnapshot {
         switch id {
         case .claude:
             return AccountSnapshot(

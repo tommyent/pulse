@@ -375,7 +375,7 @@ final class OverlayController {
         let point = CGPoint(x: event.locationInWindow.x, y: panel.frame.height - event.locationInWindow.y)
         guard railFrame.contains(point) else { return false }
         let menu = NSMenu()
-        for (title, view) in [("Single ring", RailView.single), ("Grow on hover", nil), ("Always expanded", .expanded)] {
+        for (title, view) in [("Only what needs me", RailView.needsYou),("Grow on hover", nil), ("Always expanded", .expanded)] {
             let item = MenuAction.item(title) { [state] in state.persisted.railView = view }
             item.state = state.persisted.railView == view ? .on : .off
             menu.addItem(item)
@@ -736,9 +736,12 @@ final class OverlayController {
         state.$hoveringOverlay.removeDuplicates().dropFirst()
             .sink { [weak self] _ in self?.beginMorph() }
             .store(in: &cancellables)
-        // the same as another view is picked in the rail's menu
+        // the same as another view is picked in the rail's menu, and as a ring joins or leaves a rail of only what needs you
         state.$persisted.map(\.railView).removeDuplicates().dropFirst()
             .sink { [weak self] _ in self?.beginMorph() }
+            .store(in: &cancellables)
+        state.$railItems.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in if self?.state.persisted.railView == .needsYou { self?.beginMorph() } }
             .store(in: &cancellables)
         // the same as a break's countdown comes or goes: a leaving view stays where the panel last laid it out, so a
         // panel that shrank or moved at once would carry the pill off with it

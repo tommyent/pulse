@@ -83,7 +83,8 @@ final class InboxMonitor: ObservableObject {
             feed = Task { await listen() }
         case .preview:
             // as if a thread arrived now and every 30 s, so the pulse can be seen: on the sample's teal 3, then on its two
-            // plain waiting threads alone, an orange 2, so both colours can be seen
+            // plain waiting threads alone, an orange 2, so both colours can be seen; then all answered, an empty ring,
+            // which leaves a rail of only what needs you
             previewArrival()
             let t = Timer(timeInterval: 30, repeats: true) { _ in MainActor.assumeIsolated { InboxMonitor.shared.previewArrival() } }
             RunLoop.main.add(t, forMode: .common)
@@ -93,12 +94,13 @@ final class InboxMonitor: ObservableObject {
         }
     }
 
-    private var previewHolding = false
+    private var previewTurn = 0
 
     private func previewArrival() {
-        previewHolding.toggle()
-        board = InboxBoard.sample(now: .now, holding: previewHolding)
-        state?.arrived("inbox")
+        let fresh = previewTurn % 3 == 2 ? InboxBoard() : .sample(now: .now, holding: previewTurn % 3 == 0)
+        previewTurn += 1
+        board = fresh
+        if fresh.number > 0 { state?.arrived("inbox") } else { state?.clearArrival("inbox") }
     }
 
     private func read() {
@@ -300,7 +302,7 @@ struct InboxRing: View, Animatable {
     var body: some View {
         let tone = board?.tone?.colour
         let waits = tone != nil
-        let layout = ringItemLayout(beside: beside)
+        let layout = ringItemLayout(beside: beside, size: size)
         layout {
             let mark = Group {
                 if let inboxMark {
@@ -324,7 +326,7 @@ struct InboxRing: View, Animatable {
             // answered while it pulses, with nothing left waiting: the pulse ends there, never a glow round an empty ring
             .modifier(ArrivalPulse(since: waits ? arrived : nil, colour: tone, size: size))
             if showCount {
-                PercentText(text: board.map { "\($0.number)" } ?? "–", beside: beside)
+                PercentText(text: board.map { "\($0.number)" } ?? "–", beside: beside, ring: size)
                     .foregroundStyle(skin.primary)
                     .transition(.railExtra)
             }
@@ -436,7 +438,7 @@ struct InboxSettingsSection: View {
                     }
             } label: {
                 Text("Show the Plannotator Inbox on the rail")
-                Text(preview ? "Preview shows sample threads, not your Inbox, and pulses the ring every 30 seconds as if one arrived."
+                Text(preview ? "Preview shows sample threads, not your Inbox. Every 30 seconds they change, as if one arrived or all were answered."
                      : "Counts the threads waiting on you, on this Mac and the Macs its Inbox links to: red when one is stopped on you, teal when one holds up work, orange for the rest. Click the ring to see them, and a thread on this Mac to open it in the Inbox. Pulse follows the Inbox’s changes as they happen and keeps only what the card shows of the waiting threads, and the ids that open them, in memory.")
             }
         }

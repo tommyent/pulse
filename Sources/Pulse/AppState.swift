@@ -60,7 +60,7 @@ final class AppState: ObservableObject {
         var dock: DockEdge?
         var tucked: Bool?   // nil = out: the rail tucked into its edge, a sliver left on screen
         var tuckPeek: Bool?   // nil = off: resting the pointer on the sliver slides the rail out until it leaves
-        var railView: RailView?   // nil = small until the pointer is over it
+        var railView: RailView?   // nil = every ring, small until the pointer is over it
         var voiceHotKey: HotKeyCombo?   // nil = the default shortcut
         var agentsHotKey: HotKeyCombo?   // nil = the default shortcut; `HotKeyCombo.none` = cleared
         var showPet: Bool?   // nil = shown; independent of the Codex usage switch
@@ -227,6 +227,8 @@ final class AppState: ObservableObject {
     /// "agents" or "inbox" → when something new there started needing you: that ring pulses for a while
     /// (`ArrivalPulse`). Opening its card stops it, and nothing pulses on a ring whose card is open.
     @Published private(set) var arrivals: [String: Date] = [:]
+    /// What a rail of only what needs you shows (`RailItem.shown`), kept while the pointer or a card is on it.
+    @Published var railItems: Set<String> = []
     @Published var hoveringOverlay = false
     @Published var petVisible = false   // the Codex pet's chat/voice card (mutually exclusive with a usage card)
     @Published var snapshots: [AccountID: AccountSnapshot]

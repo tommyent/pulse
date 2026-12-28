@@ -24,35 +24,17 @@ struct Arrivals {
     }
 }
 
-/// How much of the rail shows (right-click it to choose). Unset, it's small until the pointer is over it.
-enum RailView: String, Codable { case single, expanded }
+/// How much of the rail shows (right-click it to choose). Unset: every ring, small until the pointer is over it.
+enum RailView: String, Codable { case needsYou, expanded }
 
-/// The rings on the rail, in its order, and what needs you on each, by key. A ring with no entry in `needs` can't be
-/// read just now.
-struct RingAttention: Equatable {
-    var rings: [String] = []
-    var needs: [String: Set<String>] = [:]
-}
+/// An item on the rail, and whether it needs you; nil while that can't be read.
+struct RailItem: Equatable {
+    let id: String
+    let needsYou: Bool?
 
-/// The ring a single-ring rail shows: of those that need you now, the one something new joined last. With none, it
-/// stays on the last one that did; before any has, it's the rail's first.
-struct RingFocus {
-    private var arrivals: [String: Arrivals] = [:]
-    private var since: [String: Date] = [:]   // the rings that need you now → when something last joined
-    private(set) var ring: String?
-
-    /// `hold`: the pointer or a card is on the ring, so it isn't swapped for another now.
-    mutating func update(_ attention: RingAttention, hold: Bool, now: Date = .now) {
-        for (id, what) in attention.needs {
-            if arrivals[id, default: Arrivals()].update(what) { since[id] = now }
-            if what.isEmpty { since[id] = nil }
-        }
-        guard !hold else { return }
-        let needing = attention.rings.compactMap { id in since[id].map { (id: id, since: $0) } }
-        if let latest = needing.max(by: { $0.since < $1.since }) {   // the first of equals, in the rail's order
-            ring = latest.id
-        } else if !attention.rings.contains(where: { $0 == ring }) {
-            ring = attention.rings.first
-        }
+    /// What a rail of only what needs you shows: its first item always (the agents ring, when it's on), and each other
+    /// one while it needs you. One that can't be read just now stays as it was.
+    static func shown(_ rail: [RailItem], before: Set<String>) -> Set<String> {
+        Set(rail.enumerated().filter { $0.offset == 0 || $0.element.needsYou ?? before.contains($0.element.id) }.map(\.element.id))
     }
 }

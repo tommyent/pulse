@@ -44,7 +44,7 @@ struct AgentsRing: View, Animatable {
     }
 
     var body: some View {
-        let layout = ringItemLayout(beside: beside)
+        let layout = ringItemLayout(beside: beside, size: size)
         let tone: Color? = switch board.tone { case .quiet: nil; case .waiting: .orange; case .failed: .red }
         layout {
             ZStack {
@@ -65,7 +65,7 @@ struct AgentsRing: View, Animatable {
             // answered or cleared while it pulses, with nobody needing you: the pulse ends there, never a glow round an empty ring
             .modifier(ArrivalPulse(since: Self.pulseSince(board, arrived: arrived), colour: tone, size: size))
             if showCount {
-                PercentText(text: "\(board.number)", beside: beside)
+                PercentText(text: "\(board.number)", beside: beside, ring: size)
                     .foregroundStyle(skin.primary)
                     .transition(.railExtra)
             }
