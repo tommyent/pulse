@@ -385,11 +385,12 @@ pub struct CardDismiss {
 
 #[cfg(any(windows, test))]
 impl CardDismiss {
-    fn update(&mut self, outside: bool, escape: bool, mouse: bool, now: f64) -> bool {
+    /// Escape and a click elsewhere close it, in any app. So does the pointer leaving for a moment, unless it `stays`.
+    fn update(&mut self, stays: bool, outside: bool, escape: bool, mouse: bool, now: f64) -> bool {
         let pressed = (escape && !self.escape_down) || (outside && mouse && !self.mouse_down);
         self.escape_down = escape;
         self.mouse_down = mouse;
-        if outside {
+        if outside && !stays {
             pressed || now - *self.outside_since.get_or_insert(now) >= 0.25
         } else {
             self.outside_since = None;
@@ -459,13 +460,17 @@ pub struct Beside<'a> {
     /// Holds the keyboard.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub types: bool,
+    /// Stays open when the pointer leaves, as a menu does.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub stays: bool,
     pub marks: &'a ring::Marks,
     pub dock: crate::dock::Dock,
 }
 
 impl<'a> Beside<'a> {
     pub fn card(marks: &'a ring::Marks, dock: crate::dock::Dock) -> Self {
-        Self { id: card_id(), title: CARD_TITLE, width: 320.0, margin: 16, pill: None, types: false, marks, dock }
+        let (id, title) = (card_id(), CARD_TITLE);
+        Self { id, title, width: 320.0, margin: 16, pill: None, types: false, stays: false, marks, dock }
     }
 
     /// The tail's room, and around a pill the room its spring overshoots into.
@@ -637,10 +642,7 @@ pub fn beside_contents(
         let outside = placement.pointer_outside(cursor, frame, card_scale, rail_scale);
         let (escape, mouse) = crate::platform::card_buttons_down();
         let now = ui.ctx().input(|i| i.time);
-        if window.types {
-            dismiss.outside_since = None; // only a click elsewhere closes it, not the pointer leaving
-        }
-        close |= dismiss.update(outside, escape, mouse, now);
+        close |= dismiss.update(window.types || window.stays, outside, escape, mouse, now);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
     let size = ui.max_rect().size();
@@ -1418,13 +1420,21 @@ mod tests {
     #[test]
     fn card_dismissal_allows_crossing_the_gap_and_detects_escape_or_an_outside_press() {
         let mut dismiss = CardDismiss::default();
-        assert!(!dismiss.update(false, false, true, 0.0));
-        assert!(!dismiss.update(true, false, true, 0.1));
-        assert!(!dismiss.update(false, false, false, 0.2));
-        assert!(dismiss.update(true, false, true, 0.3));
-        assert!(dismiss.update(false, true, false, 0.4));
-        assert!(!dismiss.update(true, false, false, 0.5));
-        assert!(dismiss.update(true, false, false, 0.8));
+        assert!(!dismiss.update(false, false, false, true, 0.0));
+        assert!(!dismiss.update(false, true, false, true, 0.1));
+        assert!(!dismiss.update(false, false, false, false, 0.2));
+        assert!(dismiss.update(false, true, false, true, 0.3));
+        assert!(dismiss.update(false, false, true, false, 0.4));
+        assert!(!dismiss.update(false, true, false, false, 0.5));
+        assert!(dismiss.update(false, true, false, false, 0.8));
+
+        let mut menu = CardDismiss::default();
+        assert!(!menu.update(true, true, false, false, 0.0));
+        assert!(!menu.update(true, true, false, false, 60.0), "the pointer leaving doesn't close a menu");
+        assert!(!menu.update(true, false, false, true, 61.0), "nor a click on one of its lines");
+        assert!(!menu.update(true, false, false, false, 61.1));
+        assert!(menu.update(true, true, false, true, 62.0), "a click elsewhere does");
+        assert!(menu.update(true, false, true, false, 63.0), "and Escape");
     }
 
     #[test]

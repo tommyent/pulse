@@ -116,6 +116,12 @@ pub trait Feature: Send {
         0.0
     }
 
+    /// Its lines in the menu a right-click on the rail opens, under the rail's views, each a `settings::menu_item`.
+    /// Returns whether one was chosen, which closes the menu.
+    fn rail_menu(&mut self, _ui: &mut Ui, _host: &mut Host) -> bool {
+        false
+    }
+
     /// The Settings panes this feature draws, in place of any the shell has under the same name.
     fn panes(&self) -> &'static [Pane] {
         &[]
@@ -284,7 +290,6 @@ pub struct Tick {
 pub enum Click {
     Primary,
     Ctrl,
-    Right,
     Caption,
 }
 

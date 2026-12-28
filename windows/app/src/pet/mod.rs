@@ -279,7 +279,6 @@ impl Feature for CodexPet {
                 self.pet.session.toggle_voice();
                 self.act();
             }
-            Click::Right => {}
         }
     }
 

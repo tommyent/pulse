@@ -2,6 +2,7 @@ use crate::dock::{self, Dock, RailView, monitor_at};
 use crate::palette::Palette;
 use crate::plug::{Caption, CardAsk, Click, Feature, Ink, Plugs, Popup, Slot, SlotId, Spot, Tick};
 use crate::ring::{Marks, Reading};
+use crate::settings::menu_item;
 use crate::usage::{Beside, CardPlacement, Neighbour, Pill};
 use eframe::egui::{
     self, Align2, FontId, Pos2, Rect, Role, Sense, Stroke, Ui, Vec2, ViewportCommand, ViewportId, pos2, vec2,
@@ -302,6 +303,38 @@ impl SelectedCard {
     }
 }
 
+/// The menu a right-click on the rail opens: how much of the rail shows, and pausing breaks for when the cup isn't on it.
+/// It's a card like the cup's menu. A menu of Windows' own needs Pulse in front, which takes the keyboard from the app
+/// being typed in, and holds the rail still while it's open.
+struct RailMenu {
+    /// Where the click was, on the screen.
+    at: Pos2,
+    #[cfg(windows)]
+    dismiss: crate::usage::CardDismiss,
+}
+
+impl RailMenu {
+    fn new(at: Pos2) -> Self {
+        Self {
+            at,
+            #[cfg(windows)]
+            dismiss: Default::default(),
+        }
+    }
+}
+
+const MENU: &str = "rail menu";
+
+fn menu_window(marks: &Marks, dock: Dock) -> Beside<'_> {
+    Beside {
+        id: ViewportId::from_hash_of(MENU),
+        title: "Pulse rail menu",
+        width: 230.0,
+        stays: true,
+        ..Beside::card(marks, dock)
+    }
+}
+
 /// A break's countdown: it grows out of the rail, and shrinks back into it once its feature has no pop-up any more.
 struct Countdown {
     feature: usize,
@@ -490,6 +523,8 @@ pub struct Rail {
     #[cfg(any(windows, test))]
     revealed: bool,
     selected: Option<SelectedCard>,
+    /// Never beside an open card.
+    menu: Option<RailMenu>,
     /// The open card holds the keyboard.
     typing: bool,
     countdown: Option<Countdown>,
@@ -527,6 +562,7 @@ impl Rail {
             #[cfg(any(windows, test))]
             revealed: false,
             selected: None,
+            menu: None,
             typing: false,
             countdown: None,
             hover_px: None,
@@ -566,7 +602,7 @@ impl Rail {
             self.settled = Default::default();
             self.revealed = false;
         }
-        self.selected = None;
+        (self.selected, self.menu) = (None, None);
         self.hover_px = None;
         self.hover_since = None;
         self.press = None;
@@ -683,11 +719,14 @@ impl Rail {
         } else {
             self.hover_since = None;
         }
-        let in_use = hover_at_rest || self.press.is_some() || self.selected.is_some();
-        let expanded = self.preview_expanded().unwrap_or(
-            (!self.dock.tucked || peeking || self.selected.is_some())
-                && (in_use || self.dock.view == RailView::Expanded),
-        );
+        if self.selected.is_some() || (pressed && hover) {
+            self.menu = None;
+        }
+        let open = self.selected.is_some() || self.menu.is_some();
+        let in_use = hover_at_rest || self.press.is_some() || open;
+        let expanded = self
+            .preview_expanded()
+            .unwrap_or((!self.dock.tucked || peeking || open) && (in_use || self.dock.view == RailView::Expanded));
         if pressed
             && hover
             && let Some(point) = global
@@ -749,13 +788,14 @@ impl Rail {
             .unwrap_or_else(|| monitor_at(screens, self.dock.monitor.unwrap_or(fallback)).unwrap_or(home));
         let area = dock::logical_rect(area_px, scale);
         let vertical = self.dock.edge.vertical();
-        let tucked = self.dock.tucked && !peeking && self.selected.is_none() && self.preview_expanded().is_none();
+        let open = self.selected.is_some() || self.menu.is_some();
+        let tucked = self.dock.tucked && !peeking && !open && self.preview_expanded().is_none();
         let ink = Ink { marks: &self.marks, palette, remaining: self.dock.remaining, in_use };
         let slots = slots(report, &plugs.features, &ink);
         let cup = slots.iter().any(|s| s.id == SlotId::Cup);
         let count = slots.len() - usize::from(cup);
         if count == 0 {
-            self.selected = None;
+            (self.selected, self.menu) = (None, None);
             self.drop_pending |= self.dock != before;
             return None;
         }
@@ -1098,8 +1138,6 @@ impl Rail {
                 } else {
                     clicked = Some((slot.id.clone(), if ctrl { Click::Ctrl } else { Click::Primary }));
                 }
-            } else if response.secondary_clicked() && !tucked && !flying {
-                clicked = Some((slot.id.clone(), Click::Right));
             }
             anchors.push((slot.id.clone(), desired.min + (anchor - bounds.min)));
         }
@@ -1110,6 +1148,15 @@ impl Rail {
             feature.click(&slot, click, host);
             answer(host.card.take(), &mut self.selected);
             ctx.request_repaint();
+        }
+        // Anywhere on the rail opens its menu there, the cup and the ends included. A tucked rail only comes back out.
+        let right = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.secondary_clicked()));
+        if let Some(at) = right.filter(|at| surface.contains(*at) && !tucked && !moving) {
+            self.selected = None;
+            self.menu = Some(RailMenu::new(desired.min + (at - bounds.min)));
+            ctx.request_repaint();
+        } else if self.selected.is_some() || moving {
+            self.menu = None;
         }
         crate::themes::letters(ui, letters, palette);
         if palette.gloss {
@@ -1140,9 +1187,10 @@ impl Rail {
         let card = self.selected.as_ref().and_then(|s| Some((s.slot.clone(), anchor_of(&s.slot)?)));
         let Plugs { features, host, .. } = &mut *plugs;
         let popup_id = |slot: &SlotId| ViewportId::from_hash_of(("pop-up", slot));
-        let card_like = match &card {
-            Some((_, anchor)) => Some((crate::usage::card_id(), *anchor)),
-            None => features.iter().find_map(|feature| match feature.popup()?.at {
+        let card_like = match (&self.menu, &card) {
+            (Some(menu), _) => Some((ViewportId::from_hash_of(MENU), menu.at)),
+            (_, Some((_, anchor))) => Some((crate::usage::card_id(), *anchor)),
+            _ => features.iter().find_map(|feature| match feature.popup()?.at {
                 Spot::Slot(slot) => Some((popup_id(&slot), anchor_of(&slot)?)),
                 Spot::Rail => None,
             }),
@@ -1183,7 +1231,7 @@ impl Rail {
                     ctx.request_repaint();
                 }
             }
-            for feature in features.iter_mut().filter(|_| card.is_none()) {
+            for feature in features.iter_mut().filter(|_| card.is_none() && self.menu.is_none()) {
                 if let Some(Popup { at: Spot::Slot(slot), width }) = feature.popup()
                     && let Some(anchor) = anchor_of(&slot)
                 {
@@ -1196,6 +1244,39 @@ impl Rail {
                     };
                     show(feature.as_mut(), window, anchor, countdown_beside());
                 }
+            }
+        }
+        if let Some(menu) = &mut self.menu {
+            let window = menu_window(&self.marks, self.dock);
+            let margin = f32::from(window.margin);
+            let mut view = self.dock.view;
+            let close = crate::usage::beside(
+                ui,
+                placement(menu.at, countdown_beside()),
+                window,
+                #[cfg(windows)]
+                Some(&mut menu.dismiss),
+                &mut |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let mut done = false;
+                    for (choice, title) in RailView::CHOICES {
+                        if menu_item(ui, title, Some(choice == self.dock.view)) {
+                            (view, done) = (choice, true);
+                        }
+                    }
+                    for feature in features.iter_mut() {
+                        done |= feature.rail_menu(ui, host);
+                    }
+                    (done, (ui.min_rect().bottom() + margin).ceil())
+                },
+            );
+            if close {
+                self.menu = None;
+                ctx.request_repaint();
+            }
+            if view != self.dock.view {
+                self.dock.view = view;
+                self.drop_pending = true;
             }
         }
         let Some((slot, anchor)) = card else {
@@ -1267,7 +1348,7 @@ impl Rail {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plug::tests::Sample;
+    use crate::plug::{Wake, tests::Sample};
     use egui::{Event, Modifiers, PointerButton, RawInput};
     use pulse_core::{Scenario, StubService, UsageService};
     use std::cell::RefCell;
@@ -1837,9 +1918,7 @@ mod tests {
     #[derive(Clone)]
     struct Window {
         frame: Rect,
-        /// What it draws, in the screen's points.
         texts: Vec<String>,
-        painted: Rect,
         buttons: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
         /// For its next frame.
         events: Vec<Event>,
@@ -1874,11 +1953,9 @@ mod tests {
                 _ => None,
             };
             let texts = shapes.iter().filter_map(text).collect();
-            let painted = shapes.iter().fold(Rect::NOTHING, |all, s| all.union(s.visual_bounding_rect()));
-            let painted = painted.translate(frame.min.to_vec2());
             let nodes = out.platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default();
             let buttons = nodes.into_iter().filter(|(_, n)| n.label().is_some()).collect();
-            kept.borrow_mut().insert(id, Window { frame, texts, painted, buttons, events: Vec::new() });
+            kept.borrow_mut().insert(id, Window { frame, texts, buttons, events: Vec::new() });
         });
         windows
     }
@@ -2141,6 +2218,164 @@ mod tests {
         assert_eq!(bench.on_rail().rail.last_frame, hovered.rail.last_frame);
         bench.point(None).rail.dock.tucked = true;
         assert_eq!(bench.settle().rail.last_frame.unwrap().width(), 7.0);
+    }
+
+    const VIEWS: [&str; 3] = ["Only what needs me", "Grow on hover", "Always expanded"];
+
+    impl Bench {
+        fn menu(&self) -> Option<Window> {
+            self.window(ViewportId::from_hash_of(MENU))
+        }
+
+        fn menu_event(&mut self, event: Event) -> &mut Self {
+            self.windows.borrow_mut().get_mut(&ViewportId::from_hash_of(MENU)).unwrap().events.push(event);
+            self.settle()
+        }
+
+        fn choose(&mut self, title: &str) -> &mut Self {
+            let buttons = self.menu().unwrap().buttons;
+            let line = buttons.iter().find(|(_, n)| n.label() == Some(title)).unwrap().0;
+            self.menu_event(crate::tests::click(line))
+        }
+
+        /// The view with a check mark.
+        fn checked(&self) -> Vec<String> {
+            let buttons = self.menu().unwrap().buttons;
+            let on = buttons.iter().filter(|(_, n)| n.toggled() == Some(egui::accesskit::Toggled::True));
+            on.map(|(_, n)| n.label().unwrap().to_owned()).collect()
+        }
+    }
+
+    #[test]
+    fn a_right_click_anywhere_on_the_rail_opens_its_menu_there_inside_the_screen() {
+        for edge in EDGES {
+            for fraction in [0.0, 0.5, 1.0] {
+                for view in [RailView::NeedsMe, RailView::Hover, RailView::Expanded] {
+                    let mut bench = Bench::at(edge, fraction, view);
+                    let agents = Sample { popup: Some(Spot::Slot(SlotId::Agents)), ..Sample::new(SlotId::Agents) };
+                    bench.plug(vec![agents, counting_down()]).settle().on_rail();
+                    let rail = bench.rail.last_frame.unwrap();
+                    let axis = usize::from(edge.vertical());
+                    // Its first ring, the gap after that, the cup and the padding past it.
+                    let length = rail.size()[axis];
+                    for along in [40.0, 90.0, length - 40.0, length - 3.0] {
+                        let mut at = rail.center();
+                        at[axis] = rail.min[axis] + along;
+                        bench.point(Some(at)).click(PointerButton::Secondary);
+                        let menu = bench.menu().unwrap_or_else(|| panic!("{edge:?} {view:?} at {along}")).frame;
+                        assert!(SCREEN.expand(0.6).contains_rect(menu), "{menu:?}");
+                        assert!(!menu.intersects(rail), "beside it");
+                        let gap = if edge.vertical() {
+                            (menu.left() - rail.right()).max(rail.left() - menu.right())
+                        } else {
+                            (menu.top() - rail.bottom()).max(rail.top() - menu.bottom())
+                        };
+                        assert!((gap - 4.0).abs() < 1.1, "{gap}");
+                        assert!(!menu.intersects(bench.countdown().unwrap().frame));
+                        assert!(bench.window(ViewportId::from_hash_of(("pop-up", &SlotId::Agents))).is_none());
+                        assert_eq!(bench.rail.last_frame, Some(rail), "the rail stays grown");
+                        assert_eq!(bench.rail.open_card(), None, "a right-click on a ring opens no card");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_menu_changes_the_rails_view_and_checks_the_one_in_use() {
+        let mut bench = Bench::at(dock::Edge::Right, 0.5, RailView::Hover);
+        bench.plug(vec![Sample::new(SlotId::Agents)]).settle();
+        let views = [RailView::NeedsMe, RailView::Expanded, RailView::Hover];
+        for (view, title, before) in [(views[0], VIEWS[0], 1), (views[1], VIEWS[2], 0), (views[2], VIEWS[1], 2)] {
+            bench.on_rail().click(PointerButton::Secondary);
+            let menu = bench.menu().unwrap();
+            assert_eq!(
+                menu.texts.iter().filter(|t| !t.is_empty()).collect::<Vec<_>>(),
+                VIEWS.iter().collect::<Vec<_>>()
+            );
+            assert_eq!(bench.checked(), [VIEWS[before]]);
+            assert!(!bench.rail.take_settled_drop());
+            assert_eq!(bench.choose(title).rail.dock.view, view);
+            assert!(bench.menu().is_none(), "a choice closes it");
+            assert!(bench.rail.take_settled_drop(), "and is saved");
+        }
+        bench.on_rail().click(PointerButton::Secondary).choose(VIEWS[1]);
+        assert!(bench.menu().is_none() && !bench.rail.take_settled_drop(), "the one in use changes nothing");
+    }
+
+    #[test]
+    fn the_menu_stays_while_the_pointer_is_elsewhere_and_closes_on_a_press_or_escape() {
+        let mut bench = Bench::at(dock::Edge::Left, 0.5, RailView::NeedsMe);
+        bench.plug(vec![Sample::new(SlotId::Agents), Sample::new(SlotId::Inbox), Sample::new(SlotId::Cup)]).settle();
+        let small = bench.rail.last_frame.unwrap();
+        let open = |bench: &mut Bench| {
+            bench.on_rail().click(PointerButton::Secondary);
+            assert!(bench.menu().is_some());
+        };
+        open(&mut bench);
+        let menu = bench.menu().unwrap().frame;
+        bench.point(Some(menu.center()));
+        assert!(bench.menu().is_some() && bench.rail.last_frame.unwrap().width() == 76.0, "on the way to it");
+        bench.menu_event(crate::tests::key(egui::Key::Escape, Modifiers::NONE).events.remove(0));
+        assert!(bench.menu().is_none());
+        assert_eq!(bench.point(None).rail.last_frame, Some(small));
+
+        open(&mut bench);
+        bench.click(PointerButton::Primary);
+        assert!(bench.menu().is_none(), "a press on the rail");
+        assert_eq!(bench.rail.open_card(), Some(&SlotId::Agents));
+        open(&mut bench);
+        assert_eq!(bench.rail.open_card(), None, "the menu takes the card's place");
+        bench.plugs.host.open_card(SlotId::Inbox);
+        assert!(bench.settle().menu().is_none(), "and a card the menu's");
+        assert_eq!(bench.rail.open_card(), Some(&SlotId::Inbox));
+
+        bench.plugs.host.close_card();
+        bench.settle();
+        open(&mut bench);
+        bench.rail.hide();
+        assert!(bench.rail.menu.is_none());
+    }
+
+    #[test]
+    fn a_tucked_rail_has_no_menu_until_it_peeks_out() {
+        let mut bench = Bench::at(dock::Edge::Right, 0.5, RailView::Expanded);
+        bench.rail.dock.tucked = true;
+        bench.plug(vec![Sample::new(SlotId::Agents)]).settle().on_rail().click(PointerButton::Secondary);
+        assert!(bench.menu().is_none() && bench.rail.dock.tucked);
+        bench.rail.dock.peek = true;
+        (0..40).for_each(|_| bench.frame(vec![]));
+        bench.on_rail().click(PointerButton::Secondary);
+        assert!(bench.menu().is_some());
+        bench.point(None);
+        assert_eq!(bench.rail.last_frame.unwrap().width(), 76.0, "it stays out for its menu");
+    }
+
+    #[test]
+    fn the_rails_menu_pauses_breaks_and_the_cups_own_opens_with_a_plain_click() {
+        let mut bench = Bench::at(dock::Edge::Right, 0.5, RailView::Expanded);
+        bench.plugs.host.prefs.set("breaks", "enabled", true);
+        let breaks = crate::breaks::Breaks::new(pulse_core::signals::Signals::new(), &Wake::new(&bench.ctx), None);
+        bench.plugs.features = vec![Box::new(Sample::new(SlotId::Agents)), Box::new(breaks)];
+        bench.plugs.features[1].tick(&mut bench.plugs.host);
+        bench.settle();
+        let rail = bench.rail.last_frame.unwrap();
+        let cup = pos2(rail.center().x, rail.bottom() - 35.0);
+        let texts = |window: Option<Window>| -> Vec<_> {
+            window.unwrap().texts.into_iter().filter(|text| !text.is_empty()).collect()
+        };
+        bench.point(Some(cup)).click(PointerButton::Secondary);
+        let pauses = ["Pause breaks", "30 minutes", "1 hour", "2 hours", "Indefinitely"];
+        assert_eq!(texts(bench.menu()), [&VIEWS[..], &pauses].concat());
+        bench.choose("Indefinitely");
+        assert!(bench.menu().is_none());
+        bench.click(PointerButton::Secondary);
+        assert_eq!(texts(bench.menu()), [&VIEWS[..], &["Breaks paused until you resume", "Resume breaks"]].concat());
+        bench.choose("Resume breaks");
+        assert!(bench.menu().is_none());
+        bench.click(PointerButton::Primary);
+        assert_eq!(bench.rail.open_card(), Some(&SlotId::Cup));
+        assert_eq!(texts(bench.window(crate::usage::card_id()))[..5], pauses);
     }
 
     fn counting_down() -> Sample {

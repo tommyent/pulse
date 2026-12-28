@@ -118,6 +118,23 @@ pub fn divider(ui: &mut Ui) {
     ui.painter().hline(rect.x_range(), rect.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
 }
 
+/// One line of a menu beside the rail, the card's width. One of a choice says whether it's the one chosen, and has a
+/// check mark at its end when it is.
+pub fn menu_item(ui: &mut Ui, title: &str, chosen: Option<bool>) -> bool {
+    let size = vec2(ui.available_width(), 28.0);
+    let line = ui.add(egui::Button::new(title).min_size(size).frame_when_inactive(false).right_text(""));
+    line.widget_info(|| match chosen {
+        Some(chosen) => egui::WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), chosen, title),
+        None => egui::WidgetInfo::labeled(Role::Button, ui.is_enabled(), title),
+    });
+    if chosen == Some(true) {
+        let end = line.rect.right_center() - vec2(16.0, 0.0);
+        let mark = [vec2(-5.0, 0.0), vec2(-1.5, 3.5), vec2(5.0, -4.0)].map(|d| end + d);
+        ui.painter().line(mark.to_vec(), egui::Stroke::new(1.8, ui.visuals().text_color()));
+    }
+    line.clicked()
+}
+
 pub fn caption(ui: &Ui, text: &str) -> RichText {
     RichText::new(text).size(12.0).color(ui.visuals().weak_text_color())
 }

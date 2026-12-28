@@ -206,6 +206,24 @@ fn the_cups_menu_pauses_and_resumes() {
 }
 
 #[test]
+fn the_rails_menu_pauses_or_resumes_and_leaves_breaks_out_while_they_are_off() {
+    const RAIL: Draw = |feature, ui, host| _ = feature.rail_menu(ui, host);
+    let mut app = App::new(&[on()]);
+    let pauses = ["Pause breaks", "30 minutes", "1 hour", "2 hours", "Indefinitely"];
+    assert_eq!(app.texts(RAIL), pauses);
+    app.click(RAIL, "Indefinitely");
+    assert_eq!(app.texts(RAIL), ["Breaks paused until you resume", "Resume breaks"]);
+    app.click(RAIL, "Resume breaks");
+    assert_eq!(app.cup().as_deref(), Some("On"));
+    let hour = || pulse_core::time::clock_label(SystemTime::now() + Duration::from_secs(3600), &SystemClock);
+    let before = hour();
+    app.click(RAIL, "1 hour");
+    let ends = [before, hour()].map(|end| format!("Breaks paused until {end}"));
+    assert!(ends.contains(&app.texts(RAIL)[0]), "one of {ends:?}");
+    assert_eq!(App::new(&[]).texts(RAIL), [""; 0]);
+}
+
+#[test]
 fn the_pane_has_the_macs_sections_and_saves_what_is_chosen() {
     let mut app = App::new(&[on(), ("color", "#3FB8AF".into())]);
     let texts = app.texts(PANE);

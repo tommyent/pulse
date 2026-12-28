@@ -12,7 +12,7 @@ use crate::{
     plug::{Click, Feature, Host, Ink, Pane, Popup, Slot, SlotId, Spot, Wake},
     ring,
     scenes::{Company, Ground, Screens},
-    settings,
+    settings::{self, menu_item},
 };
 use eframe::egui::{self, Align2, Color32, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 use pulse_core::battery::sounds::find;
@@ -149,6 +149,29 @@ impl Breaks {
         let until = self.engine.paused_until(now())?;
         Some(format!("Paused until {}", breaks::pause_end(until, &SystemClock)))
     }
+
+    /// Until when breaks are paused, over the line that resumes them. Returns whether it was chosen.
+    fn resume_line(&mut self, ui: &mut Ui, host: &mut Host, paused: &str) -> bool {
+        ui.label(settings::caption(ui, &format!("Breaks p{}", &paused[1..])));
+        let chosen = menu_item(ui, "Resume breaks", None);
+        if chosen {
+            self.act(host, |engine, now| engine.resume_breaks(now));
+        }
+        chosen
+    }
+
+    /// How long to pause for, under a heading. Returns whether one was chosen.
+    fn pause_lines(&mut self, ui: &mut Ui, host: &mut Host, heading: &str) -> bool {
+        ui.label(settings::caption(ui, heading));
+        let mut done = false;
+        for (title, seconds) in PAUSES {
+            if menu_item(ui, title, None) {
+                self.act(host, |engine, now| engine.pause_breaks(seconds, now));
+                done = true;
+            }
+        }
+        done
+    }
 }
 
 /// The settings as the file has them.
@@ -239,29 +262,16 @@ impl Feature for Breaks {
 
     fn card(&mut self, _: &SlotId, ui: &mut Ui, host: &mut Host) -> f32 {
         ui.spacing_mut().item_spacing.y = 2.0;
-        let heading = |ui: &mut Ui, text: &str| {
-            ui.label(settings::caption(ui, text));
-        };
         let mut done = false;
         if let Some(paused) = self.paused() {
-            heading(ui, &format!("Breaks p{}", &paused[1..]));
-            if menu_item(ui, "Resume breaks") {
-                self.act(host, |engine, now| engine.resume_breaks(now));
-                done = true;
-            }
+            done |= self.resume_line(ui, host, &paused);
             ui.separator();
-            heading(ui, "Pause from now");
+            done |= self.pause_lines(ui, host, "Pause from now");
         } else {
-            heading(ui, "Pause breaks");
-        }
-        for (title, seconds) in PAUSES {
-            if menu_item(ui, title) {
-                self.act(host, |engine, now| engine.pause_breaks(seconds, now));
-                done = true;
-            }
+            done |= self.pause_lines(ui, host, "Pause breaks");
         }
         ui.separator();
-        if menu_item(ui, "Break settings…") {
+        if menu_item(ui, "Break settings…", None) {
             host.open_settings(Pane::Breaks);
             done = true;
         }
@@ -269,6 +279,18 @@ impl Feature for Breaks {
             host.close_card();
         }
         ui.min_rect().bottom()
+    }
+
+    /// For when the cup isn't on the rail: pausing, or resuming while paused.
+    fn rail_menu(&mut self, ui: &mut Ui, host: &mut Host) -> bool {
+        if !self.engine.settings().enabled {
+            return false;
+        }
+        ui.separator();
+        match self.paused() {
+            Some(paused) => self.resume_line(ui, host, &paused),
+            None => self.pause_lines(ui, host, "Pause breaks"),
+        }
     }
 
     fn panes(&self) -> &'static [Pane] {
@@ -308,12 +330,6 @@ impl Feature for Breaks {
         self.engine.quit(now());
         self.want_agents(false);
     }
-}
-
-/// One line of the cup's menu, the card's width.
-fn menu_item(ui: &mut Ui, title: &str) -> bool {
-    let size = vec2(ui.available_width(), 28.0);
-    ui.add(egui::Button::new(title).min_size(size).frame_when_inactive(false).right_text("")).clicked()
 }
 
 const PILL: f32 = 52.0;
