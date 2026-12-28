@@ -381,7 +381,7 @@ struct AgentRows: View {
 }
 
 /// A row's first line: the agent's name and, in grey, its folder and Mac. One text would be cut at its end, where those
-/// two are; side by side, the Mac stays whole and the longer of the name and the folder gives way first.
+/// two are; side by side, the longest gives way first and something of each stays in sight.
 struct AgentTitle: View {
     let row: AgentBoard.Row
     var onHost = true
@@ -393,7 +393,7 @@ struct AgentTitle: View {
             Text(verbatim: row.pane).fontWeight(.medium)
             Group {
                 Text(verbatim: row.folder)
-                if onHost, !host.isEmpty { Text(verbatim: " on \(host)").layoutPriority(1) }
+                if onHost, !host.isEmpty { Text(verbatim: " on \(host)") }
             }
             .foregroundStyle(.pulseSecondary.opacity(grey))
         }

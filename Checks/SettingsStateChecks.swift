@@ -277,8 +277,8 @@ enum SettingsStateChecks {
     /// The agents card as the app hosts it, with agents on two Macs and the other Mac's waiter far below the first 400
     /// points: each Mac under its heading, in order; the shortcut opens the card scrolled to that waiter; ↓ keeps the
     /// next row in view, and Return shows it. Read through the card's accessibility tree, as VoiceOver would.
-    /// A row has about 133 points for the name, the folder and the Mac. A name too long for that is what gets cut:
-    /// the folder and the Mac still show, and beside a folder just as long, some of the name does too.
+    /// A row has about 133 points for the name, the folder and the Mac. Whichever is too long for that, the others still
+    /// show.
     @MainActor private static func checkAgentTitle() {
         func drawn(_ name: String, _ folder: String, on host: String = "") -> Data {
             var a = BreakAgent(id: "a", app: .claude, blocked: false)
@@ -297,6 +297,8 @@ enum SettingsStateChecks {
         assert(drawn(long, "garden", on: "studio") != drawn(long, "garden", on: "cellar"), "and which Mac")
         assert(drawn(long, "garden", on: "studio") != drawn(long, "orchard", on: "studio"), "with the folder still there")
         assert(drawn(long, deep) != drawn("Water the plants before the weekend", deep), "a long folder leaves the name in sight")
+        assert(drawn("Search", "garden", on: "studio-macbook") != drawn("Upload", "garden", on: "studio-macbook"), "so does a long Mac")
+        assert(drawn("Search", "garden", on: "studio-macbook") != drawn("Search", "orchard", on: "studio-macbook"), "and the folder too")
     }
 
     @MainActor private static func checkAgentsCard() {
