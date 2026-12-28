@@ -386,10 +386,8 @@ fn pill(ui: &mut Ui, countdown: &breaks::Countdown, palette: Palette, bar: Color
     } else {
         None
     };
-    for (response, tip) in [
-        (start, "Click to start the break now. It starts by itself when the ring is empty."),
-        (cross, "Skip this break"),
-    ] {
+    // The window is no bigger than the pill: a longer tip is cut off.
+    for (response, tip) in [(start, "Start the break now"), (cross, "Skip this break")] {
         response.on_hover_text(tip);
     }
     // The ring's end moves four points a second: this keeps each step under half a point.

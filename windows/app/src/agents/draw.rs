@@ -297,7 +297,7 @@ fn agent_line(ui: &mut Ui, line: &Line, icons: &Icons, palette: Palette) -> Resp
         painter.galley(pos2(start, y), detail, quiet);
         painter.galley(pos2(right - end.size().x, y), end, quiet);
     }
-    response.on_hover_text("Show in Rex")
+    response
 }
 
 fn on_host(host: &str) -> String {
@@ -338,8 +338,8 @@ pub struct Rows<'a> {
     /// The row the keyboard is on, and whether to bring it into view.
     pub selected: Option<&'a str>,
     pub follow: bool,
-    /// The card has a × on its failed rows; the alert has none.
-    pub clears: bool,
+    /// The card, not the alert: with a × on its failed rows, and a tip, which would cover the alert's next name.
+    pub card: bool,
     pub icons: &'a Icons,
     pub palette: Palette,
 }
@@ -371,7 +371,7 @@ impl Rows<'_> {
                 let same = |r: &&Row| r.agent.host == agent.host;
                 row_heading(ui, false, "", &format!("Idle · {}", rows[i..].iter().take_while(same).count()), palette);
             }
-            let clears = self.clears && row.state == RowState::Failed;
+            let clears = self.card && row.state == RowState::Failed;
             let context = self.contexts.get(&agent.id).filter(|_| row.state == RowState::Idle);
             let line = Line {
                 app: agent.app,
@@ -388,7 +388,10 @@ impl Rows<'_> {
                 selected: self.selected == Some(agent.id.as_str()),
                 padding: vec2(8.0, 5.0),
             };
-            let response = ui.push_id(&agent.id, |ui| agent_line(ui, &line, self.icons, palette)).inner;
+            let mut response = ui.push_id(&agent.id, |ui| agent_line(ui, &line, self.icons, palette)).inner;
+            if self.card {
+                response = response.on_hover_text("Show in Rex");
+            }
             if line.selected && self.follow {
                 response.scroll_to_me(None);
             }

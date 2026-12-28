@@ -338,7 +338,7 @@ impl Agents {
             contexts: &self.view.contexts,
             selected: selected.as_deref(),
             follow,
-            clears: true,
+            card: true,
             icons: &self.icons,
             palette: host.palette,
         };
@@ -487,7 +487,7 @@ impl Feature for Agents {
             contexts: &HashMap::new(),
             selected: None,
             follow: false,
-            clears: false,
+            card: false,
             icons: &self.icons,
             palette: host.palette,
         };
