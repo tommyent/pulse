@@ -1138,7 +1138,9 @@ struct OverlayView: View {
             // shortcut: a 250 ms check, only after an exit the pointer didn't make
             exitWatch = Task { @MainActor in
                 while !Task.isCancelled, pointerInside?() == true { try? await Task.sleep(for: .milliseconds(250)) }
-                if !Task.isCancelled, !state.petVisible, !state.agentsByKeyboard { state.collapseOverlay() }
+                guard !Task.isCancelled else { return }
+                awaitingRail = false
+                if !state.petVisible, !state.agentsByKeyboard { state.collapseOverlay() }
             }
         }
         // where the pointer is decides: on a tucked rail whether it rests on the sliver (`SliverRest`), and beside the
