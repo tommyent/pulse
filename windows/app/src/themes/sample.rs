@@ -130,8 +130,8 @@ impl Sample {
     fn surface(&self, ui: &Ui, rect: Rect, radius: f32, tail: Option<(Edge, Pos2)>, palette: Palette) {
         if let Some(dress) = palette.dress {
             super::surface(ui, rect, radius, tail, dress);
-        } else if let (Some((edge, anchor)), false) = (tail, palette.gloss) {
-            usage::flat_card_surface(ui, palette, edge, anchor);
+        } else if tail.is_some() && !palette.gloss {
+            usage::flat_card_surface(ui, palette, tail);
         } else {
             let body = tail.map_or(rect, |(edge, _)| rect - classic::tail_margin(edge));
             ui.painter().rect_filled(body, radius, palette.surface);

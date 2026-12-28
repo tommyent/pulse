@@ -1919,6 +1919,8 @@ mod tests {
     struct Window {
         frame: Rect,
         texts: Vec<String>,
+        /// The corners of its outline and tail, on the screen.
+        corners: Vec<Pos2>,
         buttons: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
         /// For its next frame.
         events: Vec<Event>,
@@ -1953,9 +1955,12 @@ mod tests {
                 _ => None,
             };
             let texts = shapes.iter().filter_map(text).collect();
+            let corners =
+                shapes.iter().filter_map(|s| if let egui::Shape::Path(p) = s { Some(&p.points) } else { None });
+            let corners = corners.flatten().map(|p| *p + frame.min.to_vec2()).collect();
             let nodes = out.platform_output.accesskit_update.map(|tree| tree.nodes).unwrap_or_default();
             let buttons = nodes.into_iter().filter(|(_, n)| n.label().is_some()).collect();
-            kept.borrow_mut().insert(id, Window { frame, texts, buttons, events: Vec::new() });
+            kept.borrow_mut().insert(id, Window { frame, texts, corners, buttons, events: Vec::new() });
         });
         windows
     }
@@ -2426,6 +2431,59 @@ mod tests {
             assert_eq!(at, pos2(base, 7.0), "along the flat side, not the round ends");
         }
         assert_eq!(Pill::tail_base(body, dock::Edge::Left, pos2(0.0, 90.0)), body.left_center());
+    }
+
+    /// The tip of a window's tail: what it draws in the row of pixels nearest the rail.
+    fn tail(window: &Window, edge: dock::Edge) -> Option<Pos2> {
+        let near = |p: &&Pos2| match edge {
+            dock::Edge::Left => p.x < window.frame.left() + 0.5,
+            dock::Edge::Right => p.x > window.frame.right() - 0.5,
+            dock::Edge::Top => p.y < window.frame.top() + 0.5,
+            dock::Edge::Bottom => p.y > window.frame.bottom() - 0.5,
+        };
+        window.corners.iter().find(near).copied()
+    }
+
+    #[test]
+    fn a_tail_points_at_the_rail_or_is_not_drawn() {
+        for look in [dock::Look::Windows, dock::Look::Classic, crate::themes::wearing("classic-solid")] {
+            // The countdown takes the corner over a short rail, and moves the menu out past the rail's other end.
+            let mut bench = Bench::at(dock::Edge::Bottom, 1.0, RailView::NeedsMe);
+            bench.rail.dock.look = look;
+            let agents = Sample { popup: Some(Spot::Slot(SlotId::Agents)), ..Sample::new(SlotId::Agents) };
+            bench.plug(vec![agents, counting_down()]).settle().on_rail();
+            let rail = bench.rail.last_frame.unwrap();
+            bench.point(Some(rail.right_center() - vec2(3.0, 0.0))).click(PointerButton::Secondary).settle();
+            let menu = bench.menu().unwrap();
+            assert!(menu.frame.right() < rail.left() + 30.0, "{:?} beside {rail:?}", menu.frame);
+            assert_eq!(tail(&menu, dock::Edge::Bottom), None, "{look:?}: the rail is at {rail:?}");
+            let gap = rail.top() - menu.frame.bottom();
+            assert!((gap - 4.0).abs() < 1.1, "the body keeps its place: {gap}");
+        }
+        for edge in EDGES {
+            let axis = usize::from(edge.vertical());
+            for position in [0.0, 0.5, 1.0] {
+                for counts in [false, true] {
+                    let mut bench = Bench::at(edge, position, RailView::NeedsMe);
+                    let agents = Sample { popup: Some(Spot::Slot(SlotId::Agents)), ..Sample::new(SlotId::Agents) };
+                    let cup = if counts { counting_down() } else { Sample::new(SlotId::Cup) };
+                    bench.plug(vec![agents, cup]).settle();
+                    let pop_up = bench.window(ViewportId::from_hash_of(("pop-up", &SlotId::Agents))).unwrap();
+                    let at_rest = bench.rail.last_frame.unwrap();
+                    bench.plugs.host.open_card(SlotId::Agents);
+                    bench.settle().settle();
+                    let card = bench.window(crate::usage::card_id()).unwrap();
+                    for (window, rail) in [(pop_up, at_rest), (card, bench.rail.last_frame.unwrap())] {
+                        let tip = tail(&window, edge).map(|tip| tip[axis]);
+                        let on = |at: f32| (rail.min[axis] - 0.6..=rail.max[axis] + 0.6).contains(&at);
+                        assert!(tip.is_none_or(on), "{edge:?} at {position}: {tip:?} beside {rail:?}");
+                        // A sample's one line is all round corners along the side, too low for a tail.
+                        let low = window.frame.size()[axis] < 36.0;
+                        assert!(counts || low || tip.is_some(), "{edge:?} at {position}: {:?}", window.frame);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

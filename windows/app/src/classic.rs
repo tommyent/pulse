@@ -52,6 +52,11 @@ fn triangle(body: Rect, edge: Edge, anchor: Pos2) -> [Pos2; 3] {
     [base - tangent * half, base + normal * f32::from(TAIL), base + tangent * half]
 }
 
+/// Where the tail of this body ends: at the anchor, or as near to it as the body's straight part reaches.
+pub fn tail_tip(body: Rect, edge: Edge, anchor: Pos2) -> Pos2 {
+    triangle(body, edge, anchor)[1]
+}
+
 pub fn bubble_outline(body: Rect, radius: f32, tail: Option<(Edge, Pos2)>) -> (Vec<Pos2>, Option<[Pos2; 3]>) {
     let mut outline = Vec::new();
     path::rounded_rectangle(&mut outline, RoundedRect::new(body, radius));

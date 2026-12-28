@@ -399,9 +399,9 @@ impl CardDismiss {
     }
 }
 
-pub fn flat_card_surface(ui: &egui::Ui, palette: Palette, edge: Edge, anchor: Pos2) {
-    let body = ui.max_rect() - crate::classic::tail_margin(edge);
-    let (outline, tail) = crate::classic::bubble_outline(body, 18.0, Some((edge, anchor)));
+pub fn flat_card_surface(ui: &egui::Ui, palette: Palette, tail: Option<(Edge, Pos2)>) {
+    let body = tail.map_or(ui.max_rect(), |(edge, _)| ui.max_rect() - crate::classic::tail_margin(edge));
+    let (outline, tail) = crate::classic::bubble_outline(body, 18.0, tail);
     if let Some([a, tip, b]) = tail {
         // Extend the fill along each slope into the body so the join has no transparent seam.
         let depth = f32::from(crate::classic::TAIL);
@@ -658,10 +658,22 @@ pub fn beside_contents(
         grown = egui::emath::TSTransform::new(tip.to_vec2() * (1.0 - pill.scale), pill.scale);
         ui.set_opacity(pill.opacity);
         Pill::surface(ui, body, placement.edge, base, palette, &marks.gloss);
-    } else if palette.gloss {
-        crate::classic::panel(ui, 18.0, &marks.gloss, true, Some((placement.edge, anchor)));
     } else {
-        flat_card_surface(ui, palette, placement.edge, anchor);
+        // Moved along by the countdown, it can stand past the rail's end. Then it has no tail: there's nothing to point at.
+        let axis = usize::from(placement.edge.vertical());
+        let rail = placement.rail_px / card_scale;
+        let at = crate::classic::tail_tip(ui.max_rect() - tail, placement.edge, anchor)[axis] + origin[axis]
+            - ui.max_rect().min[axis];
+        let points = (rail.min[axis]..=rail.max[axis]).contains(&at);
+        let body = if points { ui.max_rect() } else { ui.max_rect() - tail };
+        let mut body = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        let tail = points.then_some((placement.edge, anchor));
+        if palette.gloss {
+            crate::classic::panel(&mut body, 18.0, &marks.gloss, true, tail);
+            ui.visuals_mut().panel_fill = CLEAR;
+        } else {
+            flat_card_surface(&body, palette, tail);
+        }
     }
     let letters = themes::before_letters(ui);
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
@@ -1180,7 +1192,9 @@ mod tests {
                     let bounds = Rect::from_min_size(Pos2::ZERO, size);
                     let body = bounds - tail;
                     let input = egui::RawInput { screen_rect: Some(bounds), ..Default::default() };
-                    let mut out = ctx.run_ui(input, |ui| flat_card_surface(ui, palette, edge, ring - origin.to_vec2()));
+                    let mut out = ctx.run_ui(input, |ui| {
+                        flat_card_surface(ui, palette, Some((edge, ring - origin.to_vec2())));
+                    });
                     out.textures_delta.clear();
                     let shapes = crate::palette::tests::painted_shapes(&out);
                     let mut strokes = shapes.iter().filter_map(|shape| match shape {
