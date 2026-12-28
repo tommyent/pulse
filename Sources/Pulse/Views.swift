@@ -1997,7 +1997,7 @@ struct RingsSettingsSection: View {
         } label: {
             // the label only: the menu beside it dims by itself
             Text("Rail view").opacity(saved.showOverlay ? 1 : 0.45)
-            Text("Right-clicking the rail opens the same choices.").opacity(saved.showOverlay ? 1 : 0.45)
+            Text("Or right-click the rail.").opacity(saved.showOverlay ? 1 : 0.45)
         }
         .accessibilityLabel("Rail view")
         .help("Only what needs me keeps the agents ring on the rail and adds each other ring while it needs you.")
