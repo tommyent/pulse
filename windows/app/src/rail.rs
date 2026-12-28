@@ -2314,6 +2314,7 @@ mod tests {
         };
         open(&mut bench);
         let menu = bench.menu().unwrap().frame;
+        assert!((menu.center().y - bench.cursor.unwrap().y).abs() < 1.1, "beside the click");
         bench.point(Some(menu.center()));
         assert!(bench.menu().is_some() && bench.rail.last_frame.unwrap().width() == 76.0, "on the way to it");
         bench.menu_event(crate::tests::key(egui::Key::Escape, Modifiers::NONE).events.remove(0));
@@ -2321,8 +2322,10 @@ mod tests {
         assert_eq!(bench.point(None).rail.last_frame, Some(small));
 
         open(&mut bench);
-        bench.click(PointerButton::Primary);
+        bench.button(PointerButton::Primary, true);
         assert!(bench.menu().is_none(), "a press on the rail");
+        bench.button(PointerButton::Primary, false);
+        bench.settle();
         assert_eq!(bench.rail.open_card(), Some(&SlotId::Agents));
         open(&mut bench);
         assert_eq!(bench.rail.open_card(), None, "the menu takes the card's place");

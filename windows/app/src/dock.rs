@@ -341,6 +341,8 @@ mod tests {
             }
         }
         assert_eq!(Dock::decode(&saved_gloss.replace('\n', " view=sideways\n")), Some(changed));
+        let plain = Dock { look: Look::Windows, ..no_monitor };
+        assert_eq!(Dock::decode(&plain.encode().replace('\n', " view=sideways\n")), Some(plain));
         save(&path, changed).unwrap();
         assert_eq!(Dock::decode(&std::fs::read_to_string(&path).unwrap()), Some(changed));
         std::fs::remove_file(path).unwrap();
