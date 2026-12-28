@@ -419,20 +419,31 @@ fn popup_id(slot: &SlotId) -> ViewportId {
     ViewportId::from_hash_of(("pop-up", slot))
 }
 
-/// The pointer is on a pop-up or the countdown beside the rail: on its body, as it is on the screen now. One that just
-/// closed or got shorter under a still pointer doesn't count, though its window hasn't heard the pointer leave.
-fn on_popup(ctx: &egui::Context, features: &[Box<dyn Feature>], edge: dock::Edge) -> bool {
+/// The pointer is on a pop-up or the countdown beside the rail, as it is on the screen now, or between it and the rail:
+/// a few of those pixels are no window's, so none hears of a pointer there.
+fn on_popup(
+    ctx: &egui::Context,
+    features: &[Box<dyn Feature>],
+    edge: dock::Edge,
+    rail_px: Rect,
+    cursor_px: Option<Pos2>,
+) -> bool {
+    let Some(cursor) = cursor_px else { return false };
+    let rail_px = rail_px.shrink(1.0); // its edge can lie inside a pixel
     features.iter().filter_map(|feature| feature.popup()).any(|popup| {
         let (id, tail) = match &popup.at {
             Spot::Slot(slot) => (popup_id(slot), classic::tail_margin(edge)),
             Spot::Rail => (ViewportId::from_hash_of(COUNTDOWN), Pill::margin(edge)),
         };
         let Some(frame) = ctx.input(|i| i.raw.viewports.get(&id)?.inner_rect) else { return false };
-        let (at, _scale) = ctx.input_for(id, |i| (i.pointer.hover_pos(), i.pixels_per_point));
-        let at = at.map(|at| frame.min + at.to_vec2());
-        #[cfg(all(windows, not(test)))]
-        let at = at.map(|at| crate::platform::cursor().map_or(at, |cursor| cursor / _scale));
-        at.is_some_and(|at| (frame - tail).contains(at))
+        let mut at = (frame - tail) * ctx.input_for(id, |i| i.pixels_per_point);
+        match edge {
+            dock::Edge::Left => at.min.x = at.min.x.min(rail_px.max.x),
+            dock::Edge::Right => at.max.x = at.max.x.max(rail_px.min.x),
+            dock::Edge::Top => at.min.y = at.min.y.min(rail_px.max.y),
+            dock::Edge::Bottom => at.max.y = at.max.y.max(rail_px.min.y),
+        }
+        at.contains(cursor)
     })
 }
 
@@ -744,7 +755,15 @@ impl Rail {
         let hover = self.hover_px.is_some_and(|p| (reach(self.last_frame.unwrap_or(frame)) * scale).contains(p));
         let mut peeking = down && self.press.as_ref().is_some_and(|p| p.started_peeking);
         let hover_at_rest = hover && self.glide.is_none();
-        if self.dock.tucked && self.dock.peek && hover_at_rest {
+        let cursor = self.hover_px;
+        #[cfg(all(windows, not(test)))]
+        let cursor = crate::platform::cursor().or(cursor);
+        let rail_px = self.last_frame.unwrap_or(frame) * scale;
+        let on_popup = self.glide.is_none() && on_popup(&ctx, &plugs.features, self.dock.edge, rail_px, cursor);
+        // A grown rail stays grown, and a peeking one out, while the pointer is there: shrinking would take the pop-up
+        // along. One at rest doesn't grow from it.
+        let kept = on_popup && self.growth.shown;
+        if self.dock.tucked && self.dock.peek && (hover_at_rest || kept) {
             let elapsed = time - *self.hover_since.get_or_insert(time);
             peeking |= elapsed >= 0.4;
             if !peeking {
@@ -757,7 +776,7 @@ impl Rail {
             self.menu = None;
         }
         let open = self.selected.is_some() || self.menu.is_some();
-        let in_use = hover_at_rest || self.press.is_some() || open;
+        let in_use = hover_at_rest || kept || self.press.is_some() || open;
         let expanded = self
             .preview_expanded()
             .unwrap_or((!self.dock.tucked || peeking || open) && (in_use || self.dock.view == RailView::Expanded));
@@ -837,11 +856,12 @@ impl Rail {
         // ring about to be clicked. On a pop-up or the countdown it would move that, so they wait there too.
         let needs: Vec<_> = slots.iter().map(|slot| (slot.id.clone(), slot.needs_you)).collect();
         let now = needing(&needs, &self.shown);
-        let on_popup = on_popup(&ctx, &plugs.features, self.dock.edge);
+        let waits = self.dock.view == RailView::NeedsMe && now != self.shown;
         if !(in_use || on_popup) || !slots[..count].iter().any(|slot| self.shown.contains(&slot.id)) {
             self.shown = now;
-        } else if on_popup && self.dock.view == RailView::NeedsMe && now != self.shown {
-            // It can get shorter under a still pointer, and no event tells of that.
+        }
+        if kept || (on_popup && waits) {
+            // The pointer can leave where no window hears it, and a pop-up can get shorter under a still one.
             ctx.request_repaint_after(Duration::from_millis(33));
         }
         for (id, needs) in needs {
@@ -2713,6 +2733,78 @@ mod tests {
     }
 
     #[test]
+    fn a_grown_rail_stays_grown_and_in_place_while_the_pointer_goes_to_the_pop_up_or_the_countdown() {
+        use SlotId::*;
+        let cases =
+            |edge| [(RailView::NeedsMe, false), (RailView::Hover, false), (RailView::Hover, true)].map(|c| (edge, c));
+        for (edge, (view, tucked)) in EDGES.into_iter().flat_map(cases) {
+            for counts in [false, true] {
+                let what = format!("{edge:?}, {view:?}, countdown: {counts}, tucked: {tucked}");
+                let id = if counts { ViewportId::from_hash_of(COUNTDOWN) } else { popup_id(&Agents) };
+                let rail = |open: bool, inbox| {
+                    let popup = |on: bool, at| (open && on).then_some(at);
+                    vec![
+                        Sample { popup: popup(!counts, Spot::Slot(Agents)), needs_you: YES, ..Sample::new(Agents) },
+                        Sample { needs_you: inbox, ..Sample::new(Inbox) },
+                        Sample { popup: popup(counts, Spot::Rail), needs_you: YES, ..Sample::new(Cup) },
+                    ]
+                };
+                let place = |bench: &Bench| (bench.window(id).unwrap().frame, bench.rail.last_frame.unwrap());
+                // From the rail straight across to the pop-up, a pixel at a time.
+                let cross = || {
+                    let mut bench = Bench::at(edge, 0.5, view);
+                    (bench.rail.dock.tucked, bench.rail.dock.peek) = (tucked, true);
+                    bench.plug(rail(true, NO)).settle().settle();
+                    bench.on_rail();
+                    (0..40).for_each(|_| bench.frame(vec![]));
+                    let still = place(&bench);
+                    let (popup, grown) = still;
+                    assert!(grown.size().min_elem() > 70.0, "{what}: {grown:?}");
+                    let to = popup.center();
+                    let from = grown.clamp(to);
+                    assert!((to - from).length() > 15.0);
+                    bench.plug(rail(true, YES));
+                    let steps = (to - from).length().ceil() as usize;
+                    let way: Vec<_> = (0..=steps).map(|i| from.lerp(to, i as f32 / steps as f32)).collect();
+                    for at in way.iter().chain(way.iter().rev()).chain(&way) {
+                        bench.point(Some(*at));
+                        assert_eq!(place(&bench), still, "{what}: the pointer is at {at:?}, the pop-up at {popup:?}");
+                    }
+                    (0..60).for_each(|_| bench.frame(vec![]));
+                    assert_eq!(place(&bench), still, "{what}: however long it stays");
+                    assert_eq!(bench.shown().contains(&Inbox), view == RailView::Hover, "{what}");
+                    let again = bench.out.viewport_output[&ViewportId::ROOT].repaint_delay;
+                    assert!(again <= Duration::from_millis(33), "{what}: no window may hear it leave");
+                    bench
+                };
+                let small = |bench: &Bench| {
+                    let size = bench.rail.last_frame.unwrap().size().min_elem();
+                    size < if tucked { 8.0 } else { 45.0 } && bench.shown().contains(&Inbox)
+                };
+                let mut bench = cross();
+                let popup = place(&bench).0;
+                assert!(small(bench.point(None)), "{what}: the pointer left");
+                bench.point(Some(place(&bench).0.center()));
+                assert!(small(&bench), "{what}: a small rail doesn't grow from it");
+
+                let mut bench = cross();
+                assert!(small(bench.plug(rail(false, YES)).settle()), "{what}: it closed under a still pointer");
+
+                if tucked {
+                    continue; // the 12 points beside it are its own
+                }
+                // Between the rail and the pop-up, but past the pop-up's end.
+                let mut bench = cross();
+                let grown = place(&bench).1;
+                let mut past = grown.clamp(popup.center()).lerp(popup.clamp(grown.center()), 0.5);
+                let axis = usize::from(edge.vertical());
+                past[axis] = popup.max[axis] + 1.0;
+                assert!(small(bench.point(Some(past))), "{what}: beside the pop-up");
+            }
+        }
+    }
+
+    #[test]
     fn nothing_joins_or_leaves_while_the_pointer_is_on_the_pop_up_or_the_countdown() {
         use SlotId::*;
         let both = |edge| [false, true].map(|joins| (edge, joins));
@@ -2742,7 +2834,9 @@ mod tests {
                     let mut bench = Bench::at(edge, 0.5, RailView::NeedsMe);
                     bench.plug(rail(true, !joins)).settle().settle();
                     let still = place(&bench);
-                    bench.point(Some((still.0 - tail).center_bottom() - vec2(0.0, 2.0))).settle();
+                    let body = still.0 - tail;
+                    let far = if edge == dock::Edge::Bottom { body.center_top() } else { body.center_bottom() };
+                    bench.point(Some(far.lerp(body.center(), 0.1))).settle();
                     assert!(!looks_again(&bench), "{what}: nothing waits");
                     bench.plug(rail(true, joins)).settle();
                     assert_eq!(bench.shown(), shown(!joins), "{what}");
@@ -2758,7 +2852,11 @@ mod tests {
                 assert_eq!(bench.plug(rail(false, joins)).settle().shown(), shown(joins), "{what}: it closed");
 
                 let mut bench = start();
-                bench.windows.borrow_mut().get_mut(&id).unwrap().frame.max.y -= 6.0;
+                let shorter = |frame: &mut Rect| match edge {
+                    dock::Edge::Bottom => frame.min.y += 6.0,
+                    _ => frame.max.y -= 6.0,
+                };
+                shorter(&mut bench.windows.borrow_mut().get_mut(&id).unwrap().frame);
                 bench.frame(vec![]);
                 assert_eq!(bench.shown(), shown(joins), "{what}: it got shorter");
             }
