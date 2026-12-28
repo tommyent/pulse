@@ -473,14 +473,8 @@ impl<'a> Beside<'a> {
         Self { id, title, width: 320.0, margin: 16, pill: None, types: false, stays: false, marks, dock }
     }
 
-    /// The tail's room, and around a pill the room its spring overshoots into.
     fn tail_margin(&self, edge: Edge) -> egui::Margin {
-        let tail = crate::classic::tail_margin(edge);
-        if self.pill.is_none() {
-            return tail;
-        }
-        let side = |tail| if tail > 0 { Pill::TAIL as i8 } else { 4 };
-        egui::Margin { left: side(tail.left), right: side(tail.right), top: side(tail.top), bottom: side(tail.bottom) }
+        if self.pill.is_some() { Pill::margin(edge) } else { crate::classic::tail_margin(edge) }
     }
 
     fn frame(&self, ui: &egui::Ui, edge: Edge) -> egui::Frame {
@@ -501,6 +495,13 @@ pub struct Pill {
 impl Pill {
     const TAIL: f32 = 7.0;
     pub const FULL: Self = Self { scale: 1.0, opacity: 1.0 };
+
+    /// Around the capsule: its tail's room, and what its spring overshoots into.
+    pub fn margin(edge: Edge) -> egui::Margin {
+        let tail = crate::classic::tail_margin(edge);
+        let side = |tail| if tail > 0 { Self::TAIL as i8 } else { 4 };
+        egui::Margin { left: side(tail.left), right: side(tail.right), top: side(tail.top), bottom: side(tail.bottom) }
+    }
 
     /// Towards the rail.
     fn out(edge: Edge) -> egui::Vec2 {

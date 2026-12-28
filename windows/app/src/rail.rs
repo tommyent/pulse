@@ -415,6 +415,27 @@ fn rail_popup(features: &[Box<dyn Feature>]) -> Option<(usize, Popup)> {
 
 const COUNTDOWN: &str = "rail pop-up";
 
+fn popup_id(slot: &SlotId) -> ViewportId {
+    ViewportId::from_hash_of(("pop-up", slot))
+}
+
+/// The pointer is on a pop-up or the countdown beside the rail: on its body, as it is on the screen now. One that just
+/// closed or got shorter under a still pointer doesn't count, though its window hasn't heard the pointer leave.
+fn on_popup(ctx: &egui::Context, features: &[Box<dyn Feature>], edge: dock::Edge) -> bool {
+    features.iter().filter_map(|feature| feature.popup()).any(|popup| {
+        let (id, tail) = match &popup.at {
+            Spot::Slot(slot) => (popup_id(slot), classic::tail_margin(edge)),
+            Spot::Rail => (ViewportId::from_hash_of(COUNTDOWN), Pill::margin(edge)),
+        };
+        let Some(frame) = ctx.input(|i| i.raw.viewports.get(&id)?.inner_rect) else { return false };
+        let (at, _scale) = ctx.input_for(id, |i| (i.pointer.hover_pos(), i.pixels_per_point));
+        let at = at.map(|at| frame.min + at.to_vec2());
+        #[cfg(all(windows, not(test)))]
+        let at = at.map(|at| crate::platform::cursor().map_or(at, |cursor| cursor / _scale));
+        at.is_some_and(|at| (frame - tail).contains(at))
+    })
+}
+
 fn countdown_window(marks: &Marks, dock: Dock, width: f32, pill: Pill) -> Beside<'_> {
     Beside {
         id: ViewportId::from_hash_of(COUNTDOWN),
@@ -813,10 +834,15 @@ impl Rail {
             return None;
         }
         // Rings join and leave once the pointer and any card are off the rail: one doing so meanwhile would move the
-        // ring about to be clicked.
+        // ring about to be clicked. On a pop-up or the countdown it would move that, so they wait there too.
         let needs: Vec<_> = slots.iter().map(|slot| (slot.id.clone(), slot.needs_you)).collect();
-        if !in_use || !slots[..count].iter().any(|slot| self.shown.contains(&slot.id)) {
-            self.shown = needing(&needs, &self.shown);
+        let now = needing(&needs, &self.shown);
+        let on_popup = on_popup(&ctx, &plugs.features, self.dock.edge);
+        if !(in_use || on_popup) || !slots[..count].iter().any(|slot| self.shown.contains(&slot.id)) {
+            self.shown = now;
+        } else if on_popup && self.dock.view == RailView::NeedsMe && now != self.shown {
+            // It can get shorter under a still pointer, and no event tells of that.
+            ctx.request_repaint_after(Duration::from_millis(33));
         }
         for (id, needs) in needs {
             // The open card's ring is there for it to point at, and an open microphone is never hidden.
@@ -1199,7 +1225,6 @@ impl Rail {
         };
         let card = self.selected.as_ref().and_then(|s| Some((s.slot.clone(), anchor_of(&s.slot)?)));
         let Plugs { features, host, .. } = &mut *plugs;
-        let popup_id = |slot: &SlotId| ViewportId::from_hash_of(("pop-up", slot));
         let card_like = match (&self.menu, &card) {
             (Some(menu), _) => Some((ViewportId::from_hash_of(MENU), menu.at)),
             (_, Some((_, anchor))) => Some((crate::usage::card_id(), *anchor)),
@@ -1929,6 +1954,8 @@ mod tests {
         report: UsageReport,
         time: f64,
         cursor: Option<Pos2>,
+        /// Where the windows last heard it was: they hear of moves only.
+        heard: Option<Pos2>,
         out: egui::FullOutput,
         windows: Rc<RefCell<HashMap<ViewportId, Window>>>,
     }
@@ -1996,7 +2023,8 @@ mod tests {
             let report = StubService::new(scenario, Duration::ZERO).report(SystemTime::now());
             ctx.enable_accesskit();
             let windows = run_windows(&ctx);
-            Self { ctx, rail, plugs, report, time: 0.0, cursor: None, out: Default::default(), windows }
+            let (cursor, heard) = (None, None);
+            Self { ctx, rail, plugs, report, time: 0.0, cursor, heard, out: Default::default(), windows }
         }
 
         fn at(edge: dock::Edge, fraction: f32, view: RailView) -> Self {
@@ -2036,14 +2064,20 @@ mod tests {
         fn frame(&mut self, mut events: Vec<Event>) {
             self.time += 1.0 / 60.0;
             let window = self.rail.window_frame.unwrap_or(SCREEN);
-            events.splice(
-                0..0,
-                [self.cursor.map_or(Event::PointerGone, |p| Event::PointerMoved(p - window.min.to_vec2()))],
-            );
+            let moved = std::mem::replace(&mut self.heard, self.cursor) != self.cursor;
+            if moved {
+                let at = self.cursor.map(|p| p - window.min.to_vec2());
+                events.insert(0, at.map_or(Event::PointerGone, Event::PointerMoved));
+            }
             let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, window.size()));
             let mut input = RawInput { time: Some(self.time), screen_rect, events, ..Default::default() };
             input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(window);
-            for (id, window) in self.windows.borrow().iter() {
+            for (id, window) in self.windows.borrow_mut().iter_mut() {
+                if moved {
+                    let on = self.cursor.filter(|p| window.frame.contains(*p));
+                    let event = on.map_or(Event::PointerGone, |p| Event::PointerMoved(p - window.frame.min.to_vec2()));
+                    window.events.insert(0, event);
+                }
                 let info = egui::ViewportInfo { inner_rect: Some(window.frame), ..Default::default() };
                 input.viewports.insert(*id, info);
             }
@@ -2675,6 +2709,59 @@ mod tests {
                 assert_eq!(bench.countdown().unwrap().frame, countdown);
             }
             assert!(bench.point(Some(rest.center())).rail.last_frame.unwrap().size().min_elem() > 70.0);
+        }
+    }
+
+    #[test]
+    fn nothing_joins_or_leaves_while_the_pointer_is_on_the_pop_up_or_the_countdown() {
+        use SlotId::*;
+        let both = |edge| [false, true].map(|joins| (edge, joins));
+        for (edge, joins) in EDGES.into_iter().flat_map(both) {
+            for counts in [false, true] {
+                let what = format!("{edge:?}, countdown: {counts}, joins: {joins}");
+                let (id, tail) = if counts {
+                    (ViewportId::from_hash_of(COUNTDOWN), Pill::margin(edge))
+                } else {
+                    (popup_id(&Agents), classic::tail_margin(edge))
+                };
+                // The pop-up or the countdown, and an Inbox thread that arrives or is answered.
+                let rail = |open: bool, waiting: bool| {
+                    let popup = |on: bool, at| (open && on).then_some(at);
+                    vec![
+                        Sample { popup: popup(!counts, Spot::Slot(Agents)), needs_you: YES, ..Sample::new(Agents) },
+                        Sample { needs_you: Some(waiting), ..Sample::new(Inbox) },
+                        Sample { popup: popup(counts, Spot::Rail), needs_you: YES, ..Sample::new(Cup) },
+                    ]
+                };
+                let shown = |waiting| if waiting { vec![Agents, Inbox, Cup] } else { vec![Agents, Cup] };
+                let place = |bench: &Bench| (bench.window(id).unwrap().frame, bench.rail.last_frame);
+                let looks_again = |bench: &Bench| {
+                    bench.out.viewport_output[&ViewportId::ROOT].repaint_delay <= Duration::from_millis(33)
+                };
+                let start = || {
+                    let mut bench = Bench::at(edge, 0.5, RailView::NeedsMe);
+                    bench.plug(rail(true, !joins)).settle().settle();
+                    let still = place(&bench);
+                    bench.point(Some((still.0 - tail).center_bottom() - vec2(0.0, 2.0))).settle();
+                    assert!(!looks_again(&bench), "{what}: nothing waits");
+                    bench.plug(rail(true, joins)).settle();
+                    assert_eq!(bench.shown(), shown(!joins), "{what}");
+                    assert_eq!(place(&bench), still, "{what}: it stays under the pointer");
+                    assert!(looks_again(&bench), "{what}");
+                    bench
+                };
+                let mut bench = start();
+                assert_eq!(bench.point(None).shown(), shown(joins), "{what}: the pointer left");
+
+                // The pointer keeps still, so the window never hears that it left.
+                let mut bench = start();
+                assert_eq!(bench.plug(rail(false, joins)).settle().shown(), shown(joins), "{what}: it closed");
+
+                let mut bench = start();
+                bench.windows.borrow_mut().get_mut(&id).unwrap().frame.max.y -= 6.0;
+                bench.frame(vec![]);
+                assert_eq!(bench.shown(), shown(joins), "{what}: it got shorter");
+            }
         }
     }
 
