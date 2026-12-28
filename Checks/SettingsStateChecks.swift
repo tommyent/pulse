@@ -174,12 +174,15 @@ enum SettingsStateChecks {
         let rail = AppState(flavor: .inert)
         rail.persisted.railView = .needsYou
         rail.railItems = ["agents"]
-        rail.petVisible = true
         let overlay = OverlayView(state: rail)
-        assert(overlay.shownItems(voiceOn: false) == ["agents", "pet"])
-        rail.toggleSide("agents")
-        assert(overlay.shownItems(voiceOn: true) == ["agents", "pet"], "switching cards must not hide a live call")
         assert(overlay.shownItems(voiceOn: false) == ["agents"])
+        assert(overlay.shownItems(voiceOn: true) == ["agents", "pet"], "a live call is never hidden")
+        rail.hoveringOverlay = true
+        assert(overlay.shownItems(voiceOn: false) == nil, "the pointer on the rail brings out every ring")
+        rail.hoveringOverlay = false
+        assert(overlay.shownItems(voiceOn: false) == ["agents"], "and off it, only what needs you is left")
+        rail.toggleSide("agents")
+        assert(overlay.shownItems(voiceOn: false) == nil, "an open card keeps them")
         assert(back.agents.showOnRail && back.agents.waitMinutes == 10 && back.agents.holdDuringCalls, "the agents ring stays on across launches")
         let newerAgents = try! JSONDecoder().decode(AppState.Persisted.self, from: Data(#"{"enabled":["claude"],"agentSettings":{"showOnRail":true,"waitMinutes":"soon","sound":"Glass"}}"#.utf8))
         assert(newerAgents.agents.showOnRail && newerAgents.agents.sound == "Glass" && newerAgents.agents.waitMinutes == 5, "one unreadable agents value costs only itself")
@@ -223,6 +226,7 @@ enum SettingsStateChecks {
         checkSettingsPanes()
         checkBreakPet()
         checkBreakOverlayEscape()
+        checkAgentTitle()
         checkAgentsCard()
         checkArrivalPulse()
         print("Settings state checks passed: saved values preserved, Tint migrated, unreadable values cost only themselves and are kept in a copy, plain track grey without keylines in both looks, the agents card by Mac with its keyboard row in view, ring arrival pulses clear and never glow while empty")
@@ -276,6 +280,34 @@ enum SettingsStateChecks {
     /// The agents card as the app hosts it, with agents on two Macs and the other Mac's waiter far below the first 400
     /// points: each Mac under its heading, in order; the shortcut opens the card scrolled to that waiter; ↓ keeps the
     /// next row in view, and Return shows it. Read through the card's accessibility tree, as VoiceOver would.
+    /// A row has about 133 points for the name, the folder and the Mac. Whichever is too long for that, the others still
+    /// show.
+    @MainActor private static func checkAgentTitle() {
+        func drawn(_ name: String, _ folder: String, on host: String = "", width: CGFloat = 133) -> Data {
+            var a = BreakAgent(id: "a", app: .claude, blocked: false)
+            a.label = name
+            a.folder = folder
+            a.host = host
+            let renderer = ImageRenderer(content: AgentTitle(row: .init(agent: a, state: .working))
+                .frame(width: width, alignment: .leading).background(Color.white))
+            renderer.scale = 2
+            return NSBitmapImageRep(cgImage: renderer.cgImage!).representation(using: .png, properties: [:])!
+        }
+        let long = "Fix search results after switching tabs", deep = "search-results-after-switching-tabs"
+        assert(drawn(long, "") == drawn(long, ""), "the same title is drawn the same")
+        assert(drawn(long, "garden") != drawn(long, ""), "a long name leaves its folder in sight")
+        assert(drawn(long, "garden") != drawn(long, "orchard"), "and says which folder it is")
+        assert(drawn(long, "garden", on: "studio") != drawn(long, "garden", on: "cellar"), "and which Mac")
+        assert(drawn(long, "garden", on: "studio") != drawn(long, "orchard", on: "studio"), "with the folder still there")
+        assert(drawn(long, deep) != drawn("Water the plants before the weekend", deep), "a long folder leaves the name in sight")
+        assert(drawn("Search", "garden", on: "studio-macbook") != drawn("Upload", "garden", on: "studio-macbook"), "so does a long Mac")
+        assert(drawn("Search", "garden", on: "studio-macbook") != drawn("Search", "orchard", on: "studio-macbook"), "and the folder too")
+        let narrow = drawn(long, deep, on: "studio-macbook", width: 100)
+        assert(narrow != drawn(long, deep, on: "cellar-macbook", width: 100), "a long wait still leaves room for the Mac after ‘on’")
+        assert(narrow != drawn("Water the plants before the weekend", deep, on: "studio-macbook", width: 100))
+        assert(narrow != drawn(long, "watering-the-plants", on: "studio-macbook", width: 100))
+    }
+
     @MainActor private static func checkAgentsCard() {
         guard AXIsProcessTrusted() else {
             // SwiftUI builds the tree only once an accessibility client asks, and asking needs the permission

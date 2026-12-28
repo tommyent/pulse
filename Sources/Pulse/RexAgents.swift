@@ -15,7 +15,8 @@ struct BreakAgent: Equatable, Identifiable {
     let app: App
     let blocked: Bool
     var idle = false
-    var label = ""   // its pane's label
+    var label = ""   // its pane's label, or for a pane nobody named, what the agent calls itself (`RexAgents.named`)
+    var folder = ""  // the name of the folder it works in
     var msg = ""
     var done = false   // finished in the last `celebration`, and not looked at yet (Rex's "done"); idle too
     var failed = false   // Rex's "error": it failed and stopped
@@ -147,8 +148,10 @@ final class RexAgents: ObservableObject {
     /// Stand-in agents used by Pulse Preview (never calls Rex, no waiting/failed agents that would alert).
     static let previewDefaultSimulation = "claude-code working, codex working, claude-code idle"
 
-    /// Where a pane is: its label, its session and its tab, from the snapshot.
+    /// Where a pane is: its label ("" when nobody named it), its session and its tab, from the snapshot.
     struct Place: Equatable { var label = "", session = "", window = "" }
+    /// What an agent's process says of itself: its terminal's title, which is its session's name, and its folder.
+    struct Own: Equatable { var title = "", folder = "", pid: Int32? }
 
     @Published private(set) var agents: [BreakAgent] = []
     /// Each server's agents, by its `-S` value ("" is this Mac's).
@@ -161,6 +164,7 @@ final class RexAgents: ObservableObject {
     private var watching = WatchedServers()   // the servers followed: their stream is up, or waiting to start again
     private var streams: [String: Process] = [:]
     private var places: [String: [String: Place]] = [:]   // each server's panes by block id, as its latest snapshot had them
+    private var own: [String: Own] = [:]   // what each agent says of itself, by block id
     private var pending: [String: [(String, BreakAgent?)]] = [:] // events that arrive while a server's snapshot runs, applied after it
     private var pendingViews: [String: Set<String>] = [:]        // sessions whose layout changed while a snapshot ran, refreshed after it
     private var reading: [String: Int] = [:]   // each server's latest snapshot: an older one still running is dropped when it ends
@@ -282,7 +286,7 @@ final class RexAgents: ObservableObject {
                 if let (agents, places) = snapshot {
                     self.places[server] = places   // replaced, not added to: closed panes go, renamed ones are renamed
                     let before = self.found[server] ?? []
-                    self.found[server] = agents.map { agent in agent.keepingWait(of: before.first { $0.id == agent.id }) }
+                    self.found[server] = agents.map { agent in self.named(agent.keepingWait(of: before.first { $0.id == agent.id })) }
                 } else if self.streams[server]?.isRunning != true {
                     self.found[server] = []   // the server is gone; with its stream still up, one failed read changes nothing
                 }
@@ -290,6 +294,7 @@ final class RexAgents: ObservableObject {
                 for (block, agent) in later { self.apply(server, block, agent) }
                 let moved = self.pendingViews.removeValue(forKey: server) ?? []
                 for session in moved { self.refreshPlacesSoon(rex, server, session: session, mine: mine) }
+                self.readOwn(rex, server, self.found[server] ?? [])
                 guard again else { return }
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(3))
@@ -311,6 +316,7 @@ final class RexAgents: ObservableObject {
         pendingViews = [:]
         found = [:]
         places = [:]
+        own = [:]
         asked = []
         readingSoon = []
     }
@@ -349,6 +355,13 @@ final class RexAgents: ObservableObject {
                         await MainActor.run {
                             guard generation == mine, watching.isCurrent(server, start: start) else { return }
                             refreshPlacesSoon(rex, server, session: session, mine: mine)
+                        }
+                        continue
+                    }
+                    if line.contains("\"title_changed\""), let new = Self.title(fromEvent: Data(line.utf8)) {
+                        await MainActor.run {
+                            guard generation == mine, watching.isCurrent(server, start: start) else { return }
+                            retitle(server, new.block, new.title, pid: new.pid)
                         }
                         continue
                     }
@@ -409,14 +422,61 @@ final class RexAgents: ObservableObject {
         list.removeAll { $0.id == block }
         if var agent {
             let place = places[server]?[block]
-            agent.label = place?.label ?? ""
             agent.host = server
             if agent.session.isEmpty { agent.session = place?.session ?? "" }
             agent.window = place?.window ?? ""
-            list.append(agent.keepingWait(of: old))
+            agent = named(agent.keepingWait(of: old))
+            list.append(agent)
             if place == nil { readSoon(server, for: block) }
+        } else {
+            own[block] = nil
         }
         found[server] = list
+        if let rex, let agent = list.last, agent.id == block, old?.pid != agent.pid || old == nil { readOwn(rex, server, [agent]) }
+    }
+
+    /// The agent with its name and folder: the name its pane was given, else the one its session goes by.
+    private func named(_ agent: BreakAgent) -> BreakAgent {
+        var a = agent
+        let own = self.own[a.id].flatMap { $0.pid == a.pid ? $0 : nil } ?? Own()   // not the last agent's in the same pane
+        let label = places[a.host]?[a.id]?.label ?? ""
+        a.label = label.isEmpty ? Self.name(fromTitle: own.title, folder: own.folder) : label
+        a.folder = own.folder
+        return a
+    }
+
+    private func rename(_ server: String, _ block: String) {
+        guard let i = found[server]?.firstIndex(where: { $0.id == block }), let agent = found[server]?[i] else { return }
+        let new = named(agent)
+        if new != agent { found[server]?[i] = new }   // a title that only turns its mark changes nothing
+    }
+
+    /// An agent's title changed: `/rename` in Claude Code, or the name it gives a new session itself. A title that
+    /// another program in the pane set isn't the agent's.
+    private func retitle(_ server: String, _ block: String, _ title: String, pid: Int32?) {
+        guard let agent = found[server]?.first(where: { $0.id == block }), agent.pid == pid else { return }
+        if own[block]?.pid != pid || own[block] == nil { own[block] = Own(pid: pid) }
+        own[block]?.title = title
+        rename(server, block)
+    }
+
+    /// Reads what each of these agents says of itself, one after another. A title that arrives meanwhile is the newer one.
+    private func readOwn(_ rex: URL, _ server: String, _ agents: [BreakAgent]) {
+        let mine = generation, before = own
+        Task.detached(priority: .utility) {
+            for agent in agents {
+                let old = before[agent.id].flatMap { $0.pid == agent.pid ? $0 : nil } ?? Own(pid: agent.pid)
+                let read = Self.own(rex, agent, on: server, old: old)
+                await MainActor.run {
+                    guard self.generation == mine,
+                          self.found[server]?.contains(where: { $0.id == agent.id && $0.pid == agent.pid }) == true else { return }
+                    let now = self.own[agent.id]
+                    self.own[agent.id] = read
+                    if let now, now.pid == agent.pid, now.title != old.title { self.own[agent.id]?.title = now.title }
+                    self.rename(server, agent.id)
+                }
+            }
+        }
     }
 
     /// A pane opened since the snapshot has no label yet: one more read 2 s on. Panes that appear together share
@@ -466,8 +526,8 @@ final class RexAgents: ObservableObject {
                         let refreshed = list.map { agent -> BreakAgent in
                             guard let place = fresh[agent.id] else { return agent }
                             var a = agent
-                            a.label = place.label; a.session = place.session; a.window = place.window
-                            return a
+                            a.session = place.session; a.window = place.window
+                            return self.named(a)
                         }
                         if refreshed != list { self.found[server] = refreshed }
                     }
@@ -506,9 +566,11 @@ final class RexAgents: ObservableObject {
         else { return nil }
         var out: [String: Place] = [:]
         for block in blocks {
-            guard let id = argumentID(block["block_id"]),
-                  (block["flavor"] as? String)?.hasPrefix("com.superlogical.terminal") == true else { continue }
-            out[id] = Place(label: block["label"] as? String ?? "", session: session, window: block["window_id"] as? String ?? "")
+            guard let id = argumentID(block["block_id"]), let flavor = block["flavor"] as? String,
+                  flavor.hasPrefix("com.superlogical.terminal") else { continue }
+            let label = block["label"] as? String ?? ""
+            let given = !flavor.hasSuffix(".\(label)")   // Rex calls a new pane by its kind, "shell": nobody's name for it
+            out[id] = Place(label: given ? label : "", session: session, window: block["window_id"] as? String ?? "")
         }
         return out
     }
@@ -533,6 +595,40 @@ final class RexAgents: ObservableObject {
             }
         }
         return (found, places)
+    }
+
+    /// What the agent says of itself, from its pane's title and its process's folder. A part that can't be read stays
+    /// as `old` has it.
+    nonisolated private static func own(_ rex: URL, _ agent: BreakAgent, on server: String, old: Own) -> Own {
+        func call(_ method: String) -> [String: Any]? {
+            run(rex, ["block", "call", "-s", agent.session, "-b", agent.id, method], on: server)
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+        var own = old
+        if let title = call("title"), pid(title["owner"]) == agent.pid { own.title = title["title"] as? String ?? "" }
+        if let running = call("process") {
+            let all = [running["foreground"], running["child"]].compactMap { $0 as? [String: Any] }
+                + (running["ancestors"] as? [[String: Any]] ?? [])
+            if let cwd = all.first(where: { pid($0) == agent.pid })?["cwd"] as? String {
+                let last = cwd.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? cwd
+                own.folder = cwd == running["home"] as? String ? "~" : plain(last)
+            }
+        }
+        return own
+    }
+
+    /// The process number in a record's owner, or in a process's own entry.
+    nonisolated private static func pid(_ record: Any?) -> Int32? {
+        ((record as? [String: Any])?["pid"] as? Int).flatMap(Int32.init(exactly:))
+    }
+
+    /// A terminal's title as a name: without the mark a program turns in front of it while it works ("✳ ", "⠋ "), and
+    /// without the folder Codex can put at its end, which the row shows on its own.
+    nonisolated static func name(fromTitle title: String, folder: String) -> String {
+        var words = plain(title).split(whereSeparator: \.isWhitespace)
+        if words.count > 1, !words[0].contains(where: { $0.isLetter || $0.isNumber }) { words.removeFirst() }
+        let name = words.joined(separator: " "), end = " | \(folder)"
+        return !folder.isEmpty && name.hasSuffix(end) ? String(name.dropLast(end.count)) : name
     }
 
     // MARK: showing a pane
@@ -677,7 +773,7 @@ final class RexAgents: ObservableObject {
         default: return nil   // states Rex adds later
         }
         // the process that reported the status, which the idle rows' context is found through
-        agent.pid = ((record["owner"] as? [String: Any])?["pid"] as? Int).flatMap(Int32.init(exactly:))
+        agent.pid = pid(record["owner"])
         agent.sinceKnown = agent.since == nil || at != nil || live   // only a time that isn't the start is unknown
         agent.sinceSeen = agent.since != nil && at == nil && live
         return agent
@@ -718,6 +814,17 @@ final class RexAgents: ObservableObject {
         return id
     }
 
+    /// A `title_changed` line of `rex events --all --json`: the pane, its new title and the process that set it. nil for
+    /// every other event.
+    nonisolated static func title(fromEvent line: Data) -> (block: String, title: String, pid: Int32?)? {
+        guard let top = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let event = (top["payload"] as? [String: Any])?["event"] as? [String: Any],
+              let blockEvent = event["payload"] as? [String: Any], blockEvent["name"] as? String == "title_changed",
+              let block = argumentID(blockEvent["block_id"]), let payload = blockEvent["payload"] as? [String: Any],
+              let title = payload["title"] as? String else { return nil }
+        return (block, title, pid(payload["owner"]))
+    }
+
     /// A line of `rex events --all --json`: (block, its agent now, or nil when its program stopped reporting or its pane
     /// closed). nil for every other event.
     nonisolated static func update(fromEvent line: Data) -> (String, BreakAgent?)? {
@@ -756,7 +863,7 @@ final class RexAgents: ObservableObject {
             if let kind = extras.first(where: { BreakAgent.Kind(rawValue: $0) != nil }) { record["kind"] = kind }
             let minutesAgo = extras.compactMap { Double($0) }.first ?? 0
             return agent(fromRecord: record, block: "simulated-\(i)", now: now.addingTimeInterval(-minutesAgo * 60), live: true)
-                .map { var a = $0; a.label = "\(parts[0]) \(i + 1)"; return a }
+                .map { var a = $0; a.label = "\(parts[0]) \(i + 1)"; a.folder = "sample"; return a }
         }
     }
 }

@@ -16,7 +16,7 @@ extension BreakAgent.App {
 }
 
 extension AgentBoard.Row {
-    /// "fix-tests", or the app's name for a pane without a label.
+    /// "fix-tests", or the app's name for an agent without one.
     var pane: String { agent.label.isEmpty ? agent.app.account.displayName : agent.label }
     /// "fix-tests on studio" for a pane on another Mac.
     var place: String { agent.host.isEmpty ? pane : "\(pane) on \(agent.host)" }
@@ -294,8 +294,7 @@ struct AgentsPopup: View {
                     BrandIcon(account: agent.app.account, size: 15).padding(.top, 1)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("\(Text(row.pane).fontWeight(.medium))\(Text(agent.host.isEmpty ? "" : " on \(agent.host)").foregroundStyle(.pulseSecondary))")
-                                .font(.system(size: 11)).lineLimit(1)
+                            AgentTitle(row: row)
                             Spacer(minLength: 0)
                             Text(row.shortState(now)).font(.caption).lineLimit(1).fixedSize()
                                 .foregroundStyle(row.state == .failed ? Color.red : Color.orange)
@@ -381,6 +380,30 @@ struct AgentRows: View {
     }
 }
 
+/// A row's first line: the agent's name and, in grey, its folder and Mac. One text would be cut at its end, where those
+/// two are; side by side, the longest gives way first and something of each stays in sight.
+struct AgentTitle: View {
+    let row: AgentBoard.Row
+    var onHost = true
+    var grey = 1.0
+
+    var body: some View {
+        let host = row.agent.host
+        HStack(spacing: 0) {
+            Text(verbatim: row.pane).fontWeight(.medium)
+            Group {
+                Text(verbatim: row.folder)
+                if onHost, !host.isEmpty {
+                    Text(verbatim: " on \(host)")
+                        .frame(minWidth: 39, alignment: .leading)   // room for “ on ”, a letter and the ellipsis
+                }
+            }
+            .foregroundStyle(.pulseSecondary.opacity(grey))
+        }
+        .font(.system(size: 11)).lineLimit(1)
+    }
+}
+
 private struct AgentRow: View {
     let row: AgentBoard.Row
     let now: Date
@@ -399,8 +422,7 @@ private struct AgentRow: View {
                 BrandIcon(account: agent.app.account, size: 17).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 8) {
-                        Text("\(Text(row.pane).fontWeight(.medium))\(Text(agent.host.isEmpty || !onHost ? "" : " on \(agent.host)").foregroundStyle(.pulseSecondary.opacity(0.8)))")
-                            .font(.system(size: 11)).lineLimit(1)
+                        AgentTitle(row: row, onHost: onHost, grey: 0.8)
                         Spacer(minLength: 0)
                         Text(state).font(.caption).lineLimit(1).fixedSize()
                             .foregroundStyle(row.state == .waiting ? AnyShapeStyle(Color.orange) : row.state == .failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(.pulseSecondary))

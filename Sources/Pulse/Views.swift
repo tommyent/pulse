@@ -1027,19 +1027,19 @@ struct OverlayView: View {
         return items
     }
 
-    /// What the rail shows; nil when that's everything. An open card's own item is always there for it to point at.
+    /// What the rail shows; nil when that's everything, as it is whenever the rail is in use.
     func shownItems(voiceOn: Bool) -> Set<String>? {
-        guard state.persisted.railView == .needsYou else { return nil }
+        guard state.persisted.railView == .needsYou, !inUse else { return nil }
         var shown = state.railItems.isEmpty ? RailItem.shown(railItems, before: []) : state.railItems
         // with the countdown, not just after it (`updateRailItems`): the panel has made room for both by then
-        if breaks.phase.isCountdown, !inUse, !awaitingRail { shown.insert("breaks") }
-        if state.petVisible || voiceOn { shown.insert("pet") }
-        if state.cardVisible { shown.insert(sideCard ?? ringKey(state.selected, pool: state.selectedPool)) }
+        if breaks.phase.isCountdown, !awaitingRail { shown.insert("breaks") }
+        if voiceOn { shown.insert("pet") }
         return shown
     }
 
-    /// Rings join and leave once the pointer and any card are off the rail: one doing so meanwhile would move the ring
-    /// about to be clicked. After this update, so the panel can make room before SwiftUI lays the change out.
+    /// What needs you is read again once the pointer and any card are off the rail and its pop-ups: a ring that joined or
+    /// left while the pointer is on a pop-up would move it. After this update, so the panel can make room before SwiftUI
+    /// lays the change out.
     private func updateRailItems() {
         DispatchQueue.main.async {
             guard !inUse, !awaitingRail else { return }
@@ -1157,7 +1157,8 @@ struct OverlayView: View {
                 if begins, let began = rest.began { exitWatch?.cancel(); exitWatch = restToPeek(since: began) }
                 return
             }
-            guard awaitingRail, onRail else { return }
+            // a pointer that lands on the rail in one jump and rests there has its move told before its entry (above)
+            guard onRail, awaitingRail || waitsForRail else { return }
             awaitingRail = false
             if !expanded { state.hoveringOverlay = true }
         }
@@ -1281,6 +1282,7 @@ struct OverlayView: View {
         return layout {
             if state.showsPet, shows("pet") {
                 PetRailItem(expanded: expanded, animates: inUse, beside: beside, onFrame: { itemFrames["pet"] = $0 }, toggle: togglePet)
+                    .transition(.railExtra)
             }
             // under the pet: the agents Rex reports, all day
             if showsAgents, shows("agents") {
@@ -1292,6 +1294,7 @@ struct OverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames["agents"] = $0 }
+                .transition(.railExtra)
                 // on the minimized rail: a tick only while someone needs you, longer for each one, red once one has failed
                 .overlay(alignment: tuckBand.alignment) {
                     Capsule().fill(board.tone == .failed ? Color.red : Color.orange)
@@ -1316,6 +1319,7 @@ struct OverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames["inbox"] = $0 }
+                .transition(.railExtra)
                 // on the minimized rail: a tick while a thread waits on you, longer for each one, in the ring's colour
                 .overlay(alignment: tuckBand.alignment) {
                     let tick = board?.tick ?? 0
@@ -1355,6 +1359,7 @@ struct OverlayView: View {
                     }
                     .buttonStyle(.plain)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames[ringKey(id, pool: pool.index)] = $0 }
+                    .transition(.railExtra)
                     .overlay(alignment: tuckBand.alignment) {
                         let skin = themes.skin(state.persisted.themeChoice, contrast: contrast)
                         let used = windows.outerArc?.percentUsed ?? 0
@@ -1391,6 +1396,7 @@ struct OverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { itemFrames["battery"] = $0 }
+                .transition(.railExtra)
                 .accessibilityLabel("Battery")
                 .accessibilityValue(reading.summary)
                 .help(reading.summary)
@@ -1531,7 +1537,6 @@ struct MenuBarPopover: View {
     @Environment(\.pulseSkin) private var skin
     @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
-    @State private var canCheckForUpdates = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1610,26 +1615,6 @@ struct MenuBarPopover: View {
                     Label("Settings…", systemImage: "gearshape").frame(width: 28, height: 26)
                 }
                 .help("Open Settings")
-                Menu {
-                    Toggle("Show rings on desktop", isOn: $state.persisted.showOverlay)
-                    Toggle("Minimize rings to edge", isOn: state.tuckedBinding)
-                        .disabled(!state.persisted.showOverlay)
-                    Divider()
-                    Button("About \(PulseStorage.appName)") {
-                        AboutPulse.show()
-                        dismiss()
-                    }
-                    Button("Check for Updates…") { Updates.shared.checkForUpdates() }
-                        .disabled(!canCheckForUpdates)
-                    Divider()
-                    Button("Quit \(PulseStorage.appName)") { NSApp.terminate(nil) }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle").frame(width: 28, height: 26)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More actions")
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
@@ -1639,7 +1624,6 @@ struct MenuBarPopover: View {
         .frame(width: 300)
         .pulseSurface(in: Rectangle(), bordered: false)   // the native menu window already supplies its rim
         .ignoresSafeArea()   // the window reserves vertical insets even though the popover draws its own surface
-        .onReceive(Updates.shared.canCheckForUpdatesPublisher) { canCheckForUpdates = $0 }
         .environment(\.showsRemaining, state.showsRemaining)
     }
 }
@@ -2000,7 +1984,7 @@ struct RingsSettingsSection: View {
             Text("Or right-click the rail.").opacity(saved.showOverlay ? 1 : 0.45)
         }
         .accessibilityLabel("Rail view")
-        .help("Only what needs me keeps the agents ring on the rail and adds each other ring while it needs you.")
+        .help("Only what needs me keeps the agents ring on the rail and adds each other ring while it needs you. Point at the rail for all of them.")
         .disabled(!saved.showOverlay)
         Text("Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.")
             .font(.caption).foregroundStyle(.pulseSecondary)

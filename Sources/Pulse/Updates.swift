@@ -35,6 +35,8 @@ final class Updates: NSObject, SPUStandardUserDriverDelegate {
         return updater.publisher(for: \.canCheckForUpdates).eraseToAnyPublisher()
     }
 
+    var canCheckForUpdates: Bool { _controller?.updater.canCheckForUpdates ?? false }
+
     func checkForUpdates(flavor: PulseFlavor = .current) {
         guard Self.allowsUpdater(flavor: flavor), let controller = _controller else { return }
         controller.checkForUpdates(nil)

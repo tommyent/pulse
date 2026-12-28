@@ -177,6 +177,9 @@ struct AgentBoard: Equatable {
 }
 
 extension AgentBoard.Row {
+    /// " website", the folder it works in, to follow its name; "" when that is its name.
+    var folder: String { agent.folder.isEmpty || agent.folder == agent.label ? "" : " \(agent.folder)" }
+
     /// The pop-up's state, in short words so a pane on another Mac keeps its name: "Approval · 3 min", "Question · just
     /// now", "Sign-in · 6 min"; a failure as the card says it, "Failed · 9 min ago".
     func shortState(_ now: Date) -> String {
