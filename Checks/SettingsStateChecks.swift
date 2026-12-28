@@ -174,12 +174,15 @@ enum SettingsStateChecks {
         let rail = AppState(flavor: .inert)
         rail.persisted.railView = .needsYou
         rail.railItems = ["agents"]
-        rail.petVisible = true
         let overlay = OverlayView(state: rail)
-        assert(overlay.shownItems(voiceOn: false) == ["agents", "pet"])
-        rail.toggleSide("agents")
-        assert(overlay.shownItems(voiceOn: true) == ["agents", "pet"], "switching cards must not hide a live call")
         assert(overlay.shownItems(voiceOn: false) == ["agents"])
+        assert(overlay.shownItems(voiceOn: true) == ["agents", "pet"], "a live call is never hidden")
+        rail.hoveringOverlay = true
+        assert(overlay.shownItems(voiceOn: false) == nil, "the pointer on the rail brings out every ring")
+        rail.hoveringOverlay = false
+        assert(overlay.shownItems(voiceOn: false) == ["agents"], "and off it, only what needs you is left")
+        rail.toggleSide("agents")
+        assert(overlay.shownItems(voiceOn: false) == nil, "an open card keeps them")
         assert(back.agents.showOnRail && back.agents.waitMinutes == 10 && back.agents.holdDuringCalls, "the agents ring stays on across launches")
         let newerAgents = try! JSONDecoder().decode(AppState.Persisted.self, from: Data(#"{"enabled":["claude"],"agentSettings":{"showOnRail":true,"waitMinutes":"soon","sound":"Glass"}}"#.utf8))
         assert(newerAgents.agents.showOnRail && newerAgents.agents.sound == "Glass" && newerAgents.agents.waitMinutes == 5, "one unreadable agents value costs only itself")

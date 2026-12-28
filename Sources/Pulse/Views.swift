@@ -1027,19 +1027,19 @@ struct OverlayView: View {
         return items
     }
 
-    /// What the rail shows; nil when that's everything. An open card's own item is always there for it to point at.
+    /// What the rail shows; nil when that's everything, as it is whenever the rail is in use.
     func shownItems(voiceOn: Bool) -> Set<String>? {
-        guard state.persisted.railView == .needsYou else { return nil }
+        guard state.persisted.railView == .needsYou, !inUse else { return nil }
         var shown = state.railItems.isEmpty ? RailItem.shown(railItems, before: []) : state.railItems
         // with the countdown, not just after it (`updateRailItems`): the panel has made room for both by then
-        if breaks.phase.isCountdown, !inUse, !awaitingRail { shown.insert("breaks") }
-        if state.petVisible || voiceOn { shown.insert("pet") }
-        if state.cardVisible { shown.insert(sideCard ?? ringKey(state.selected, pool: state.selectedPool)) }
+        if breaks.phase.isCountdown, !awaitingRail { shown.insert("breaks") }
+        if voiceOn { shown.insert("pet") }
         return shown
     }
 
-    /// Rings join and leave once the pointer and any card are off the rail: one doing so meanwhile would move the ring
-    /// about to be clicked. After this update, so the panel can make room before SwiftUI lays the change out.
+    /// What needs you is read again once the pointer and any card are off the rail and its pop-ups: a ring that joined or
+    /// left while the pointer is on a pop-up would move it. After this update, so the panel can make room before SwiftUI
+    /// lays the change out.
     private func updateRailItems() {
         DispatchQueue.main.async {
             guard !inUse, !awaitingRail else { return }
@@ -1978,7 +1978,7 @@ struct RingsSettingsSection: View {
             Text("Or right-click the rail.").opacity(saved.showOverlay ? 1 : 0.45)
         }
         .accessibilityLabel("Rail view")
-        .help("Only what needs me keeps the agents ring on the rail and adds each other ring while it needs you.")
+        .help("Only what needs me keeps the agents ring on the rail and adds each other ring while it needs you. Point at the rail for all of them.")
         .disabled(!saved.showOverlay)
         Text("Drag or throw the usage rings to any screen edge; top and bottom arrange horizontally. Throw them into their own edge to minimize them to a sliver, and click it to bring them back.")
             .font(.caption).foregroundStyle(.pulseSecondary)
