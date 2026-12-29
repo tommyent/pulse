@@ -371,21 +371,21 @@ mod tests {
     fn no_file_no_film() {
         let folder = std::env::temp_dir().join(format!("pulse-films-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let christmas = &HOLIDAYS[1];
+        let holiday = &HOLIDAYS[0];
         let ctx = Context::default();
         for still in [false, true] {
-            assert!(Film::open(&ctx, ViewportId::ROOT, &folder, christmas, still, 60.0).is_none());
+            assert!(Film::open(&ctx, ViewportId::ROOT, &folder, holiday, still, 60.0).is_none());
         }
         // one that is there but isn't a film: it opens, fails, and the break carries on
-        std::fs::write(folder.join("holiday-christmas.mp4"), b"not a film").unwrap();
-        assert!(file(&folder, christmas, true).is_none());
-        let film = Film::open(&ctx, ViewportId::ROOT, &folder, christmas, false, 60.0).unwrap();
+        std::fs::write(folder.join("holiday-new-year.mp4"), b"not a film").unwrap();
+        assert!(file(&folder, holiday, true).is_none());
+        let film = Film::open(&ctx, ViewportId::ROOT, &folder, holiday, false, 60.0).unwrap();
         let since = Instant::now();
         while !film.failed() && since.elapsed() < Duration::from_secs(20) {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(film.failed());
-        std::fs::remove_file(folder.join("holiday-christmas.mp4")).unwrap();
+        std::fs::remove_file(folder.join("holiday-new-year.mp4")).unwrap();
         std::fs::remove_dir(&folder).unwrap();
     }
 
@@ -393,11 +393,11 @@ mod tests {
     fn with_animations_off_the_still_shows_instead() {
         let folder = std::env::temp_dir().join(format!("pulse-still-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let poster = folder.join("holiday-christmas-poster.jpg");
+        let poster = folder.join("holiday-new-year-poster.jpg");
         // off Windows only PNGs are read, and they are known by their contents
         std::fs::write(&poster, include_bytes!("../../../../docs/screenshots/rail-collapsed.png")).unwrap();
         let ctx = Context::default();
-        let mut film = Film::open(&ctx, ViewportId::ROOT, &folder, &HOLIDAYS[1], true, 60.0).unwrap();
+        let mut film = Film::open(&ctx, ViewportId::ROOT, &folder, &HOLIDAYS[0], true, 60.0).unwrap();
         let since = Instant::now();
         while film.frame(&ctx).is_none() && since.elapsed() < Duration::from_secs(20) {
             std::thread::sleep(Duration::from_millis(10));

@@ -173,18 +173,15 @@ pub struct Holiday {
     pub colors: Colors,
 }
 
-pub static HOLIDAYS: [Holiday; 2] = [
-    Holiday { name: "thanksgiving", video: "holiday-thanksgiving", colors: Colors { glow: 0xC8553D, bar: 0xE8B04A } },
-    Holiday { name: "christmas", video: "holiday-christmas", colors: Colors { glow: 0x526EA8, bar: 0xFFD68B } },
-];
+pub static HOLIDAYS: [Holiday; 1] =
+    [Holiday { name: "new-year", video: "holiday-new-year", colors: Colors { glow: 0xD9784A, bar: 0xFFC48A } }];
 
 impl Holiday {
     /// The holiday on `day`, or the one named by `simulated` (for testing on any day).
     pub fn on(day: &Civil, simulated: Option<&str>) -> Option<&'static Holiday> {
-        let name = simulated.or(match (day.month, day.day) {
-            // US Thanksgiving: the fourth Thursday of November
-            (11, 22..=28) if day.weekday == 4 => Some("thanksgiving"),
-            (12, 24 | 25) => Some("christmas"),
+        let name = simulated.or(match (day.year, day.month, day.day) {
+            // New Year's Eve and New Year's Day. The film says 2027, so it plays for that new year only.
+            (2026, 12, 31) | (2027, 1, 1) => Some("new-year"),
             _ => None,
         })?;
         HOLIDAYS.iter().find(|h| h.name == name)
@@ -321,24 +318,19 @@ mod tests {
             let at = from_unix(crate::time::unix_secs(day) + secs);
             Holiday::on(&Civil::at(at, 0), simulated).map(|h| h.name)
         };
-        assert_eq!(on(2026, 10, 31, 0.0, None), None);
-        assert_eq!(on(2026, 11, 26, 0.0, None), Some("thanksgiving"));
-        assert_eq!(on(2025, 11, 27, 0.0, None), Some("thanksgiving"));
-        // the latest and the earliest it can be
-        assert_eq!(on(2024, 11, 28, 0.0, None), Some("thanksgiving"));
-        assert_eq!(on(2024, 11, 21, 0.0, None), None);
-        assert_eq!(on(2029, 11, 22, 0.0, None), Some("thanksgiving"));
-        assert_eq!(on(2026, 11, 19, 0.0, None), None);
-        assert_eq!(on(2026, 11, 27, 0.0, None), None);
-        for year in [2026, 2027] {
-            assert_eq!(on(year, 12, 24, -1.0, None), None);
-            assert_eq!(on(year, 12, 24, 0.0, None), Some("christmas"));
-            assert_eq!(on(year, 12, 26, -1.0, None), Some("christmas"));
-            assert_eq!(on(year, 12, 26, 0.0, None), None);
+        // past films have left the app
+        assert_eq!(on(2026, 11, 26, 0.0, None), None);
+        assert_eq!(on(2026, 12, 25, 0.0, None), None);
+        assert_eq!(on(2026, 12, 31, -1.0, None), None);
+        assert_eq!(on(2026, 12, 31, 0.0, None), Some("new-year"));
+        assert_eq!(on(2027, 1, 2, -1.0, None), Some("new-year"));
+        assert_eq!(on(2027, 1, 2, 0.0, None), None);
+        // the film says 2027: it never welcomes another year
+        for (y, m, d) in [(2026, 1, 1), (2027, 12, 31), (2028, 1, 1)] {
+            assert_eq!(on(y, m, d, 0.0, None), None);
         }
-        assert_eq!(on(2026, 3, 3, 0.0, Some("thanksgiving")), Some("thanksgiving"));
-        assert_eq!(on(2026, 3, 3, 0.0, Some("christmas")), Some("christmas"));
-        assert_eq!(on(2026, 12, 25, 0.0, Some("nope")), None);
+        assert_eq!(on(2026, 3, 3, 0.0, Some("new-year")), Some("new-year"));
+        assert_eq!(on(2026, 12, 31, 0.0, Some("nope")), None);
         // a short break plays the film's ending, also when the film loaded late
         assert_eq!(Holiday::start(25.8, 20.0), 25.8 - 20.0);
         assert_eq!(Holiday::start(25.8, 14.5), 25.8 - 14.5);

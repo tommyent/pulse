@@ -121,19 +121,16 @@ struct BreakHoliday: Equatable {
     static func == (a: Self, b: Self) -> Bool { a.name == b.name }
 
     static let all = [
-        // US Thanksgiving: the fourth Thursday of November
-        BreakHoliday(name: "thanksgiving", video: "holiday-thanksgiving", glow: 0xC8553D, bar: 0xE8B04A) {
-            $0.month == 11 && $0.weekday == 5 && $0.weekdayOrdinal == 4
-        },
-        BreakHoliday(name: "christmas", video: "holiday-christmas", glow: 0x526EA8, bar: 0xFFD68B) {
-            $0.month == 12 && ($0.day == 24 || $0.day == 25)
+        // New Year's Eve and New Year's Day. The film says 2027, so it plays for that new year only.
+        BreakHoliday(name: "new-year", video: "holiday-new-year", glow: 0xD9784A, bar: 0xFFC48A) {
+            ($0.year, $0.month, $0.day) == (2026, 12, 31) || ($0.year, $0.month, $0.day) == (2027, 1, 1)
         },
     ]
 
     /// The holiday on `date`, or the one named by `simulated` (for testing on any day).
     static func on(_ date: Date, calendar: Calendar = Calendar(identifier: .gregorian), simulated: String? = nil) -> BreakHoliday? {
         if let simulated { return all.first { $0.name == simulated } }
-        let c = calendar.dateComponents([.month, .day, .weekday, .weekdayOrdinal], from: date)
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
         return all.first { $0.matches(c) }
     }
 

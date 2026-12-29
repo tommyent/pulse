@@ -413,21 +413,19 @@ enum BreakChecks {
     static func holidays() {
         let cal = Calendar(identifier: .gregorian)
         func day(_ y: Int, _ m: Int, _ d: Int) -> Date { cal.date(from: DateComponents(year: y, month: m, day: d, hour: 9))! }
-        assert(BreakHoliday.on(day(2026, 10, 31), calendar: cal) == nil)
-        assert(BreakHoliday.on(day(2026, 11, 26), calendar: cal)?.name == "thanksgiving")   // fourth Thursday
-        assert(BreakHoliday.on(day(2025, 11, 27), calendar: cal)?.name == "thanksgiving")
-        assert(BreakHoliday.on(day(2026, 11, 19), calendar: cal) == nil && BreakHoliday.on(day(2026, 11, 27), calendar: cal) == nil)
-        assert(BreakHoliday.on(day(2026, 3, 3), calendar: cal, simulated: "thanksgiving")?.name == "thanksgiving")
-        for year in [2026, 2027] {
-            let eve = cal.startOfDay(for: day(year, 12, 24))
-            let after = cal.startOfDay(for: day(year, 12, 26))
-            assert(BreakHoliday.on(eve.addingTimeInterval(-1), calendar: cal) == nil)
-            assert(BreakHoliday.on(eve, calendar: cal)?.video == "holiday-christmas")
-            assert(BreakHoliday.on(after.addingTimeInterval(-1), calendar: cal)?.video == "holiday-christmas")
-            assert(BreakHoliday.on(after, calendar: cal) == nil)
+        // past films have left the app
+        assert(BreakHoliday.on(day(2026, 11, 26), calendar: cal) == nil && BreakHoliday.on(day(2026, 12, 25), calendar: cal) == nil)
+        let eve = cal.startOfDay(for: day(2026, 12, 31)), after = cal.startOfDay(for: day(2027, 1, 2))
+        assert(BreakHoliday.on(eve.addingTimeInterval(-1), calendar: cal) == nil)
+        assert(BreakHoliday.on(eve, calendar: cal)?.video == "holiday-new-year")
+        assert(BreakHoliday.on(after.addingTimeInterval(-1), calendar: cal)?.video == "holiday-new-year")
+        assert(BreakHoliday.on(after, calendar: cal) == nil)
+        // the film says 2027: it never welcomes another year
+        for (year, month, day_) in [(2026, 1, 1), (2027, 12, 31), (2028, 1, 1)] {
+            assert(BreakHoliday.on(day(year, month, day_), calendar: cal) == nil)
         }
-        assert(BreakHoliday.on(day(2026, 3, 3), calendar: cal, simulated: "christmas")?.video == "holiday-christmas")
-        assert(BreakHoliday.on(day(2026, 10, 31), calendar: cal, simulated: "nope") == nil)
+        assert(BreakHoliday.on(day(2026, 3, 3), calendar: cal, simulated: "new-year")?.video == "holiday-new-year")
+        assert(BreakHoliday.on(day(2026, 12, 31), calendar: cal, simulated: "nope") == nil)
         assert(BreakHoliday.start(duration: 25.8, left: 20) == 25.8 - 20 && BreakHoliday.start(duration: 25.8, left: 300) == 0)
         assert(BreakHoliday.start(duration: 25.8, left: 14.5) == 25.8 - 14.5)   // the video loaded late: still the ending
         assert(Set(BreakHoliday.all.map(\.name)).count == BreakHoliday.all.count)

@@ -15,7 +15,7 @@ extension UserDefaults {
     @objc dynamic var simulatedBreak: String? { string(forKey: "simulatedBreak") }
     /// Shows this text as every break's idea, for testing and screenshots: `defaults write io.github.tommyent.pulse simulatedIdea "…"`.
     var simulatedIdea: String? { string(forKey: "simulatedIdea") }
-    /// Dresses every break as this holiday, for testing on any day: `defaults write io.github.tommyent.pulse simulatedHoliday thanksgiving`.
+    /// Dresses every break as this holiday, for testing on any day: `defaults write io.github.tommyent.pulse simulatedHoliday new-year`.
     var simulatedHoliday: String? { string(forKey: "simulatedHoliday") }
     /// Pins the scene for testing, using its BreakBackdrop raw value.
     var simulatedBreakBackdrop: BreakBackdrop? { string(forKey: "simulatedBreakBackdrop").flatMap(BreakBackdrop.init(rawValue:)) }

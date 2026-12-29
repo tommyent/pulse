@@ -133,7 +133,7 @@ impl Week {
             return match name {
                 "halloween" => Some(Self::Halloween),
                 "thanksgiving" => Some(Self::Thanksgiving),
-                "christmas" | "december" => Some(Self::December),
+                "new-year" | "december" => Some(Self::December),
                 _ => None,
             };
         }

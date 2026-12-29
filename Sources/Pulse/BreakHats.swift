@@ -64,7 +64,7 @@ enum BreakHatWeek: String, CaseIterable {
 
     /// `simulated`: a holiday name for testing on any day, as `simulatedHoliday` gives it.
     static func on(_ date: Date, calendar: Calendar = Calendar(identifier: .gregorian), simulated: String? = nil) -> BreakHatWeek? {
-        if let simulated { return simulated == "christmas" ? .december : BreakHatWeek(rawValue: simulated) }
+        if let simulated { return simulated == "new-year" ? .december : BreakHatWeek(rawValue: simulated) }
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         guard let month = c.month, let day = c.day else { return nil }
         switch month {

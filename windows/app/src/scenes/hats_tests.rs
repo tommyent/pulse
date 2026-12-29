@@ -58,7 +58,7 @@ fn the_weeks_the_floor_dresses_up() {
     }
     let may = Civil { year: 2026, month: 5, day: 5, weekday: 2, hour: 12, minute: 0, second: 0 };
     assert_eq!(Week::on(&may, Some("halloween")), halloween);
-    assert_eq!(Week::on(&may, Some("christmas")), december);
+    assert_eq!(Week::on(&may, Some("new-year")), december);
     assert_eq!(Week::on(&may, Some("nope")), None);
 }
 

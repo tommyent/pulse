@@ -269,7 +269,7 @@ fn the_window_rests_between_frames() {
 
 #[test]
 fn a_holiday_without_its_film_is_any_other_day() {
-    let holiday = BreakScreen { holiday: Some(&HOLIDAYS[1]), ..screen(Backdrop::ThreeFolds) };
+    let holiday = BreakScreen { holiday: Some(&HOLIDAYS[0]), ..screen(Backdrop::ThreeFolds) };
     let mut desk = Desk::new(&holiday, &Company::default(), Some(PathBuf::from("no-such-folder")));
     let mut out = desk.settle(1.0);
     out.textures_delta.clear();

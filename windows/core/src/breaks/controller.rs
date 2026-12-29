@@ -777,7 +777,7 @@ mod tests {
         let mut b = open(None, BreakSettings { collection: super::super::Collection::V2, ..on() }, t, None);
         assert!(!b.simulate("lunch", t));
         assert!(b.simulate("backdrops", t));
-        b.simulated.holiday = Some("christmas".into());
+        b.simulated.holiday = Some("new-year".into());
         b.start_now(t);
         let seen: Vec<Backdrop> = (0..7)
             .map(|i| {
@@ -795,7 +795,7 @@ mod tests {
         b.start_now(t + 41.0);
         let screen = b.screen(t + 41.0).unwrap();
         assert_eq!((screen.idea, screen.backdrop), (Some(BreakIdea::own("Stretch")), Backdrop::Eclipse));
-        assert_eq!(screen.holiday.unwrap().name, "christmas");
+        assert_eq!(screen.holiday.unwrap().name, "new-year");
         assert_eq!(b.recent, seen_before); // a stand-in isn't remembered
         // breaks off: the request waits
         assert!(!open(None, BreakSettings::default(), t, None).simulate("micro", t));
@@ -803,8 +803,8 @@ mod tests {
 
     #[test]
     fn todays_holiday_is_by_the_local_date() {
-        // 11 PM on December 23 in New York is already the 24th in UTC
-        let eve = unix_secs(parse_iso8601("2026-12-24T04:00:00Z").unwrap());
+        // 11 PM on December 30 in New York is already the 31st in UTC
+        let eve = unix_secs(parse_iso8601("2026-12-31T04:00:00Z").unwrap());
         let film = |now: f64, holidays| {
             let mut b = open(None, BreakSettings { holidays, ..on() }, now, None);
             b.simulate("micro", now);
@@ -812,7 +812,7 @@ mod tests {
             b.screen(now).unwrap().holiday.map(|h| h.name)
         };
         assert_eq!(film(eve, true), None);
-        assert_eq!(film(eve + 3600.0, true), Some("christmas"));
+        assert_eq!(film(eve + 3600.0, true), Some("new-year"));
         assert_eq!(film(eve + 3600.0, false), None);
     }
 
