@@ -35,7 +35,7 @@ Windows 10 or later. x64 or ARM64.
 
 ## Run it
 
-1. On the [Windows 0.9.0 release](https://github.com/tommyent/pulse/releases/tag/windows-v0.9.0), download the Setup file. Its name ends in `-Setup.exe`, and it is the same file for x64 and ARM64.
+1. On the [Windows 0.10.0 release](https://github.com/tommyent/pulse/releases/tag/windows-v0.10.0), download the Setup file. Its name ends in `-Setup.exe`, and it is the same file for x64 and ARM64.
 2. Open it and choose **Install**. When it is done, open Pulse from the Start menu.
 3. The rings appear at the right edge of the screen. Pulse's icon sits with the hidden icons: click the **^** beside the clock.
 
@@ -43,13 +43,13 @@ To quit, right-click that icon and choose **Quit Pulse**.
 
 Setup installs Pulse for your Windows user, in `%LOCALAPPDATA%\Programs\Pulse`, and doesn't ask for an administrator. It adds Pulse to the Start menu and to Windows' list of installed apps, and it adds no desktop icon and no `PATH` entry. Installing over an older copy closes a running Pulse first. To run `pulse.exe usage`, use its full path, `%LOCALAPPDATA%\Programs\Pulse\pulse.exe`: **Settings → Agents → Usage command** shows the line with it.
 
-**Without Setup.** The same release has a zip for x64 and one for ARM64. Unzip one, keep `pulse-app.exe` and `pulse.exe` in the same folder, and open `pulse-app.exe`. This copy doesn't update itself: a new version is a new zip.
+**Without Setup.** The same release has a zip for x64 and one for ARM64. Unzip one, keep its files together, and open `pulse-app.exe`. This copy doesn't update itself: a new version is a new zip.
 
 ### Updates
 
-**If you installed 0.9.0 with Setup**, download and run the next Setup file manually. Version 0.9.0 can't check for updates.
+**If you installed 0.9.0 with Setup**, download the new Setup file and choose **Install**. Version 0.9.0 can't check for updates. Your settings stay.
 
-In later versions installed with Setup, Pulse asks the second time you open it whether to check for updates once a day. **Check for Updates…** in the menu of Pulse's notification-area icon checks at any time. Pulse installs an update only when its signature matches the key built into Pulse.
+From 0.10.0, in a copy installed with Setup, Pulse asks the second time you open it whether to check for updates once a day. **Check for Updates…** in the menu of Pulse's notification-area icon checks at any time. Pulse installs an update only when its signature matches the key built into Pulse.
 
 ### If Windows stops it
 
