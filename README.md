@@ -23,17 +23,19 @@ Click a picture to see it full size.
 <table>
   <tr>
     <td width="33%" valign="top"><a href="docs/screenshots/usage-card.png"><img src="docs/screenshots/thumbs/usage-card.jpg" width="100%" alt="Claude usage card with forecast lines beside the rail"></a><br><b>Usage rings</b> show limits, reset times and a forecast that starts "At this rate…"</td>
-    <td width="33%" valign="top"><a href="docs/screenshots/agents-card.png"><img src="docs/screenshots/thumbs/agents-card.jpg" width="100%" alt="Agents card beside the rail with sample agents grouped by Mac"></a><br><b>Agents ring</b> tracks <a href="https://www.superlogical.com/rex">Rex</a> agents. Off by default. Turn it on in <b>Settings → Agents</b>, then click the ring or press ⌥⌘K.</td>
+    <td width="33%" valign="top"><a href="docs/screenshots/agents-card.png"><img src="docs/screenshots/thumbs/agents-card.jpg" width="100%" alt="Agents card beside the rail with sample agents grouped by Mac"></a><br><b>Agents ring</b> tracks <a href="https://www.superlogical.com/rex">Rex</a> agents, each by its name and folder. Off by default. Turn it on in <b>Settings → Agents</b>, then click the ring or press ⌥⌘K.</td>
     <td width="33%" valign="top"><a href="docs/screenshots/inbox-card.png"><img src="docs/screenshots/thumbs/inbox-card.jpg" width="100%" alt="Plannotator Inbox card beside the rail"></a><br><b>Inbox ring</b> counts threads waiting on you. Turn it on in <b>Settings → Agents</b> once the Inbox is running. The ring pulses when something new needs you.</td>
   </tr>
   <tr>
     <td valign="top"><a href="docs/screenshots/agents-popup.png"><img src="docs/screenshots/thumbs/agents-popup.jpg" width="100%" alt="Pop-up beside the agents ring with sample approvals and a question"></a><br><b>Agent pop-up</b> opens when an agent waits or fails. Click a row to see that pane in Rex.</td>
     <td valign="top"><a href="docs/screenshots/theme-glacier.webp"><img src="docs/screenshots/thumbs/theme-glacier.jpg" width="100%" alt="Glacier theme with an ice-blue usage card and rail"></a><br><b>Sixteen themes</b>, with Glass, Gloss, Flat and Groove among them. Browse them in <b>Settings → Appearance</b>.</td>
-    <td valign="top"><a href="docs/screenshots/break-screen.png"><img src="docs/screenshots/break-screen.png" width="100%" alt="The break screen in violet"></a><br><b>Breaks</b> cover every display. The cup pauses them, including <b>Indefinitely</b> until you resume.</td>
+    <td valign="top"><a href="docs/screenshots/break-screen.png"><img src="docs/screenshots/break-screen.png" width="100%" alt="The break screen in violet"></a><br><b>Breaks</b> cover every display. The cup pauses them, including <b>Indefinitely</b> until you resume. A film plays behind them on New Year's Eve and New Year's Day.</td>
   </tr>
 </table>
 
 At 98%, 99% and 100% the ring gets a red badge and an alert stays until you dismiss it.
+
+The rings stay small until you point at them. Right-click the rail to keep it expanded, or to show **Only what needs me**.
 
 [All features →](docs/features.md)
 
