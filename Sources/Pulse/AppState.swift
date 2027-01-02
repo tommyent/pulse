@@ -421,6 +421,7 @@ final class AppState: ObservableObject {
 
     func refreshAll(manual: Bool = false) async {
         guard allowLiveFetch else {
+            if manual, flavor.isPreview { UserDefaults.standard.removeObject(forKey: "simulatedSignOut") }
             for id in enabledAccounts { snapshots[id] = PreviewFixtures.snapshot(for: id) }
             if flavor.isPreview { saveSnapshots() }
             return

@@ -671,7 +671,9 @@ enum GrokAdapter {
 /// When Pulse runs agy by itself. agy may open a browser sign-in on any run that can't authenticate, so whenever a run
 /// might have been waiting for one, Pulse waits rather than run it each poll. One rule covers every fetch:
 /// - A usable report, or a Refresh, clears everything below.
-/// - A sign-out (`needsAuth`, from any sign of a sign-in in a run's output or log) pauses until a Refresh.
+/// - A sign-out (`needsAuth`, from any sign of a sign-in in a run's output or log) is never retried by the clock, only
+///   after new activity (below): an outage while agy renews its token reads as one too, and agy may be working again.
+///   Signed out for real, that costs at most one browser tab per agy session.
 /// - Any other attempt without a usable report is a failure, whatever happened: killed, exited with no usage or an
 ///   error, outlived SIGKILL, never answered, couldn't be started safely. From then until a report or a Refresh, Pulse
 ///   allows itself at most three runs without new activity: 15, 30 and 60 minutes after the latest failure when it
@@ -689,7 +691,7 @@ struct AgyPause {
     enum Outcome { case report, signedOut, network, failed, noAttempt }
     private(set) var paused = false
     private var retry = false
-    private var signedOut = false
+    private var signedOut = false   // since a report or Refresh: `failure` is set too, and gets no timed runs
     private var failure: (at: Instant, network: Bool, marker: Date?)?   // the latest failure since a report or Refresh
     private var spent = 0   // runs Pulse allowed itself since then without new activity
     private var timed = false   // this pass is one of them
@@ -707,7 +709,7 @@ struct AgyPause {
     init(restoring hold: Hold?, now: Instant = .now, marker: Date?) {
         lastRead = marker
         guard let hold else { return }
-        if hold.signedOut { signedOut = true } else { failure = (now, hold.network, marker); spent = hold.spent }
+        signedOut = hold.signedOut; failure = (now, hold.network, marker); spent = hold.spent
         paused = true
     }
 
@@ -718,13 +720,13 @@ struct AgyPause {
     mutating func passStarted(now: Instant = .now, marker: Date?) {
         retry = false; timed = false
         if let marker { lastRead = marker }
-        guard !signedOut else { paused = true; return }
         guard var failure else { paused = false; return }
         if failure.marker == nil { failure.marker = lastRead; self.failure = failure }   // the first read since is the baseline
         // activity: only two successful reads that differ
         if let marker, let base = failure.marker, marker != base { paused = false; return }
-        let wait: Duration? = failure.network ? (spent < 3 ? .seconds(15 * 60) * (1 << spent) : nil)
-                                              : (spent == 0 ? .seconds(30 * 60) : nil)
+        let wait: Duration? = signedOut ? nil
+            : failure.network ? (spent < 3 ? .seconds(15 * 60) * (1 << spent) : nil)
+            : (spent == 0 ? .seconds(30 * 60) : nil)
         timed = wait.map { now - failure.at >= $0 } ?? false
         paused = !timed
     }
@@ -736,11 +738,11 @@ struct AgyPause {
         timed = false
         switch outcome {
         case .report: signedOut = false; failure = nil; spent = 0
-        case .signedOut: signedOut = true
+        case .signedOut: signedOut = true; failure = (now, false, lastRead)
         case .network, .failed: failure = (now, outcome == .network, lastRead)
         case .noAttempt: break
         }
-        paused = signedOut || failure != nil
+        paused = failure != nil
     }
 }
 
@@ -749,12 +751,12 @@ struct AgyPause {
 /// a local command: no model prompt, no tokens, no conversation.
 enum AntigravityAdapter {
     /// A run Pulse had to kill, or couldn't start safely: agy may wait there for a browser sign-in it opened itself.
-    static let stalled = "Antigravity CLI stalled, maybe waiting for sign-in. Pulse checks again once agy has run, or click Refresh"
+    static let stalled = "Antigravity CLI stalled, maybe waiting for sign-in. Pulse checks again once agy has run"
     /// A run whose own log shows the network (`cause(of:)`): `AgyPause` tries it again in a while.
-    static let networkTimeout = "Antigravity CLI timed out (network); Pulse tries again in a while, or click Refresh"
-    static let networkError = "Antigravity CLI hit a network error; Pulse tries again in a while, or click Refresh"
-    static let noUsage = "Antigravity CLI returned no usage. Pulse checks again once agy has run, or click Refresh"
-    static let signIn = "Run agy once to sign in to Antigravity, then click Refresh"
+    static let networkTimeout = "Antigravity CLI timed out (network); Pulse tries again in a while"
+    static let networkError = "Antigravity CLI hit a network error; Pulse tries again in a while"
+    static let noUsage = "Antigravity CLI returned no usage. Pulse checks again once agy has run"
+    static let signIn = "Antigravity looks signed out. Run agy to sign in, then check again"
     static let offline = "Offline, Antigravity check skipped"
     static let tooOld = "Update the Antigravity CLI (Pulse is tested with agy 1.5.11)"
 
@@ -1063,10 +1065,15 @@ enum AntigravityAdapter {
 }
 
 /// Made-up typical usage data for Pulse Preview: all four providers healthy, realistic percentages well below 98%.
-/// `defaults write io.github.tommyent.pulse.preview simulatedLimit claude` puts that account's first limit at 99%.
+/// `defaults write io.github.tommyent.pulse.preview simulatedLimit claude` puts that account's first limit at 99%;
+/// `simulatedSignOut -bool true` signs Antigravity out until Check again or Refresh is clicked.
 enum PreviewFixtures {
     static func snapshot(for id: AccountID, now: Date = .now) -> AccountSnapshot {
         var snapshot = typical(id, now: now)
+        if id == .antigravity, UserDefaults.standard.bool(forKey: "simulatedSignOut") {
+            snapshot.health = .needsAuth; snapshot.detail = AntigravityAdapter.signIn; snapshot.windows = []
+            return snapshot
+        }
         if UserDefaults.standard.string(forKey: "simulatedLimit") == id.rawValue { snapshot.windows[0].percentUsed = 99 }
         return snapshot
     }

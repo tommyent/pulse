@@ -453,8 +453,13 @@ impl Settings {
                                         plugs.press_sign_in(id, what);
                                     }
                                 }
-                                Control::Retry if button(ui, "Retry") => service.refresh(),
-                                Control::Retry | Control::None => {}
+                                Control::Retry => {
+                                    let text = if id == ProviderId::Antigravity { "Check again" } else { "Retry" };
+                                    if button(ui, text) {
+                                        service.refresh();
+                                    }
+                                }
+                                Control::None => {}
                             }
                         });
                         let last = before.order.len() - 1;
@@ -590,6 +595,10 @@ impl Control {
         let health = account.map_or(Health::NoData, |p| p.health);
         match id {
             ProviderId::Codex => Self::Label("via Codex CLI"),
+            // its failures hold its polling back, and their text says to check again
+            ProviderId::Antigravity if on && !matches!(health, Health::Ok | Health::MissingClient | Health::NoData) => {
+                Self::Retry
+            }
             ProviderId::Antigravity => Self::Label("via Antigravity CLI"),
             ProviderId::Grok if !matches!(health, Health::Ok | Health::NeedsAuth | Health::NoData) => {
                 if on {
@@ -1439,6 +1448,10 @@ mod tests {
         for (id, on, health, sign_in, expected) in [
             (ProviderId::Codex, true, Health::NeedsAuth, None, Label("via Codex CLI")),
             (ProviderId::Antigravity, false, Health::Ok, None, Label("via Antigravity CLI")),
+            (ProviderId::Antigravity, true, Health::NeedsAuth, None, Retry),
+            (ProviderId::Antigravity, true, Health::Stale, None, Retry),
+            (ProviderId::Antigravity, false, Health::NeedsAuth, None, Label("via Antigravity CLI")),
+            (ProviderId::Antigravity, true, Health::MissingClient, None, Label("via Antigravity CLI")),
             (claude, true, Health::Ok, None, Label("via Claude Code")),
             (claude, true, Health::Stale, None, Label("via Claude Code")),
             (claude, true, Health::Stale, Some(SignIn::Disconnect), disconnect),

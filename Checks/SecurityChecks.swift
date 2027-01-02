@@ -135,7 +135,7 @@ enum SecurityChecks {
         pause.passStarted(marker: m0); pause.update(with: agSnap(.ok, nil), marker: m0)
         assert(pause.paused == false, "a good report never pauses")
         // A stall lifts when agy's activity marker changes after the stalled run ended; without that it gets a single
-        // run half an hour on (monotonic), then waits. A sign-out waits for a Refresh whatever agy does.
+        // run half an hour on (monotonic), then waits. A sign-out lifts only when the marker changes, never by the clock.
         let t0 = ContinuousClock.now, stall = agSnap(.providerError, AntigravityAdapter.stalled)
         func at(_ seconds: Int) -> ContinuousClock.Instant { t0 + .seconds(seconds) }
         var seen = AgyPause()
@@ -185,8 +185,13 @@ enum SecurityChecks {
         assert(churn.paused, "nor is the known value read again after it")
         var out = AgyPause()
         out.passStarted(now: t0, marker: m0); out.update(with: agSnap(.needsAuth, nil), now: t0, marker: m0)
-        out.passStarted(now: at(86_400), marker: m0 + 60)
-        assert(out.paused, "a sign-out stays paused until Refresh, whatever agy does")
+        out.passStarted(now: at(86_400), marker: m0)
+        assert(out.paused, "time alone never lifts a sign-out")
+        out.passStarted(now: at(86_520), marker: m0 + 60)
+        assert(!out.paused, "the owner's own agy use after a sign-out runs it once")
+        out.update(with: agSnap(.needsAuth, nil), now: at(86_520), marker: m0 + 60)
+        out.passStarted(now: at(86_640), marker: m0 + 60)
+        assert(out.paused, "still signed out: that change is spent, so at most one sign-in tab per agy session")
         out.manualRefresh(whileRefreshing: false)
         assert(!out.paused, "a Refresh lifts a sign-out")
         // The poll loop as AppState runs it: a pass every 2 minutes, agy run only when not paused, its nth run's result
@@ -243,6 +248,15 @@ enum SecurityChecks {
         _ = poll(&clicked, to: 300) { _ in netTimeout }
         clicked.manualRefresh(whileRefreshing: false)
         assert(poll(&clicked, from: 302, to: 340) { _ in netTimeout } == [302, 318], "a Refresh gives the budget back")
+        // 2027-01-01: an outage while agy's token needed renewing read as a sign-out, and polling stayed off all day
+        // although the owner's agy worked again twenty minutes later.
+        var mistaken = AgyPause()
+        let recovered = poll(&mistaken, marker: { $0 < 20 ? m0 : m0 + 1 }) { $0 < 1 ? agSnap(.needsAuth, AntigravityAdapter.signIn) : good0 }
+        assert(recovered == [0] + Array(stride(from: 20, through: 24 * 60, by: 2)),
+               "the next agy session ends a mistaken sign-out (\(recovered.prefix(5)))")
+        var blip = AgyPause()
+        assert(poll(&blip, marker: { $0 < 20 ? m0 : m0 + 1 }) { $0 < 1 ? agSnap(.needsAuth, nil) : netTimeout } == [0, 20],
+               "a network failure after a sign-out doesn't hand it timed runs")
         // A killed run's cause, from its output and log. agy logs two not-signed-in lines at every start, working runs
         // too, so those are taken out; any other sign of a sign-in wins over network errors.
         func killed(log: String, out: String = "", survived: Bool = false, complete: Bool = true) -> AntigravityAdapter.Cause {
@@ -352,7 +366,7 @@ enum SecurityChecks {
         // A failure after a good report keeps the windows, shown stale with the failure's own reason.
         var good = agSnap(.ok, nil); good.windows = [UsageWindow(id: "weekly_all", label: "Weekly", percentUsed: 40, resetsAt: nil)]
         let stalled = agSnap(.providerError, AntigravityAdapter.stalled).staleKeeping(good)
-        assert(stalled.health == .stale && stalled.windows.count == 1 && stalled.healthMessage?.contains("click Refresh") == true,
+        assert(stalled.health == .stale && stalled.windows.count == 1 && stalled.healthMessage?.contains("checks again once agy has run") == true,
                "a stall after a good report still says what to do (got \(stalled.healthMessage ?? "nil"))")
         assert(good.staleKeeping(good).healthMessage?.hasPrefix("Stale — last updated") == true, "no reason, no suffix")
         // A relaunch: AppState saves the gate's own hold in state.json and restores it at launch, round-tripped here
@@ -375,8 +389,10 @@ enum SecurityChecks {
         assert(afterSpent.paused, "a budget spent before the quit stays spent after it")
         var signedOutOnce = AgyPause(); signedOutOnce.update(with: agSnap(.needsAuth, AntigravityAdapter.signIn), now: t0, marker: m0)
         var afterSignOut = try relaunched(signedOutOnce)
-        afterSignOut.passStarted(now: at(86_400), marker: m0 + 1)
-        assert(afterSignOut.paused, "a saved sign-out waits for a Refresh after a relaunch")
+        afterSignOut.passStarted(now: at(86_400), marker: m0)
+        assert(afterSignOut.paused, "a saved sign-out still holds after a relaunch")
+        afterSignOut.passStarted(now: at(86_520), marker: m0 + 1)
+        assert(!afterSignOut.paused, "until the owner's own agy use")
         var afterGood = try relaunched(AgyPause())
         afterGood.passStarted(now: at(1), marker: m0)
         assert(!afterGood.paused && AgyPause().hold == nil, "with nothing held, agy runs at launch")

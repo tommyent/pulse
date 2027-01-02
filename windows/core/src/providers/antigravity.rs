@@ -14,12 +14,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 /// A run Pulse had to end, or couldn't start safely: agy may wait there for a browser sign-in it opened itself.
-pub const STALLED: &str =
-    "Antigravity CLI stalled, maybe waiting for sign-in. Pulse checks again once agy has run, or click Refresh";
-pub const NETWORK_TIMEOUT: &str = "Antigravity CLI timed out (network); Pulse tries again in a while, or click Refresh";
-pub const NETWORK_ERROR: &str = "Antigravity CLI hit a network error; Pulse tries again in a while, or click Refresh";
-pub const NO_USAGE: &str = "Antigravity CLI returned no usage. Pulse checks again once agy has run, or click Refresh";
-pub const SIGN_IN: &str = "Run agy once to sign in to Antigravity, then click Refresh";
+pub const STALLED: &str = "Antigravity CLI stalled, maybe waiting for sign-in. Pulse checks again once agy has run";
+pub const NETWORK_TIMEOUT: &str = "Antigravity CLI timed out (network); Pulse tries again in a while";
+pub const NETWORK_ERROR: &str = "Antigravity CLI hit a network error; Pulse tries again in a while";
+pub const NO_USAGE: &str = "Antigravity CLI returned no usage. Pulse checks again once agy has run";
+pub const SIGN_IN: &str = "Antigravity looks signed out. Run agy to sign in, then check again";
 pub const OFFLINE: &str = "Offline, Antigravity check skipped";
 pub const TOO_OLD: &str = "Update the Antigravity CLI (Pulse is tested with agy 1.5.11)";
 
@@ -46,7 +45,8 @@ pub fn outcome(snap: &AccountSnapshot) -> Outcome {
 
 /// When Pulse runs agy by itself, ported from the Mac's `AgyPause`:
 /// - A usable report, or a Refresh, clears everything.
-/// - A sign-out pauses until a Refresh.
+/// - A sign-out is never retried by the clock, only after new activity (below): an outage while agy renews its token
+///   reads as one too. Signed out for real, that costs at most one browser tab per agy session.
 /// - Any other attempt without a report is a failure. Until a report or a Refresh, Pulse allows itself at most three runs
 ///   without new activity: 15, 30 and 60 minutes after the latest failure when it was the network, and only one, half
 ///   an hour on, after any other failure.
@@ -57,6 +57,7 @@ pub fn outcome(snap: &AccountSnapshot) -> Outcome {
 pub struct AgyPause {
     pub paused: bool,
     retry: bool,
+    /// Since a report or Refresh: `failure` is set too, and gets no timed runs.
     signed_out: bool,
     /// The latest failure since a report or Refresh: when, whether it was the network, the marker then.
     failure: Option<(Instant, bool, Option<SystemTime>)>,
@@ -77,12 +78,9 @@ impl AgyPause {
     pub fn restoring(hold: Option<AgyHold>, now: Instant, marker: Option<SystemTime>) -> AgyPause {
         let mut p = AgyPause { last_read: marker, ..Default::default() };
         if let Some(hold) = hold {
-            if hold.signed_out {
-                p.signed_out = true;
-            } else {
-                p.failure = Some((now, hold.network, marker));
-                p.spent = hold.spent;
-            }
+            p.signed_out = hold.signed_out;
+            p.failure = Some((now, hold.network, marker));
+            p.spent = hold.spent;
             p.paused = true;
         }
         p
@@ -104,10 +102,6 @@ impl AgyPause {
         if marker.is_some() {
             self.last_read = marker;
         }
-        if self.signed_out {
-            self.paused = true;
-            return;
-        }
         let Some((at, network, mut base)) = self.failure else {
             self.paused = false;
             return;
@@ -123,6 +117,7 @@ impl AgyPause {
             return;
         }
         let wait = match (network, self.spent) {
+            _ if self.signed_out => None,
             (true, s) if s < 3 => Some(Duration::from_secs(15 * 60) * (1 << s)),
             (false, 0) => Some(Duration::from_secs(30 * 60)),
             _ => None,
@@ -149,13 +144,16 @@ impl AgyPause {
                 self.failure = None;
                 self.spent = 0;
             }
-            Outcome::SignedOut => self.signed_out = true,
+            Outcome::SignedOut => {
+                self.signed_out = true;
+                self.failure = Some((now, false, self.last_read));
+            }
             Outcome::Network | Outcome::Failed => {
                 self.failure = Some((now, outcome == Outcome::Network, self.last_read))
             }
             Outcome::NoAttempt => {}
         }
-        self.paused = self.signed_out || self.failure.is_some();
+        self.paused = self.failure.is_some();
     }
 }
 
@@ -810,7 +808,7 @@ mod tests {
     }
 
     #[test]
-    fn other_failures_allow_one_run_and_sign_outs_wait_for_refresh() {
+    fn other_failures_allow_one_run_and_sign_outs_wait_for_activity_or_refresh() {
         let t0 = Instant::now();
         let mut p = AgyPause::default();
         p.update(&agy_snap(Health::ProviderError, STALLED), t0, None);
@@ -823,12 +821,24 @@ mod tests {
         let mut s = AgyPause::default();
         s.update(&agy_snap(Health::NeedsAuth, SIGN_IN), t0, None);
         s.pass_started(t0 + Duration::from_secs(100 * 3600), Some(from_unix(5.0)));
-        assert!(s.paused, "only a Refresh");
+        assert!(s.paused, "no run by the clock, and a first read is only the baseline");
+        s.pass_started(t0, Some(from_unix(6.0)));
+        assert!(!s.paused, "the owner's own agy use allows one");
+        s.update(&agy_snap(Health::ProviderError, NETWORK_ERROR), t0, Some(from_unix(6.0)));
+        s.pass_started(t0 + Duration::from_secs(100 * 3600), Some(from_unix(6.0)));
+        assert!(s.paused, "a network failure after a sign-out doesn't hand it timed runs");
+        assert_eq!(s.hold(), Some(AgyHold { signed_out: true, network: false, spent: 0 }));
         s.manual_refresh(false);
         s.pass_started(t0, None);
         assert!(!s.paused);
-        let restored = AgyPause::restoring(Some(AgyHold { signed_out: true, network: false, spent: 0 }), t0, None);
-        assert!(restored.paused);
+        let mut restored = AgyPause::restoring(s.hold(), t0, Some(from_unix(6.0)));
+        assert!(!restored.paused, "a Refresh leaves nothing to restore");
+        let out = Some(AgyHold { signed_out: true, network: false, spent: 0 });
+        restored = AgyPause::restoring(out, t0, Some(from_unix(6.0)));
+        restored.pass_started(t0 + Duration::from_secs(100 * 3600), Some(from_unix(6.0)));
+        assert!(restored.paused, "a saved sign-out still holds after a relaunch");
+        restored.pass_started(t0, Some(from_unix(7.0)));
+        assert!(!restored.paused, "until the owner's own agy use");
     }
 
     #[test]

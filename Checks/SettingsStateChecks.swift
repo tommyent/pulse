@@ -689,6 +689,14 @@ enum SettingsStateChecks {
                "aged .ok Grok web reading must keep Disconnect when disabled")
         assert(SettingsView.accountSubtitle(enabled: true, control: .disconnect, snapshot: agedGrok.displaySnapshot())?.hasPrefix("Stale — last updated") == true,
                "aged .ok Grok subtitle still reports stale")
+        // 2027-01-01: Antigravity's row told the owner to click a Refresh that wasn't there
+        let agyOut = AccountSnapshot(id: .antigravity, displayName: "Antigravity", planLabel: "Google",
+                                     health: .needsAuth, windows: [], fetchedAt: .now, source: .cliStatus, detail: AntigravityAdapter.signIn)
+        assert(SettingsView.accountControl(for: .antigravity, enabled: true, snapshot: agyOut) == .checkAgain)
+        assert(SettingsView.accountControl(for: .antigravity, enabled: false, snapshot: agyOut) == .label("via Antigravity CLI"),
+               "a switched-off account isn't checked, so it offers no check")
+        var agyFine = agyOut; agyFine.health = .ok
+        assert(SettingsView.accountControl(for: .antigravity, enabled: true, snapshot: agyFine) == .label("via Antigravity CLI"))
         let claudeOffControl = SettingsView.accountControl(for: .claude, enabled: false, snapshot: nil)
         assert(claudeOffControl == .connect)
         let claudeOffSub = SettingsView.accountSubtitle(enabled: false, control: claudeOffControl, snapshot: nil)

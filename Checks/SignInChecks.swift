@@ -38,6 +38,12 @@ enum SignInChecks {
         assert(snapshot(.codex, .needsAuth).healthMessage == codexMessage)
         assert(snapshot(.codex, .needsAuth).connectTitle == nil, "Codex signs in only through its CLI")
         assert(snapshot(.antigravity, .needsAuth, detail: "Run agy once").connectTitle == nil)
+        // agy signs in by itself, so its failures offer another check instead, wherever the message shows
+        for health in [Health.needsAuth, .providerError, .stale] {
+            assert(snapshot(.antigravity, health).canCheckAgain, "Antigravity \(health) has nothing to click")
+        }
+        assert(!snapshot(.antigravity, .ok).canCheckAgain && !snapshot(.antigravity, .missingClient).canCheckAgain)
+        for id in AccountID.allCases where id != .antigravity { assert(!snapshot(id, .needsAuth).canCheckAgain, "\(id)") }
         let grok = snapshot(.grok, .needsAuth, detail: GrokError.noCLIAuth.description)
         assert(grok.healthMessage == GrokError.noCLIAuth.description, "an adapter's own reason wins")
         assert(grok.connectTitle == "Connect Grok…")

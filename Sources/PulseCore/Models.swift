@@ -456,6 +456,9 @@ public struct AccountSnapshot: Codable, Identifiable, Sendable {
     public var connectTitle: String? {
         health == .needsAuth && (id == .claude || id == .grok) ? "Connect \(displayName)…" : nil
     }
+
+    /// Antigravity's failures hold its polling back (`AgyPause`), so their message gets a button that checks at once.
+    public var canCheckAgain: Bool { id == .antigravity && health != .ok && health != .missingClient }
 }
 
 

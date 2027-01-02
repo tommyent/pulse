@@ -565,7 +565,8 @@ struct BubbleShape: Shape {
     }
 }
 
-/// The usage card's and the menu bar popover's way to sign in, for the accounts Pulse can sign in itself.
+/// The usage card's and the menu bar popover's button under a failure: sign in, for the accounts Pulse can sign in itself,
+/// or check again.
 struct ConnectButton: View {
     let snapshot: AccountSnapshot
 
@@ -575,7 +576,19 @@ struct ConnectButton: View {
                 let present = snapshot.id == .claude ? WebLogin.presentClaude : WebLogin.presentGrok
                 present { Task { await AppState.shared?.refreshAll() } }
             }
+        } else if snapshot.canCheckAgain, let state = AppState.shared {
+            CheckAgainButton(state: state)
         }
+    }
+}
+
+/// The menu bar's Refresh, beside the message that asks for it.
+struct CheckAgainButton: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        Button(state.refreshing ? "Checking…" : "Check again") { Task { await state.refreshAll(manual: true) } }
+            .disabled(state.refreshing)
     }
 }
 
@@ -1570,7 +1583,7 @@ struct MenuBarPopover: View {
                                     Text(msg).font(.caption).foregroundStyle(.pulseSecondary)
                                         .fixedSize(horizontal: false, vertical: true)   // wraps: a failure's reason is the part you need
                                 }
-                                if PulseFlavor.current.isRealApp {
+                                if PulseFlavor.current.isRealApp || snap.canCheckAgain {
                                     ConnectButton(snapshot: snap)
                                 }
                             }
@@ -1817,6 +1830,8 @@ struct SettingsView: View {
                                     .help(Self.accountConnectHelp(for: id, enabled: enabled))
                                 case .retry:
                                     Button("Retry") { Task { await state.refreshAll() } }
+                                case .checkAgain:
+                                    CheckAgainButton(state: state)
                                 case .none:
                                     EmptyView()
                                 }
@@ -1906,10 +1921,12 @@ struct SettingsView: View {
         case connect
         case disconnect
         case retry
+        case checkAgain
         case none
     }
 
     static func accountControl(for id: AccountID, enabled: Bool, snapshot: AccountSnapshot?, preview: Bool = PulseStorage.isPreview) -> AccountControl {
+        if enabled, snapshot?.canCheckAgain == true { return .checkAgain }
         if preview { return .label("Sample data") }
         switch id {
         case .claude:
