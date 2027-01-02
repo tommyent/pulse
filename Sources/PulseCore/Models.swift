@@ -431,8 +431,16 @@ public struct AccountSnapshot: Codable, Identifiable, Sendable {
             : fetchedAt.formatted(date: .abbreviated, time: .shortened)
     }
 
+    public static let antigravitySignIn = "Antigravity looks signed out. Run agy to sign in, then check again"
+
     public func healthMessage(at now: Date) -> String? {
-        switch health {
+        // A pause can keep an older build's instructions on screen indefinitely.
+        var detail = self.detail
+        if id == .antigravity {
+            if detail == "Run agy once to sign in to Antigravity, then click Refresh" { detail = Self.antigravitySignIn }
+            if detail?.hasSuffix(", or click Refresh") == true { detail?.removeLast(", or click Refresh".count) }
+        }
+        return switch health {
         case .ok: nil
         case .needsAuth: detail ?? signInMessage
         case .missingClient: "Install \(displayName) CLI"

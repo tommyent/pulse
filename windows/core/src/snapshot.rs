@@ -375,17 +375,25 @@ impl AccountSnapshot {
 
     /// Why there are no fresh numbers, in words; `None` when the health is `Ok`. `health` is the shown health.
     pub fn health_message(&self, health: Health, now: SystemTime, clock: &dyn LocalClock) -> Option<String> {
+        // A pause can keep an older build's instructions on screen indefinitely.
+        let detail = match (self.id, self.detail.as_deref()) {
+            (ProviderId::Antigravity, Some("Run agy once to sign in to Antigravity, then click Refresh")) => {
+                Some(crate::providers::antigravity::SIGN_IN)
+            }
+            (ProviderId::Antigravity, Some(d)) => Some(d.strip_suffix(", or click Refresh").unwrap_or(d)),
+            (_, d) => d,
+        };
         match health {
             Health::Ok | Health::NoData => None,
-            Health::NeedsAuth => Some(self.detail.clone().unwrap_or_else(|| self.sign_in_message().to_owned())),
+            Health::NeedsAuth => Some(detail.unwrap_or_else(|| self.sign_in_message()).to_owned()),
             Health::MissingClient => Some(format!("Install {} CLI", self.display_name)),
             Health::Stale => Some(format!(
                 "Stale — last updated {}{}",
                 last_updated(self.fetched_at, now, clock),
-                self.detail.as_ref().map(|d| format!(". {d}")).unwrap_or_default()
+                detail.map(|d| format!(". {d}")).unwrap_or_default()
             )),
             Health::ProviderError => {
-                Some(self.detail.clone().unwrap_or_else(|| format!("{} usage unavailable", self.display_name)))
+                Some(detail.map(str::to_owned).unwrap_or_else(|| format!("{} usage unavailable", self.display_name)))
             }
         }
     }
@@ -686,6 +694,19 @@ mod tests {
         let newer =
             Json::parse(r#"{"id":"gemini","displayName":"G","health":"ok","fetchedAt":0,"windows":[]}"#).unwrap();
         assert_eq!(AccountSnapshot::from_json(&newer), None);
+    }
+
+    #[test]
+    fn saved_antigravity_errors_use_the_current_instructions() {
+        use crate::providers::antigravity::{SIGN_IN, STALLED};
+        let clock = FixedClock { offset_secs: 0, hour24: false };
+        let mut s = AccountSnapshot::new(ProviderId::Antigravity, "", Health::NeedsAuth, at(0.0), Source::CliStatus);
+        s.detail = Some("Run agy once to sign in to Antigravity, then click Refresh".into());
+        assert_eq!(s.health_message(s.health, at(0.0), &clock).as_deref(), Some(SIGN_IN));
+        s.detail = Some(format!("{STALLED}, or click Refresh"));
+        for health in [Health::ProviderError, Health::Stale] {
+            assert!(s.health_message(health, at(0.0), &clock).unwrap().ends_with(STALLED));
+        }
     }
 
     #[test]

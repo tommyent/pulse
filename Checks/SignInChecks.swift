@@ -61,6 +61,14 @@ enum SignInChecks {
         let old = try JSONDecoder().decode(AccountSnapshot.self, from: saved)
         assert(old.healthMessage == codexMessage)
 
+        // A saved pause can keep the previous build's message on screen until the user acts.
+        let oldSignIn = snapshot(.antigravity, .needsAuth, detail: "Run agy once to sign in to Antigravity, then click Refresh")
+        assert(oldSignIn.healthMessage == AntigravityAdapter.signIn, oldSignIn.healthMessage ?? "nil")
+        for health in [Health.providerError, .stale] {
+            let cached = snapshot(.antigravity, health, detail: AntigravityAdapter.stalled + ", or click Refresh")
+            assert(cached.healthMessage?.hasSuffix(AntigravityAdapter.stalled) == true, cached.healthMessage ?? "nil")
+        }
+
         // Before the first fetch nothing is known: no account asks for a sign-in or offers one
         for id in AccountID.allCases {
             let checking = AccountSnapshot.checking(id)

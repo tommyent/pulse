@@ -756,7 +756,7 @@ enum AntigravityAdapter {
     static let networkTimeout = "Antigravity CLI timed out (network); Pulse tries again in a while"
     static let networkError = "Antigravity CLI hit a network error; Pulse tries again in a while"
     static let noUsage = "Antigravity CLI returned no usage. Pulse checks again once agy has run"
-    static let signIn = "Antigravity looks signed out. Run agy to sign in, then check again"
+    static let signIn = AccountSnapshot.antigravitySignIn
     static let offline = "Offline, Antigravity check skipped"
     static let tooOld = "Update the Antigravity CLI (Pulse is tested with agy 1.5.11)"
 
