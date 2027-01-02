@@ -257,6 +257,18 @@ enum SecurityChecks {
         var blip = AgyPause()
         assert(poll(&blip, marker: { $0 < 20 ? m0 : m0 + 1 }) { $0 < 1 ? agSnap(.needsAuth, nil) : netTimeout } == [0, 20],
                "a network failure after a sign-out doesn't hand it timed runs")
+        // Other programs start agy too (about 90 times in one day on the owner's Macs), and each start looks like the
+        // owner's: really signed out, every run it allowed could open another sign-in tab.
+        var busyMac = AgyPause()
+        let signedOut = agSnap(.needsAuth, AntigravityAdapter.signIn)
+        let everyTen: (Int) -> Date? = { m0 + Double($0 / 10) }
+        let tabs = poll(&busyMac, marker: everyTen) { _ in signedOut }
+        assert(tabs == [0, 10, 20, 30], "a sign-out gets three more runs in all, however often agy is started (\(tabs.prefix(8)))")
+        busyMac.manualRefresh(whileRefreshing: false)
+        assert(poll(&busyMac, from: 1442, to: 1500, marker: everyTen) { $0 < 1 ? signedOut : good0 }.prefix(3) == [1442, 1450, 1452],
+               "a Refresh gives them back, and a good report ends the sign-out")
+        var signedOutLate = AgyPause()   // the network's budget, spent before the sign-out, isn't taken from it
+        assert(poll(&signedOutLate, marker: { $0 < 200 ? m0 : everyTen($0) }) { $0 < 4 ? netTimeout : signedOut } == [0, 16, 48, 110, 200, 210, 220, 230])
         // A killed run's cause, from its output and log. agy logs two not-signed-in lines at every start, working runs
         // too, so those are taken out; any other sign of a sign-in wins over network errors.
         func killed(log: String, out: String = "", survived: Bool = false, complete: Bool = true) -> AntigravityAdapter.Cause {
@@ -393,6 +405,11 @@ enum SecurityChecks {
         assert(afterSignOut.paused, "a saved sign-out still holds after a relaunch")
         afterSignOut.passStarted(now: at(86_520), marker: m0 + 1)
         assert(!afterSignOut.paused, "until the owner's own agy use")
+        var signedOutAll = AgyPause()
+        _ = poll(&signedOutAll, marker: everyTen) { _ in signedOut }
+        var afterAll = try relaunched(signedOutAll)
+        afterAll.passStarted(now: at(120), marker: m0 + 1)
+        assert(afterAll.paused, "a relaunch doesn't give a sign-out its three runs back")
         var afterGood = try relaunched(AgyPause())
         afterGood.passStarted(now: at(1), marker: m0)
         assert(!afterGood.paused && AgyPause().hold == nil, "with nothing held, agy runs at launch")

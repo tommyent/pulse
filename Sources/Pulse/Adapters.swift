@@ -673,7 +673,8 @@ enum GrokAdapter {
 /// - A usable report, or a Refresh, clears everything below.
 /// - A sign-out (`needsAuth`, from any sign of a sign-in in a run's output or log) is never retried by the clock, only
 ///   after new activity (below): an outage while agy renews its token reads as one too, and agy may be working again.
-///   Signed out for real, that costs at most one browser tab per agy session.
+///   Other programs start agy too, so until a report or a Refresh it gets three such runs in all: signed out for real,
+///   at most three more browser tabs.
 /// - Any other attempt without a usable report is a failure, whatever happened: killed, exited with no usage or an
 ///   error, outlived SIGKILL, never answered, couldn't be started safely. From then until a report or a Refresh, Pulse
 ///   allows itself at most three runs without new activity: 15, 30 and 60 minutes after the latest failure when it
@@ -693,7 +694,7 @@ struct AgyPause {
     private var retry = false
     private var signedOut = false   // since a report or Refresh: `failure` is set too, and gets no timed runs
     private var failure: (at: Instant, network: Bool, marker: Date?)?   // the latest failure since a report or Refresh
-    private var spent = 0   // runs Pulse allowed itself since then without new activity
+    private var spent = 0   // runs Pulse allowed itself since then without new activity; signed out, every run since
     private var timed = false   // this pass is one of them
     private var lastRead: Date?   // the last successful read of agy's activity marker; a failed (nil) read keeps it
 
@@ -703,7 +704,7 @@ struct AgyPause {
         var signedOut = false, network = false, spent = 0
     }
     var hold: Hold? {
-        signedOut ? Hold(signedOut: true) : failure.map { Hold(network: $0.network, spent: spent) }
+        signedOut ? Hold(signedOut: true, spent: spent) : failure.map { Hold(network: $0.network, spent: spent) }
     }
     init() {}
     init(restoring hold: Hold?, now: Instant = .now, marker: Date?) {
@@ -723,7 +724,7 @@ struct AgyPause {
         guard var failure else { paused = false; return }
         if failure.marker == nil { failure.marker = lastRead; self.failure = failure }   // the first read since is the baseline
         // activity: only two successful reads that differ
-        if let marker, let base = failure.marker, marker != base { paused = false; return }
+        if let marker, let base = failure.marker, marker != base { paused = signedOut && spent >= 3; return }
         let wait: Duration? = signedOut ? nil
             : failure.network ? (spent < 3 ? .seconds(15 * 60) * (1 << spent) : nil)
             : (spent == 0 ? .seconds(30 * 60) : nil)
@@ -734,11 +735,13 @@ struct AgyPause {
         if let marker { lastRead = marker }
         guard !retry else { return }
         let outcome = AntigravityAdapter.outcome(of: snap)
-        if timed, outcome != .noAttempt { spent += 1 }
+        if timed || signedOut, outcome != .noAttempt { spent += 1 }
         timed = false
         switch outcome {
         case .report: signedOut = false; failure = nil; spent = 0
-        case .signedOut: signedOut = true; failure = (now, false, lastRead)
+        case .signedOut:
+            if !signedOut { spent = 0 }   // what the network used before it doesn't count
+            signedOut = true; failure = (now, false, lastRead)
         case .network, .failed: failure = (now, outcome == .network, lastRead)
         case .noAttempt: break
         }

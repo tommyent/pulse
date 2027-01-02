@@ -46,7 +46,7 @@ pub fn outcome(snap: &AccountSnapshot) -> Outcome {
 /// When Pulse runs agy by itself, ported from the Mac's `AgyPause`:
 /// - A usable report, or a Refresh, clears everything.
 /// - A sign-out is never retried by the clock, only after new activity (below): an outage while agy renews its token
-///   reads as one too. Signed out for real, that costs at most one browser tab per agy session.
+///   reads as one too. Other programs start agy too, so until a report or a Refresh it gets three such runs in all.
 /// - Any other attempt without a report is a failure. Until a report or a Refresh, Pulse allows itself at most three runs
 ///   without new activity: 15, 30 and 60 minutes after the latest failure when it was the network, and only one, half
 ///   an hour on, after any other failure.
@@ -70,7 +70,7 @@ impl AgyPause {
     /// What survives a relaunch; its waits start again from the launch.
     pub fn hold(&self) -> Option<AgyHold> {
         if self.signed_out {
-            return Some(AgyHold { signed_out: true, network: false, spent: 0 });
+            return Some(AgyHold { signed_out: true, network: false, spent: self.spent });
         }
         self.failure.map(|(_, network, _)| AgyHold { signed_out: false, network, spent: self.spent })
     }
@@ -113,7 +113,7 @@ impl AgyPause {
         if let (Some(m), Some(b)) = (marker, base)
             && m != b
         {
-            self.paused = false;
+            self.paused = self.signed_out && self.spent >= 3;
             return;
         }
         let wait = match (network, self.spent) {
@@ -134,7 +134,7 @@ impl AgyPause {
             return;
         }
         let outcome = outcome(snap);
-        if self.timed && outcome != Outcome::NoAttempt {
+        if (self.timed || self.signed_out) && outcome != Outcome::NoAttempt {
             self.spent += 1;
         }
         self.timed = false;
@@ -145,6 +145,9 @@ impl AgyPause {
                 self.spent = 0;
             }
             Outcome::SignedOut => {
+                if !self.signed_out {
+                    self.spent = 0; // what the network used before it doesn't count
+                }
                 self.signed_out = true;
                 self.failure = Some((now, false, self.last_read));
             }
@@ -827,7 +830,18 @@ mod tests {
         s.update(&agy_snap(Health::ProviderError, NETWORK_ERROR), t0, Some(from_unix(6.0)));
         s.pass_started(t0 + Duration::from_secs(100 * 3600), Some(from_unix(6.0)));
         assert!(s.paused, "a network failure after a sign-out doesn't hand it timed runs");
-        assert_eq!(s.hold(), Some(AgyHold { signed_out: true, network: false, spent: 0 }));
+        assert_eq!(s.hold(), Some(AgyHold { signed_out: true, network: false, spent: 1 }));
+        // other programs start agy too: a sign-out gets three more runs in all, however often that happens
+        for (marker, runs) in [(7.0, true), (8.0, true), (9.0, false), (10.0, false)] {
+            s.pass_started(t0, Some(from_unix(marker)));
+            assert_eq!(!s.paused, runs, "start {marker}");
+            if runs {
+                s.update(&agy_snap(Health::NeedsAuth, SIGN_IN), t0, Some(from_unix(marker)));
+            }
+        }
+        let mut relaunched = AgyPause::restoring(s.hold(), t0, Some(from_unix(10.0)));
+        relaunched.pass_started(t0, Some(from_unix(11.0)));
+        assert!(relaunched.paused, "a relaunch doesn't give them back");
         s.manual_refresh(false);
         s.pass_started(t0, None);
         assert!(!s.paused);
